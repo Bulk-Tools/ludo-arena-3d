@@ -50,12 +50,33 @@
    * Returns an array indexed by seat: { count, pieceIndices }.
    * The mover's own seat entry is left as count 0.
    */
+  /*
+   * Options (all optional; defaults are the standard game):
+   *   exactFinish: true (default) — overshoot cannot move.
+   *                false — overshoot bounces back from 56.
+   *   captureBonus: true (default) — capture earns another roll.
+   *   sixBonus: true (default) — rolling 6 earns another roll.
+   * Pieces rows may hold 2, 3 or 4 pieces (quick games).
+   */
+  function normalizeOptions(options) {
+    var o = options || {};
+    return {
+      exactFinish: o.exactFinish !== false,
+      captureBonus: o.captureBonus !== false,
+      sixBonus: o.sixBonus !== false
+    };
+  }
+
+  function rowLength(pieces, seat) {
+    return pieces && pieces[seat] ? pieces[seat].length : 0;
+  }
+
   function opponentsOnAbs(pieces, seat, abs) {
     var result = [];
     for (var s = 0; s < 4; s++) {
       result.push({ count: 0, pieceIndices: [] });
       if (s === seat) continue;
-      for (var i = 0; i < 4; i++) {
+      for (var i = 0; i < rowLength(pieces, s); i++) {
         if (absSquare(s, pieces[s][i]) === abs) {
           result[s].count++;
           result[s].pieceIndices.push(i);
@@ -79,7 +100,7 @@
    * positions mean the same absolute square, since they share a seat. */
   function ownCountAt(pieces, seat, pos, excludePiece) {
     var n = 0;
-    for (var i = 0; i < 4; i++) {
+    for (var i = 0; i < rowLength(pieces, seat); i++) {
       if (i === excludePiece) continue;
       if (pieces[seat][i] === pos) n++;
     }
@@ -91,11 +112,12 @@
    * Each move: { piece, from, to, captures: [{seat, piece}],
    *              leavesBase, reachesHome, formsBlockade }.
    */
-  function legalMoves(pieces, seat, dice) {
+  function legalMoves(pieces, seat, dice, options) {
+    var opts = normalizeOptions(options);
     var moves = [];
     if (!Number.isInteger(dice) || dice < 1 || dice > 6) return moves;
 
-    for (var piece = 0; piece < 4; piece++) {
+    for (var piece = 0; piece < rowLength(pieces, seat); piece++) {
       var from = pieces[seat][piece];
       if (from === 56) continue; // already finished
 
@@ -120,14 +142,24 @@
       }
 
       var to = from + dice;
-      if (to > 56) continue; // exact roll needed to finish
+      var bounced = false;
+      if (to > 56) {
+        if (opts.exactFinish) continue; // exact roll needed to finish
+        // Bounce-back: overshoot reflects off 56 (59 -> 53, etc.).
+        to = 112 - to;
+        bounced = true;
+        if (to < 0) continue;
+      }
 
       // Blockade check: an opponent blockade (2+ pieces of one color on
       // one main-track square) can neither be passed over nor landed on.
       // Only stepped-onto positions that map to absolute squares count;
       // the home column (51..55) and 56 are private, with no blocking.
+      // A bounced move steps up to 56 then back down; the return leg is
+      // inside the private home column, so only the forward leg is checked.
       var blocked = false;
-      for (var step = from + 1; step <= to && step <= 50; step++) {
+      var forwardTo = bounced ? 56 : to;
+      for (var step = from + 1; step <= forwardTo && step <= 50; step++) {
         if (opponentBlockadeOnAbs(pieces, seat, absSquare(seat, step))) {
           blocked = true;
           break;
@@ -179,31 +211,35 @@
     return next;
   }
 
-  function hasLegalMove(pieces, seat, dice) {
-    return legalMoves(pieces, seat, dice).length > 0;
+  function hasLegalMove(pieces, seat, dice, options) {
+    return legalMoves(pieces, seat, dice, options).length > 0;
   }
 
   /*
-   * Rolling a 6, capturing, or reaching home earns another roll.
-   * `move` may be null (e.g. a 6 with no legal move still earns the
-   * extra roll).
+   * Rolling a 6, capturing, or reaching home earns another roll
+   * (each can be switched off by room options; reaching home always
+   * earns it). `move` may be null (e.g. a 6 with no legal move still
+   * earns the extra roll when sixBonus is on).
    */
-  function extraTurnEarned(dice, move) {
-    if (dice === 6) return true;
+  function extraTurnEarned(dice, move, options) {
+    var opts = normalizeOptions(options);
+    if (dice === 6 && opts.sixBonus) return true;
     if (!move) return false;
-    return move.captures.length > 0 || move.reachesHome;
+    if (move.reachesHome) return true;
+    return opts.captureBonus && move.captures.length > 0;
   }
 
   function finishedCount(pieces, seat) {
     var n = 0;
-    for (var i = 0; i < 4; i++) {
+    for (var i = 0; i < rowLength(pieces, seat); i++) {
       if (pieces[seat][i] === 56) n++;
     }
     return n;
   }
 
   function isWinner(pieces, seat) {
-    return finishedCount(pieces, seat) === 4;
+    var total = rowLength(pieces, seat);
+    return total > 0 && finishedCount(pieces, seat) === total;
   }
 
   /*
@@ -229,6 +265,7 @@
     applyMove: applyMove,
     hasLegalMove: hasLegalMove,
     extraTurnEarned: extraTurnEarned,
+    normalizeOptions: normalizeOptions,
     isWinner: isWinner,
     finishedCount: finishedCount,
     pathPositions: pathPositions

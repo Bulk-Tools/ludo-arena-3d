@@ -1,20 +1,118 @@
 {
   "cleanUrls": true,
   "rewrites": [
-    { "source": "/api/create-room", "destination": "/api/action?action=create-room" },
-    { "source": "/api/join-room", "destination": "/api/action?action=join-room" },
-    { "source": "/api/leave-room", "destination": "/api/action?action=leave-room" },
-    { "source": "/api/quick-match", "destination": "/api/action?action=quick-match" },
-    { "source": "/api/set-ready", "destination": "/api/action?action=set-ready" },
-    { "source": "/api/add-bot", "destination": "/api/action?action=add-bot" },
-    { "source": "/api/remove-bot", "destination": "/api/action?action=remove-bot" },
-    { "source": "/api/start-game", "destination": "/api/action?action=start-game" },
-    { "source": "/api/roll", "destination": "/api/action?action=roll" },
-    { "source": "/api/move", "destination": "/api/action?action=move" },
-    { "source": "/api/tick", "destination": "/api/action?action=tick" },
-    { "source": "/api/rematch", "destination": "/api/action?action=rematch" },
-    { "source": "/api/spectate-join", "destination": "/api/action?action=spectate-join" },
-    { "source": "/api/spectate-leave", "destination": "/api/action?action=spectate-leave" }
+    {
+      "source": "/api/create-room",
+      "destination": "/api/action?action=create-room"
+    },
+    {
+      "source": "/api/join-room",
+      "destination": "/api/action?action=join-room"
+    },
+    {
+      "source": "/api/leave-room",
+      "destination": "/api/action?action=leave-room"
+    },
+    {
+      "source": "/api/quick-match",
+      "destination": "/api/action?action=quick-match"
+    },
+    {
+      "source": "/api/set-ready",
+      "destination": "/api/action?action=set-ready"
+    },
+    {
+      "source": "/api/add-bot",
+      "destination": "/api/action?action=add-bot"
+    },
+    {
+      "source": "/api/remove-bot",
+      "destination": "/api/action?action=remove-bot"
+    },
+    {
+      "source": "/api/start-game",
+      "destination": "/api/action?action=start-game"
+    },
+    {
+      "source": "/api/roll",
+      "destination": "/api/action?action=roll"
+    },
+    {
+      "source": "/api/move",
+      "destination": "/api/action?action=move"
+    },
+    {
+      "source": "/api/tick",
+      "destination": "/api/action?action=tick"
+    },
+    {
+      "source": "/api/rematch",
+      "destination": "/api/action?action=rematch"
+    },
+    {
+      "source": "/api/spectate-join",
+      "destination": "/api/action?action=spectate-join"
+    },
+    {
+      "source": "/api/spectate-leave",
+      "destination": "/api/action?action=spectate-leave"
+    },
+    {
+      "source": "/api/chat",
+      "destination": "/api/action?action=chat"
+    },
+    {
+      "source": "/api/host-mute",
+      "destination": "/api/action?action=host-mute"
+    },
+    {
+      "source": "/api/reclaim-seat",
+      "destination": "/api/action?action=reclaim-seat"
+    },
+    {
+      "source": "/api/claim-profile",
+      "destination": "/api/action?action=claim-profile"
+    },
+    {
+      "source": "/api/friend-add",
+      "destination": "/api/action?action=friend-add"
+    },
+    {
+      "source": "/api/friend-remove",
+      "destination": "/api/action?action=friend-remove"
+    },
+    {
+      "source": "/api/block-player",
+      "destination": "/api/action?action=block-player"
+    },
+    {
+      "source": "/api/invite-friend",
+      "destination": "/api/action?action=invite-friend"
+    },
+    {
+      "source": "/api/list-invites",
+      "destination": "/api/action?action=list-invites"
+    },
+    {
+      "source": "/api/invite-respond",
+      "destination": "/api/action?action=invite-respond"
+    },
+    {
+      "source": "/api/lobby-chat",
+      "destination": "/api/action?action=lobby-chat"
+    },
+    {
+      "source": "/api/send-dm",
+      "destination": "/api/action?action=send-dm"
+    },
+    {
+      "source": "/api/get-dms",
+      "destination": "/api/action?action=get-dms"
+    },
+    {
+      "source": "/api/report-player",
+      "destination": "/api/action?action=report-player"
+    }
   ],
   "headers": [
     {

@@ -4,6 +4,59 @@ All notable changes to Ludo Arena 3D are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.0.0] - 2026-12-12
+
+### Fixed (play-test polish)
+- Room name is genuinely optional; bots show Ready; player cards no
+  longer wrap; dice button has a clear idle face and never shows stale
+  pips as current (banner + button derive from one snapshot); turn
+  timer shows seconds with a last-5-seconds warning, tick sound and
+  timeout toast/log; movable pieces glow emissively with a larger ring
+  and a fat invisible tap proxy; move log is a readable panel logging
+  every roll/move accurately; three-6s forfeit no longer toasts a
+  timeout; turn highlight softened to an edge glow; stacked pieces use
+  wider offsets with height stagger; base slots are indented sockets
+  with seat symbols instead of centre dots.
+
+### Added
+- Room options (host-set, server-validated): pieces per player 2/3/4,
+  turn time 15/30/60s, capture bonus on/off, roll-6 bonus on/off,
+  exact vs bounce-back finish, bot difficulty easy/normal/hard,
+  private (unlisted) rooms. Defaults are the standard game.
+- Room chat + preset emotes (spectators included), global lobby chat
+  with slow mode, friend DMs (mutual friends only), profanity filter,
+  host mute, block/report — all server intents, rate-limited,
+  textContent-only rendering. No voice features.
+- Easy rejoin: per-seat rejoin link + 8-char code, hashed secrets
+  outside the public room node, rotation after use, hard attempt
+  limits, host reclaim, lobby "Rejoin a game".
+- Community: persistent profile without sign-in (avatar, country
+  flag, level/XP, rating, stats, achievements, daily streak), friend
+  codes + invites, leaderboards (all-time/weekly/rating, server-
+  recorded only), ranked quick-match preference, featured live games.
+- Global-ready: 9 UI languages (en/ur/hi/ar/bn/id/es/pt/fr) with RTL
+  for Urdu/Arabic, PWA install + offline vs-computer, share meta,
+  colour-blind seat symbols, large text / reduced motion / high
+  contrast, keyboard play (R, 1-4, Enter), aria-live announcements,
+  privacy + fair-play pages, loading screen, settings, How to Play,
+  reconnect banner, fullscreen, WhatsApp invite/result sharing.
+- Realism/smoothness: procedural environment reflections, soft
+  shadows, symbol pawn caps, capture/home camera pulse, richer
+  synthesized sound with volume control, quality Auto/High/Low.
+
+### Security
+- New RTDB nodes in `database.rules.json` (parent must publish):
+  `players/` + `lobbyChat/` public-read/server-write; `secrets/`,
+  `invites/`, `dms/`, `reports/` no-read/server-write; presence gains
+  optional validated `pid`. Per-action rate-limit buckets (create-room
+  and quick-match tightened). Options immutable after creation; chat,
+  profile, friend, invite, DM and report intents fully validated.
+
+### Deferred
+- Team mode 2v2 and host-approve seat recovery: deferred to avoid
+  destabilising turn ownership/winner logic; code+link rejoin ships.
+- Tournaments/clubs: Phase 2 (needs moderation + scheduling design).
+
 ## [1.0.1] - 2026-12-12
 
 ### Changed

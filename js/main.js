@@ -10,6 +10,10 @@
 import { Board3D } from './board3d.js';
 
 const UI = window.UI;
+const I18N = window.I18N || null;
+function t(key, vars) { return I18N ? I18N.t(key, vars) : key; }
+let lobbyRooms = [];
+let localStatsRecordedKey = null;
 const BASE_PIECES = [[-1, -1, -1, -1], [-1, -1, -1, -1], [-1, -1, -1, -1], [-1, -1, -1, -1]];
 const TURN_MS = 30000;
 
@@ -145,6 +149,8 @@ let animGeneration = 0;
 let winnerShownKey = null;
 let turnSoundKey = null;
 let lastLogKey = '';
+let lastToastMoveSeq = -1;
+let lastTickSecond = null;
 let rollLockUntil = 0;
 let moveLockUntil = 0;
 
@@ -156,6 +162,8 @@ function resetRoomTracking() {
   winnerShownKey = null;
   turnSoundKey = null;
   lastLogKey = '';
+  lastToastMoveSeq = -1;
+  lastTickSecond = null;
   prevStatus = null;
   animGeneration++;
 }
@@ -279,6 +287,24 @@ function processStateSync(room) {
     diceSeq: diceSeq == null ? lastSeen.diceSeq : diceSeq
   };
 
+  // Timeout / forfeit toasts fire once per moveSeq, immediately (not
+  // behind the animation queue, and never skipped by a snap). The two
+  // are distinct server markers: forfeit = three 6s, auto = turn timer.
+  if (moveAdvanced && state.lastMove && moveSeq !== lastToastMoveSeq &&
+      (state.lastMove.forfeit || state.lastMove.auto)) {
+    lastToastMoveSeq = moveSeq;
+    const seat = state.lastMove.seat;
+    if (state.lastMove.forfeit) {
+      UI.toast(seat === mySeat()
+        ? 'Three 6s — your turn is forfeited'
+        : UI.seatName(seat) + ' rolled three 6s — turn forfeited');
+    } else {
+      UI.toast(seat === mySeat()
+        ? 'Time up — auto-moved for you'
+        : UI.seatName(seat) + ' ran out of time — auto-moved');
+    }
+  }
+
   const shouldSnap = animBacklog > 2 || moveJump > 1 || document.hidden;
   if (shouldSnap) {
     animGeneration++; // queued tasks become no-ops
@@ -307,7 +333,14 @@ function processStateSync(room) {
         if (currentRoom) snapToState(currentRoom);
         return;
       }
-      if (lastMove && !lastMove.forfeit && lastMove.piece >= 0 && lastMove.from !== lastMove.to) {
+      if (lastMove && lastMove.captured && lastMove.captured.length) {
+        boardCall('focusPulse');
+      }
+      if (lastMove && lastMove.to === 56) {
+        boardCall('focusPulse');
+        sound('home');
+      }
+      if (lastMove && lastMove.piece >= 0 && lastMove.from !== lastMove.to) {
         await boardAnim(
           'animateMove',
           lastMove.seat,
@@ -316,13 +349,9 @@ function processStateSync(room) {
           lastMove.to,
           lastMove.captured || []
         );
-      } else if (lastMove && lastMove.forfeit) {
-        UI.toast(
-          lastMove.seat === mySeat()
-            ? 'Your turn timed out'
-            : UI.seatName(lastMove.seat) + ' ran out of time'
-        );
       }
+      // Forfeit/pass/auto resolutions need no piece animation; their
+      // toast already fired in processStateSync.
       // Settle stacking, unless a newer move is already queued behind us.
       if (generation === animGeneration && lastSeen.moveSeq === moveSeq) {
         boardCall('setPieces', piecesAfter);
@@ -343,10 +372,15 @@ function legalMovesNow() {
   const dice = room.state.dice.value;
   if (window.LudoRules && typeof window.LudoRules.legalMoves === 'function') {
     try {
-      return window.LudoRules.legalMoves(room.state.pieces, seat, dice) || [];
+      return window.LudoRules.legalMoves(room.state.pieces, seat, dice, room.options) || [];
     } catch (e) { /* fall through to permissive fallback */ }
   }
   return [0, 1, 2, 3].map((piece) => ({ piece }));
+}
+
+function turnMsForRoom(room) {
+  const secs = room && room.options && room.options.turnSeconds;
+  return [15, 30, 60].indexOf(secs) !== -1 ? secs * 1000 : TURN_MS;
 }
 
 function turnDeadlineMs(room) {
@@ -356,7 +390,7 @@ function turnDeadlineMs(room) {
     room.startedAt || room.createdAt;
   if (!base) return null;
   if (base < 1e11) base *= 1000; // seconds -> ms, just in case
-  return base + TURN_MS;
+  return base + turnMsForRoom(room);
 }
 
 function computeTurn() {
@@ -371,28 +405,47 @@ function computeTurn() {
 
   let banner;
   if (!room || !state) {
-    banner = 'Waiting…';
+    banner = t('waiting') + '…';
   } else if (room.status === 'finished') {
-    banner = state.winner != null ? UI.seatName(state.winner) + ' wins' : 'Game over';
+    banner = state.winner != null
+      ? t('wins', { name: UI.seatName(state.winner) }) : 'Game over';
   } else if (isMyTurn) {
-    if (!state.dice) banner = 'Your turn — roll the dice';
-    else if (legal.length > 0) banner = 'Tap a glowing piece';
-    else banner = animBacklog > 0 ? 'Your turn' : 'No moves — turn passes';
+    if (!state.dice) banner = t('yourTurn');
+    else if (animBacklog > 0) banner = t('youRolled', { n: state.dice.value });
+    else if (legal.length > 0) banner = t('tapPiece');
+    else banner = t('noMoves');
   } else if (playing) {
     const seatData = room.seats && room.seats[state.turn];
     const who = seatData && seatData.name ? seatData.name : UI.seatName(state.turn);
     banner = state.dice
-      ? who + ' rolled ' + state.dice.value
-      : who + ' is playing';
+      ? t('nameRolled', { name: who, n: state.dice.value })
+      : t('isPlaying', { name: who });
   } else {
-    banner = 'Waiting…';
+    banner = t('waiting') + '…';
   }
 
-  const diceValue = state && state.dice ? state.dice.value : lastDiceValue;
-  let diceLabel = 'Dice';
-  if (canRoll) diceLabel = 'Roll';
-  else if (canMove) diceLabel = 'Move';
-  else if (diceValue) diceLabel = 'Rolled ' + diceValue;
+  /*
+   * Dice button state is derived from the same snapshot as the banner,
+   * so the two can never disagree:
+   * - live dice in state  -> its pips, "Rolled N" (or "Move" for me)
+   * - my turn, no dice    -> idle "?" face, "Roll" (enabled when settled)
+   * - otherwise           -> previous roll dimmed as stale, "Rolled N",
+   *                          or idle "?" before the first roll
+   */
+  let diceValue = null;
+  let diceLabel = t('roll');
+  let diceStale = false;
+  if (state && state.dice) {
+    diceValue = state.dice.value;
+    diceLabel = canMove ? t('move') : t('rolled', { n: diceValue });
+  } else if (isMyTurn) {
+    diceValue = null;
+    diceLabel = t('roll');
+  } else if (lastDiceValue) {
+    diceValue = lastDiceValue;
+    diceLabel = t('rolled', { n: diceValue });
+    diceStale = true;
+  }
 
   return {
     myTurn: isMyTurn,
@@ -402,7 +455,9 @@ function computeTurn() {
     bannerText: banner,
     diceValue,
     diceLabel,
+    diceStale,
     deadlineMs: turnDeadlineMs(room),
+    turnMs: turnMsForRoom(room),
     nowMs: Date.now(),
     myUid: activeUid()
   };
@@ -452,6 +507,31 @@ function updateTurnUi() {
 
 /* ---------------- winner ---------------- */
 
+function recordLocalStats(room, winner) {
+  const key = room.id + ':' + winner + ':' + (room.state.moveSeq || 0);
+  if (localStatsRecordedKey === key || mySeat() == null) return;
+  localStatsRecordedKey = key;
+  let stats = { played: 0, won: 0, captures: 0 };
+  try { stats = JSON.parse(storageGet('ludoLocalStats') || 'null') || stats; } catch (e) { /* fresh */ }
+  stats.played += 1;
+  if (winner === mySeat()) stats.won += 1;
+  if (room.state.stats && room.state.stats.captures) {
+    stats.captures += room.state.stats.captures[mySeat()] || 0;
+  }
+  storageSet('ludoLocalStats', JSON.stringify(stats));
+  renderLocalStats();
+}
+function renderLocalStats() {
+  const host = document.getElementById('local-stats');
+  if (!host) return;
+  let stats = null;
+  try { stats = JSON.parse(storageGet('ludoLocalStats') || 'null'); } catch (e) { /* none */ }
+  host.textContent = stats
+    ? 'On this device: ' + stats.played + ' played · ' + stats.won +
+      ' won · ' + stats.captures + ' captures'
+    : '';
+}
+
 function maybeShowWinner() {
   const room = currentRoom;
   if (!room || room.status !== 'finished' || !room.state || room.state.winner == null) return;
@@ -470,17 +550,42 @@ function maybeShowWinner() {
     sound(isMe ? 'win' : 'select');
     await boardAnim('celebrate', winner);
     if (!currentRoom || currentRoom.id !== room.id || currentRoom.status !== 'finished') return;
+    const stats = room.state.stats || {};
+    const summary = room.resultSummary && room.resultSummary[String(winner)];
+    const mySummary = mySeat() != null && room.resultSummary
+      ? room.resultSummary[String(mySeat())] : null;
+    const durationSec = room.startedAt && room.state.lastMove
+      ? Math.max(0, Math.round((room.state.lastMove.ts - room.startedAt) / 1000))
+      : null;
+    recordLocalStats(room, winner);
+    if (window.Community) window.Community.refreshProfile();
     UI.showWinner(
       {
         seat: winner,
         name: seatData && seatData.name ? seatData.name : UI.seatName(winner),
         isMe,
         moves,
-        canRematch
+        canRematch,
+        durationSec,
+        captures: stats.captures ? stats.captures[winner] : null,
+        sixes: stats.sixes ? stats.sixes[winner] : null,
+        xpGain: mySummary ? mySummary.xpGain : null,
+        ratingDelta: mySummary ? mySummary.ratingDelta : null,
+        achievements: mySummary ? mySummary.achievements : null
       },
       {
         onRematch: () => { doRematch(canRematch); },
-        onLobby: () => { leaveGame(); }
+        onLobby: () => { leaveGame(); },
+        onShare: () => {
+          const text = '🏆 ' + (seatData && seatData.name ? seatData.name : UI.seatName(winner)) +
+            ' won at Ludo Arena 3D in ' + moves + ' moves! Play free: ' +
+            window.location.origin + window.location.pathname;
+          if (navigator.share) {
+            navigator.share({ title: 'Ludo Arena 3D', text }).catch(() => {});
+          } else {
+            window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
+          }
+        }
       }
     );
   });
@@ -641,6 +746,19 @@ function handleRoom(room, role, kind) {
     { seat: null, spectator: true, host: false };
   if (kind === 'online') setUrlRoom(room.id);
 
+  if (window.Community) {
+    window.Community.renderRoomChat(room, currentRole);
+    window.Community.updateRejoinPanel(room);
+  }
+  const waShare = document.getElementById('btn-share-whatsapp');
+  if (waShare) {
+    waShare.href = 'https://wa.me/?text=' + encodeURIComponent(
+      'Join my Ludo Arena 3D room: ' + inviteUrl(room.id));
+  }
+  const announcer = document.getElementById('sr-announcer');
+  if (announcer && room.status === 'playing' && room.state) {
+    announcer.textContent = computeTurn().bannerText;
+  }
   const logLines = room.log || [];
   const logKey = logLines.join('\n');
   if (logKey !== lastLogKey) {
@@ -687,6 +805,7 @@ function subscribeRoom(session, kind) {
 }
 
 function resetToLobby() {
+  if (window.Community) window.Community.renderRoomChat(null, null);
   currentRoom = null;
   currentRoomId = null;
   currentRole = { seat: null, spectator: true, host: false };
@@ -795,6 +914,7 @@ function onNameSubmit(value) {
   }
   setNameEverywhere(value);
   UI.hideNameModal();
+  if (window.Community) window.Community.ensureProfile(myName);
   const after = pendingAfterName;
   pendingAfterName = null;
   if (pendingInvite) {
@@ -891,11 +1011,43 @@ function quickMatch() {
   enterOnlineRoom((s) => s.quickMatch(), 'Quick Match could not find a game — try again');
 }
 
+function readRoomOptions() {
+  const val = (id) => {
+    const node = document.getElementById(id);
+    return node ? node.value : null;
+  };
+  const checked = (id) => {
+    const node = document.getElementById(id);
+    return node ? !!node.checked : true;
+  };
+  return {
+    piecesPerPlayer: parseInt(val('opt-pieces') || '4', 10),
+    turnSeconds: parseInt(val('opt-turn') || '30', 10),
+    botDifficulty: val('opt-bot') || 'normal',
+    captureBonus: checked('opt-capture'),
+    sixBonus: checked('opt-six'),
+    exactFinish: checked('opt-exact'),
+    private: checked('opt-private')
+  };
+}
+
 function createOnlineRoom() {
   if (!ensureName(createOnlineRoom)) return;
   const input = document.getElementById('room-name-input');
-  const name = (input && input.value.trim()) || (myName + "'s room");
-  enterOnlineRoom((s) => s.createRoom(name), 'Could not create the room — try again');
+  // Genuinely optional: empty sends '' and the server defaults the name
+  // to "<player>'s room" itself. (Building that default here would send
+  // an apostrophe the server's name validation rejects.)
+  const name = input ? input.value.trim() : '';
+  const options = readRoomOptions();
+  enterOnlineRoom((s) => s.createRoom(name, options), 'Could not create the room — try again');
+}
+
+function reclaimOnlineRoom(roomId, secret) {
+  if (!ensureName(() => reclaimOnlineRoom(roomId, secret))) return;
+  enterOnlineRoom(
+    (s) => s.reclaimSeat(roomId, secret),
+    'That rejoin code does not match this room'
+  );
 }
 
 function joinOnlineRoom(roomId, spectate) {
@@ -929,8 +1081,13 @@ async function playVsComputer() {
       activeKind = 'local';
       localRoomUnsub = subscribeRoom(localSession, 'local');
 
+      const vsOptions = {
+        piecesPerPlayer: parseInt(
+          (document.getElementById('vs-pieces') || {}).value || '4', 10),
+        botDifficulty: (document.getElementById('vs-bot-level') || {}).value || 'normal'
+      };
       if (selectedSeat === 0) {
-        await localSession.createRoom('Vs Computer');
+        await localSession.createRoom('Vs Computer', vsOptions);
       } else {
         // createRoom always seats the host at Red (0). To honour the colour
         // picker, a throwaway setup host fills every seat except the chosen
@@ -940,7 +1097,7 @@ async function playVsComputer() {
           uid: myUid + '-setup',
           name: 'Computer'
         });
-        const roomId = await setupSession.createRoom('Vs Computer');
+        const roomId = await setupSession.createRoom('Vs Computer', vsOptions);
         for (let seat = 1; seat < 4; seat++) {
           if (seat !== selectedSeat) await setupSession.addBot(seat);
         }
@@ -1026,10 +1183,12 @@ function createOnlineSession() {
         const pill = document.getElementById('online-pill');
         const label = document.getElementById('online-count');
         if (!pill || !label) return;
+        const banner = document.getElementById('reconnect-banner');
+        if (banner) banner.hidden = connected;
         if (!connected) {
           pill.classList.add('is-offline');
           pill.setAttribute('aria-label', 'Connection lost, reconnecting');
-          label.textContent = 'Reconnecting…';
+          label.textContent = t('connecting');
         } else {
           pill.removeAttribute('aria-label');
           UI.renderOnline(onlineSession.onlineCount());
@@ -1037,7 +1196,9 @@ function createOnlineSession() {
       });
     }
     onlineSession.listRooms((rooms) => {
-      UI.renderRooms(rooms || [], lobbyRoomHandlers);
+      lobbyRooms = rooms || [];
+      UI.renderRooms(lobbyRooms, lobbyRoomHandlers);
+      if (window.Community) window.Community.renderFeatured(lobbyRooms);
     });
   } catch (e) {
     console.warn('[ludo] online session failed to start', e);
@@ -1099,6 +1260,30 @@ function bindUi() {
     });
   }
 
+  const fsBtn = document.getElementById('btn-fullscreen');
+  if (fsBtn) {
+    fsBtn.addEventListener('click', () => {
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+      } else if (document.documentElement.requestFullscreen) {
+        document.documentElement.requestFullscreen().catch(() => {
+          UI.toast('Fullscreen is not available here');
+        });
+      }
+    });
+  }
+  const langSelect = document.getElementById('lang-select');
+  if (langSelect && I18N) {
+    I18N.LANGS.forEach((l) => {
+      const opt = document.createElement('option');
+      opt.value = l.code;
+      opt.textContent = l.label;
+      if (I18N.lang() === l.code) opt.selected = true;
+      langSelect.appendChild(opt);
+    });
+    langSelect.addEventListener('change', () => setLanguage(langSelect.value));
+  }
+
   const quickBtn = document.getElementById('btn-quick');
   if (quickBtn) quickBtn.addEventListener('click', quickMatch);
   const createBtn = document.getElementById('btn-create');
@@ -1120,13 +1305,18 @@ function bindUi() {
       if (nameBtn) nameBtn.focus();
       return;
     }
-    if (event.key === ' ' || event.key === 'Enter') {
-      const tag = document.activeElement && document.activeElement.tagName;
-      if (tag === 'INPUT' || tag === 'BUTTON' || tag === 'TEXTAREA') return;
-      if (UI.currentScreen() === 'hud' && computeTurn().canRoll) {
+    const tag = document.activeElement && document.activeElement.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (UI.currentScreen() !== 'hud') return;
+    if (event.key === 'r' || event.key === 'R' || event.key === ' ' || event.key === 'Enter') {
+      if (tag === 'BUTTON' && event.key !== 'r' && event.key !== 'R') return;
+      if (computeTurn().canRoll) {
         event.preventDefault();
         doRoll();
       }
+    } else if (['1', '2', '3', '4'].includes(event.key)) {
+      const piece = parseInt(event.key, 10) - 1;
+      if (mySeat() != null) onPieceTap(mySeat(), piece);
     }
   });
 
@@ -1152,37 +1342,146 @@ function bindUi() {
   });
 }
 
-/* Turn timer bar, ticking independently of room updates. */
+/* Turn timer bar + seconds, ticking independently of room updates. */
 function startTimerLoop() {
   window.setInterval(() => {
     if (!currentRoom || currentRoom.status !== 'playing') {
       UI.updateTimer(null);
+      lastTickSecond = null;
       return;
     }
     const deadline = turnDeadlineMs(currentRoom);
     if (!deadline) {
       UI.updateTimer(null);
+      lastTickSecond = null;
       return;
     }
-    UI.updateTimer((deadline - Date.now()) / TURN_MS);
+    const msLeft = deadline - Date.now();
+    const secondsLeft = Math.ceil(msLeft / 1000);
+    UI.updateTimer(msLeft / turnMsForRoom(currentRoom), secondsLeft);
+    // Audible warning in the final 5 seconds of my own turn.
+    const turn = computeTurn();
+    if (turn.myTurn && secondsLeft >= 1 && secondsLeft <= 5 &&
+        secondsLeft !== lastTickSecond) {
+      lastTickSecond = secondsLeft;
+      sound('tick');
+    } else if (!turn.myTurn || secondsLeft > 5) {
+      lastTickSecond = null;
+    }
   }, 200);
+}
+
+/* ---------------- settings / language / community ---------------- */
+
+function applySettings(settings) {
+  if (!settings) return;
+  sound('setVolume', settings.volume);
+  boardCall('setQuality', settings.quality);
+  boardCall('setAutoRotate', settings.autoRotate);
+  boardCall('setReducedMotion', settings.reducedMotion);
+  document.body.classList.toggle('large-text', !!settings.largeText);
+  document.body.classList.toggle('high-contrast', !!settings.highContrast);
+  document.body.classList.toggle('reduced-motion', !!settings.reducedMotion);
+}
+function setLanguage(code) {
+  if (!I18N) return;
+  I18N.setLang(code);
+  I18N.applyStatic(document);
+  const langSelect = document.getElementById('lang-select');
+  if (langSelect) langSelect.value = I18N.lang();
+  if (currentRoom) {
+    UI.renderLog(currentRoom.log || []);
+    renderHudState();
+  }
+}
+function wireCommunity() {
+  if (!window.Community) return;
+  const hooks = window.Community.hooks;
+  hooks.getSession = () => onlineSession;
+  hooks.getName = () => (isValidName(myName) ? myName : 'Player');
+  hooks.toast = (msg, type) => UI.toast(msg, type);
+  hooks.onJoinRoom = (roomId) => joinOnlineRoom(roomId, false);
+  hooks.onWatchRoom = (roomId) => joinOnlineRoom(roomId, true);
+  hooks.onReclaim = (roomId, secret) => reclaimOnlineRoom(roomId, secret);
+  hooks.applySettings = applySettings;
+  hooks.setLanguage = setLanguage;
+  hooks.getRoom = () => currentRoom;
+  hooks.getRole = () => currentRole;
+  hooks.getRooms = () => lobbyRooms;
+  hooks.sendChat = async (payload) => {
+    if (!activeSession || !currentRoom) return false;
+    if (activeKind === 'online') {
+      const body = Object.assign({ roomId: currentRoom.id }, payload);
+      const res = await onlineSession.intent('chat', body);
+      if (!res) UI.toast(friendlyError(onlineSession, 'Message failed'), 'error');
+      return !!res;
+    }
+    return activeSession.chat(payload);
+  };
+}
+function loadingProgress(pct, text) {
+  const bar = document.getElementById('loading-bar');
+  const label = document.getElementById('loading-text');
+  if (bar) bar.style.width = pct + '%';
+  if (label && text) label.textContent = text;
+}
+function hideLoading() {
+  loadingProgress(100, 'Ready');
+  const screen = document.getElementById('loading-screen');
+  if (screen) {
+    window.setTimeout(() => {
+      screen.classList.add('is-done');
+      window.setTimeout(() => { screen.hidden = true; }, 500);
+    }, 250);
+  }
 }
 
 /* ---------------- boot ---------------- */
 
 function boot() {
+  loadingProgress(25, 'Building the arena…');
+  if (I18N) {
+    I18N.setLang(I18N.detect());
+    I18N.applyStatic(document);
+  }
+  wireCommunity();
   initBoard();
+  loadingProgress(55, 'Connecting…');
   UI.renderSoundButton(muted);
   UI.renderNameButton(myName);
   UI.showScreen('lobby');
   UI.renderRooms([], lobbyRoomHandlers);
+  renderLocalStats();
   bindUi();
+  if (window.Community) applySettings(window.Community.settings());
   createOnlineSession();
+  if (window.Community) window.Community.start();
   startTimerLoop();
+  loadingProgress(85, 'Almost there…');
+  if ('serviceWorker' in navigator &&
+      (window.location.protocol === 'https:' ||
+       window.location.hostname === 'localhost')) {
+    navigator.serviceWorker.register('sw.js').catch(() => { /* optional */ });
+  }
+  hideLoading();
 
   const params = new URLSearchParams(window.location.search);
   const inviteRoom = params.get('room');
-  if (inviteRoom) {
+  const rejoinMatch = window.location.hash.match(/rejoin=([A-Za-z0-9_-]+)/);
+  if (inviteRoom && rejoinMatch) {
+    // Personal rejoin link: reclaim the seat (fragment never hits logs).
+    window.history.replaceState(null, '', window.location.pathname +
+      '?room=' + encodeURIComponent(inviteRoom));
+    if (!onlineAvailable) {
+      UI.toast('Online play is being set up — vs Computer works now');
+    } else if (isValidName(myName)) {
+      reclaimOnlineRoom(inviteRoom, { token: rejoinMatch[1] });
+    } else {
+      pendingInvite = inviteRoom;
+      pendingAfterName = () => reclaimOnlineRoom(inviteRoom, { token: rejoinMatch[1] });
+      UI.showNameModal('');
+    }
+  } else if (inviteRoom) {
     if (!onlineAvailable) {
       UI.toast('Online play is being set up — vs Computer works now');
       setUrlRoom(null);

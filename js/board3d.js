@@ -88,6 +88,31 @@ function starPath(ctx, cx, cy, rOuter, rInner, points = 5, rot = -Math.PI / 2) {
   ctx.closePath();
 }
 
+// Colour-blind friendly seat symbols: star / circle / triangle / diamond.
+function drawSeatSymbol(ctx, seat, cx, cy, r, fill) {
+  ctx.save();
+  ctx.fillStyle = fill;
+  ctx.beginPath();
+  if (seat === 0) {
+    starPath(ctx, cx, cy, r, r * 0.45, 5);
+  } else if (seat === 1) {
+    ctx.arc(cx, cy, r * 0.8, 0, Math.PI * 2);
+  } else if (seat === 2) {
+    ctx.moveTo(cx, cy - r);
+    ctx.lineTo(cx + r * 0.9, cy + r * 0.75);
+    ctx.lineTo(cx - r * 0.9, cy + r * 0.75);
+    ctx.closePath();
+  } else {
+    ctx.moveTo(cx, cy - r);
+    ctx.lineTo(cx + r * 0.75, cy);
+    ctx.lineTo(cx, cy + r);
+    ctx.lineTo(cx - r * 0.75, cy);
+    ctx.closePath();
+  }
+  ctx.fill();
+  ctx.restore();
+}
+
 function makeBoardTexture() {
   const S = 2048;
   // Board top is 15.6 world units wide but the grid is 15 cells of size 1,
@@ -150,13 +175,17 @@ function makeBoardTexture() {
     // slot circles at exact slot coords
     for (const [sc, sr] of BASE_SLOTS[seat]) {
       const cx = CX(sc), cy = CY(sr), r = 0.62 * cell;
+      // Indented slot: radial shading reads as a socket, not a piece.
+      const indent = ctx.createRadialGradient(cx, cy - r * 0.25, r * 0.1, cx, cy, r);
+      indent.addColorStop(0, '#e8dcc0');
+      indent.addColorStop(0.75, '#f7efdb');
+      indent.addColorStop(1, '#fdf6e3');
       ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.fillStyle = '#fdf6e3'; ctx.fill();
+      ctx.fillStyle = indent; ctx.fill();
       ctx.lineWidth = 0.13 * cell; ctx.strokeStyle = SEAT_HEX[seat]; ctx.stroke();
-      ctx.beginPath(); ctx.arc(cx, cy, r * 0.78, 0, Math.PI * 2);
-      ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(90,60,20,0.25)'; ctx.stroke();
-      ctx.beginPath(); ctx.arc(cx, cy, 0.07 * cell, 0, Math.PI * 2);
-      ctx.fillStyle = SEAT_DARK[seat]; ctx.fill();
+      ctx.beginPath(); ctx.arc(cx, cy, r * 0.8, 0, Math.PI * 2);
+      ctx.lineWidth = 2.5; ctx.strokeStyle = 'rgba(90,60,20,0.35)'; ctx.stroke();
+      drawSeatSymbol(ctx, seat, cx, cy, r * 0.34, 'rgba(90,60,20,0.30)');
     }
   }
 
@@ -390,6 +419,10 @@ const diceHome = new THREE.Vector3(10.3, TABLE_Y + DICE_SIZE / 2, 3.2);
 let highlightSet = new Set();
 let turnGlowGroup = null, turnGlowLight = null, turnGlowSeat = null, turnGlowMats = [];
 let confettiBursts = [], glowPulses = [];
+let reducedMotion = false;
+let autoRotate = true;
+let qualityMode = 'auto'; // auto | high | low
+let focusPulseUntil = 0;
 let spriteTex = null;
 
 let tweens = [], jobQueue = [], processing = false, generation = 0;
@@ -463,14 +496,17 @@ function computeLayout() {
       } else {
         const [c, r] = gridPosFor(seat, pos, idx);
         const [x, z] = gridToWorld(c, r);
-        out[seat][idx] = { x, z, scale: pos === 56 ? 0.8 : 1 };
+        out[seat][idx] = {
+          x: clamp(x, -7.3, 7.3), z: clamp(z, -7.3, 7.3),
+          scale: pos === 56 ? 0.8 : 1, y: 0,
+        };
       }
     }
   }
   const patterns = {
-    2: { offs: [[-0.20, 0], [0.20, 0]], scale: 0.82 },
-    3: { offs: [[0, -0.21], [-0.20, 0.16], [0.20, 0.16]], scale: 0.74 },
-    4: { offs: [[-0.19, -0.19], [0.19, -0.19], [-0.19, 0.19], [0.19, 0.19]], scale: 0.68 },
+    2: { offs: [[-0.23, 0], [0.23, 0]], scale: 0.8 },
+    3: { offs: [[0, -0.24], [-0.23, 0.18], [0.23, 0.18]], scale: 0.72 },
+    4: { offs: [[-0.22, -0.22], [0.22, -0.22], [-0.22, 0.22], [0.22, 0.22]], scale: 0.68 },
   };
   for (const members of groups.values()) {
     members.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
@@ -478,17 +514,25 @@ function computeLayout() {
     const [c, r] = gridPosFor(s0, piecesState[s0][i0], i0);
     const [cx, cz] = gridToWorld(c, r);
     if (members.length === 1) {
-      out[s0][i0] = { x: cx, z: cz, scale: 1 };
+      out[s0][i0] = { x: clamp(cx, -7.3, 7.3), z: clamp(cz, -7.3, 7.3), scale: 1, y: 0 };
     } else if (members.length <= 4) {
       const p = patterns[members.length];
       members.forEach(([seat, idx], n) => {
-        out[seat][idx] = { x: cx + p.offs[n][0], z: cz + p.offs[n][1], scale: p.scale };
+        out[seat][idx] = {
+          x: clamp(cx + p.offs[n][0], -7.3, 7.3),
+          z: clamp(cz + p.offs[n][1], -7.3, 7.3),
+          scale: p.scale, y: n * 0.035,
+        };
       });
     } else {
       // 5+ on one square: 3x3 mini-grid so every piece stays visible.
       members.forEach(([seat, idx], n) => {
         const gx = (n % 3) - 1, gz = Math.floor(n / 3) - 1;
-        out[seat][idx] = { x: cx + gx * 0.27, z: cz + gz * 0.27, scale: 0.56 };
+        out[seat][idx] = {
+          x: clamp(cx + gx * 0.26, -7.3, 7.3),
+          z: clamp(cz + gz * 0.26, -7.3, 7.3),
+          scale: 0.58, y: n * 0.03,
+        };
       });
     }
   }
@@ -499,7 +543,7 @@ function applyLayoutInstant() {
   const layout = computeLayout();
   for (let seat = 0; seat < 4; seat++) for (let idx = 0; idx < 4; idx++) {
     const o = pieceObjs[seat][idx], L = layout[seat][idx];
-    o.group.position.set(L.x, 0, L.z);
+    o.group.position.set(L.x, L.y || 0, L.z);
     o.group.scale.setScalar(L.scale);
     o.targetScale = L.scale;
     o.body.scale.set(1, 1, 1);
@@ -612,6 +656,28 @@ function buildScene() {
   scene.background = new THREE.Color(0x171310);
   scene.fog = new THREE.Fog(0x171310, 55, 130);
   spriteTex = makeSpriteTexture();
+  // Procedural environment for glossy pawn/dice reflections (no downloads).
+  try {
+    const [envCanvas, ectx] = makeCanvas(256, 128);
+    const grad = ectx.createLinearGradient(0, 0, 0, 128);
+    grad.addColorStop(0, '#f5e6c8');
+    grad.addColorStop(0.45, '#8a6a4a');
+    grad.addColorStop(0.55, '#3a2a1c');
+    grad.addColorStop(1, '#171310');
+    ectx.fillStyle = grad;
+    ectx.fillRect(0, 0, 256, 128);
+    ectx.fillStyle = 'rgba(255,240,210,0.9)';
+    ectx.beginPath(); ectx.arc(70, 34, 16, 0, Math.PI * 2); ectx.fill();
+    ectx.fillStyle = 'rgba(160,190,255,0.55)';
+    ectx.beginPath(); ectx.arc(190, 40, 12, 0, Math.PI * 2); ectx.fill();
+    const envTex = new THREE.CanvasTexture(envCanvas);
+    envTex.mapping = THREE.EquirectangularReflectionMapping;
+    envTex.colorSpace = THREE.SRGBColorSpace;
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromEquirectangular(envTex).texture;
+    envTex.dispose();
+    pmrem.dispose();
+  } catch (e) { /* reflections are polish, never fatal */ }
 
   // Lights
   scene.add(new THREE.HemisphereLight(0xd7def5, 0x4a3421, 0.5));
@@ -624,6 +690,7 @@ function buildScene() {
   key.shadow.camera.near = 2; key.shadow.camera.far = 45;
   key.shadow.bias = -0.0005;
   key.shadow.normalBias = 0.02;
+  key.shadow.radius = 4;
   scene.add(key);
   const rim = new THREE.DirectionalLight(0x7fa0ff, 0.55);
   rim.position.set(-11, 7, -9);
@@ -706,45 +773,65 @@ function pawnGeometry() {
   return new THREE.LatheGeometry(pts, 48);
 }
 
+function makeCapTexture(seat) {
+  const [canvas, ctx] = makeCanvas(128, 128);
+  ctx.fillStyle = '#fffaf0';
+  ctx.fillRect(0, 0, 128, 128);
+  drawSeatSymbol(ctx, seat, 64, 64, 34, SEAT_HEX[seat]);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 function buildPieces() {
   pieceObjs = []; hitMeshes = [];
   const geo = pawnGeometry();
-  const capGeo = new THREE.SphereGeometry(0.082, 24, 16);
-  const capMat = new THREE.MeshPhysicalMaterial({
-    color: 0xfffaf0, roughness: 0.25, clearcoat: 1, clearcoatRoughness: 0.15,
-  });
-  const ringGeo = new THREE.RingGeometry(0.35, 0.45, 48);
+  const capGeo = new THREE.CylinderGeometry(0.1, 0.115, 0.045, 32);
+  const ringGeo = new THREE.RingGeometry(0.42, 0.58, 48);
+  const proxyGeo = new THREE.CylinderGeometry(0.44, 0.44, 0.9, 10);
+  const proxyMat = new THREE.MeshBasicMaterial({ visible: false });
   for (let seat = 0; seat < 4; seat++) {
-    const mat = new THREE.MeshPhysicalMaterial({
-      color: SEAT_COLORS[seat], roughness: 0.32,
-      clearcoat: 1, clearcoatRoughness: 0.18,
+    const capMat = new THREE.MeshPhysicalMaterial({
+      map: makeCapTexture(seat), roughness: 0.25,
+      clearcoat: 1, clearcoatRoughness: 0.15,
     });
     pieceObjs.push([]);
     for (let idx = 0; idx < 4; idx++) {
+      // Per-piece material so movable pieces can glow emissively.
+      const mat = new THREE.MeshPhysicalMaterial({
+        color: SEAT_COLORS[seat], roughness: 0.3,
+        clearcoat: 1, clearcoatRoughness: 0.18,
+        emissive: 0xffb300, emissiveIntensity: 0,
+      });
       const group = new THREE.Group();
       const body = new THREE.Group();
       const pawn = new THREE.Mesh(geo, mat);
       pawn.castShadow = true; pawn.receiveShadow = false;
       pawn.userData = { seat, piece: idx };
       const cap = new THREE.Mesh(capGeo, capMat);
-      cap.scale.set(1, 0.5, 1);
-      cap.position.y = 0.665;
+      cap.position.y = 0.675;
       cap.castShadow = true;
       cap.userData = { seat, piece: idx };
-      body.add(pawn, cap);
+      // Invisible fat proxy: tapping anywhere on/near the pawn works,
+      // including the far side and stacked pieces.
+      const proxy = new THREE.Mesh(proxyGeo, proxyMat);
+      proxy.position.y = 0.45;
+      proxy.userData = { seat, piece: idx };
+      body.add(pawn, cap, proxy);
       group.add(body);
       scene.add(group);
-      hitMeshes.push(pawn, cap);
+      hitMeshes.push(proxy, pawn, cap);
 
       const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({
-        color: 0xffd34d, transparent: true, opacity: 0.9,
+        color: 0xffd34d, transparent: true, opacity: 0.95,
         side: THREE.DoubleSide, depthWrite: false,
+        blending: THREE.AdditiveBlending,
       }));
       ring.rotation.x = -Math.PI / 2;
-      ring.position.y = 0.025;
+      ring.position.y = 0.03;
       ring.visible = false;
       scene.add(ring);
-      pieceObjs[seat].push({ group, body, ring, targetScale: 1 });
+      pieceObjs[seat].push({ group, body, ring, mat, targetScale: 1 });
     }
   }
 }
@@ -826,12 +913,15 @@ function updateCamera(now) {
   if (!camera) return;
   let sway = 0;
   const idleMs = now - cam.lastInteract;
-  if (idleMs > 4000 && !cam.dragging) {
+  if (autoRotate && !reducedMotion && idleMs > 4000 && !cam.dragging) {
     const blend = clamp((idleMs - 4000) / 2500, 0, 1);
     sway = Math.sin(elapsed * 0.35) * THREE.MathUtils.degToRad(1.5) * blend;
   }
   const az = cam.az + sway + cam.celebrateAz;
-  const d = cam.baseDist * cam.zoom;
+  const pulseZoom = now < focusPulseUntil && !reducedMotion
+    ? 1 - 0.06 * Math.sin(Math.PI * (1 - (focusPulseUntil - now) / 900))
+    : 1;
+  const d = cam.baseDist * cam.zoom * pulseZoom;
   const sp = Math.sin(cam.polar);
   camera.position.set(
     cam.target.x + d * sp * Math.sin(az),
@@ -877,7 +967,11 @@ function handleTap(e) {
   raycaster.setFromCamera(new THREE.Vector2(ndc.x, ndc.y), camera);
   const pieceHits = raycaster.intersectObjects(hitMeshes, false);
   if (pieceHits.length) {
-    const { seat, piece } = pieceHits[0].object.userData;
+    // A glowing (movable) piece wins over anything stacked in front of it.
+    const hit = pieceHits.find((h) =>
+      highlightSet.has(h.object.userData.seat * 4 + h.object.userData.piece)
+    ) || pieceHits[0];
+    const { seat, piece } = hit.object.userData;
     if (opts.onPieceTap) opts.onPieceTap(seat, piece);
     return;
   }
@@ -980,12 +1074,19 @@ function frame(now) {
       const o = pieceObjs[seat][idx];
       const active = highlightSet.has(seat * 4 + idx);
       o.ring.visible = active;
+      if (o.mat) {
+        o.mat.emissiveIntensity = active
+          ? (reducedMotion ? 0.45 : 0.38 + Math.sin(elapsed * 5) * 0.22)
+          : 0;
+      }
       if (active) {
         o.ring.position.x = o.group.position.x;
         o.ring.position.z = o.group.position.z;
-        o.ring.scale.setScalar(pulse * Math.max(0.7, o.group.scale.x));
-        o.ring.material.opacity = 0.7 + Math.sin(elapsed * 5) * 0.3;
-        if (!processing) o.body.position.y = 0.07 + Math.sin(elapsed * 5 + idx) * 0.045;
+        o.ring.scale.setScalar(pulse * Math.max(0.75, o.group.scale.x));
+        o.ring.material.opacity = 0.75 + Math.sin(elapsed * 5) * 0.25;
+        if (!processing && !reducedMotion) {
+          o.body.position.y = 0.07 + Math.sin(elapsed * 5 + idx) * 0.045;
+        }
       } else if (!processing && o.body.position.y !== 0) {
         o.body.position.y = 0;
       }
@@ -993,9 +1094,10 @@ function frame(now) {
   }
   // Turn glow pulse.
   if (turnGlowGroup && turnGlowGroup.visible) {
-    const k = 0.5 + Math.sin(elapsed * 3.2) * 0.5;
-    turnGlowMats[0].opacity = 0.3 + k * 0.35;
-    turnGlowLight.intensity = 4 + k * 4;
+    // Elegant edge glow, not a colour flood over the whole quadrant.
+    const k = reducedMotion ? 0.5 : 0.5 + Math.sin(elapsed * 3.2) * 0.5;
+    turnGlowMats[0].opacity = 0.14 + k * 0.16;
+    turnGlowLight.intensity = 0.8 + k * 0.8;
   }
 
   updateCamera(now);
@@ -1145,6 +1247,16 @@ function setPieces(pieces) {
         const v = pieces[s] && pieces[s][i];
         return Number.isFinite(v) ? clamp(Math.round(v), -1, 56) : -1;
       }));
+    // Quick games use 2-3 pieces: hide the unused pawns completely.
+    if (pieceObjs.length) {
+      for (let seat = 0; seat < 4; seat++) {
+        const rowLen = Array.isArray(pieces[seat]) ? pieces[seat].length : 4;
+        for (let idx = 0; idx < 4; idx++) {
+          pieceObjs[seat][idx].group.visible = idx < rowLen;
+          pieceObjs[seat][idx].ring.visible = false;
+        }
+      }
+    }
   }
   cancelAnimations();
   if (dice) { dice.position.copy(diceHome); dice.scale.set(1, 1, 1); }
@@ -1192,10 +1304,10 @@ function setTurnGlow(seatOrNull) {
   turnGlowMats[0].color.copy(SEAT_COLORS[seatOrNull]);
   turnGlowLight.color.copy(SEAT_COLORS[seatOrNull]);
   turnGlowLight.position.set(x, 2.4, z);
-  turnGlowLight.intensity = 6;
+  turnGlowLight.intensity = 1.2;
 }
 function celebrate(seat) {
-  if (!scene) return Promise.resolve();
+  if (!scene || reducedMotion) return Promise.resolve();
   return runExclusive(async (gen) => {
     const [bc, br] = BASE_CENTERS[seat];
     const [bx, bz] = gridToWorld(bc, br);
@@ -1241,9 +1353,33 @@ function dispose() {
   pointers.clear(); downInfo = null;
 }
 
+function setQuality(mode) {
+  qualityMode = ['auto', 'high', 'low'].includes(mode) ? mode : 'auto';
+  if (!renderer) return;
+  if (qualityMode === 'low') {
+    renderer.setPixelRatio(1);
+    renderer.shadowMap.enabled = false;
+  } else if (qualityMode === 'high') {
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.shadowMap.enabled = true;
+  } else {
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.shadowMap.enabled = true;
+    pixelRatioStep = 0;
+  }
+  if (scene) scene.traverse((obj) => {
+    if (obj.material) obj.material.needsUpdate = true;
+  });
+  onResize();
+}
+function setReducedMotion(on) { reducedMotion = !!on; }
+function setAutoRotate(on) { autoRotate = !!on; }
+function focusPulse() { focusPulseUntil = performance.now() + 900; }
+
 export const Board3D = {
   init, setPieces, animateRoll, setDiceFace, animateMove,
   setHighlights, clearHighlights, setTurnGlow, celebrate,
+  setQuality, setReducedMotion, setAutoRotate, focusPulse,
   resetCamera, resize: () => { if (renderer) onResize(); }, dispose,
 };
 if (typeof window !== 'undefined') window.Board3D = Board3D;

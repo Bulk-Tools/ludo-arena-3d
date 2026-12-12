@@ -82,13 +82,33 @@
   // Firebase stores seats as an object {"0":..,"1":..} and drops nulls, so
   // every read is normalized to the canonical in-memory shape here.
 
-  function normalizePieces(raw) {
+  var DEFAULT_OPTIONS = {
+    piecesPerPlayer: 4, turnSeconds: 30, captureBonus: true,
+    sixBonus: true, exactFinish: true, botDifficulty: "normal", private: false
+  };
+  function normalizeOptions(raw) {
+    var out = clone(DEFAULT_OPTIONS);
+    if (!isObj(raw)) return out;
+    if ([2, 3, 4].indexOf(raw.piecesPerPlayer) !== -1) out.piecesPerPlayer = raw.piecesPerPlayer;
+    if ([15, 30, 60].indexOf(raw.turnSeconds) !== -1) out.turnSeconds = raw.turnSeconds;
+    ["captureBonus", "sixBonus", "exactFinish", "private"].forEach(function (k) {
+      if (typeof raw[k] === "boolean") out[k] = raw[k];
+    });
+    if (["easy", "normal", "hard"].indexOf(raw.botDifficulty) !== -1) {
+      out.botDifficulty = raw.botDifficulty;
+    }
+    return out;
+  }
+
+  function normalizePieces(raw, count) {
     var rows = toArray(raw);
     var out = [];
     for (var s = 0; s < 4; s++) {
       var row = toArray(rows[s]);
+      var n = [2, 3, 4].indexOf(count) !== -1 ? count
+        : ([2, 3, 4].indexOf(row.length) !== -1 ? row.length : 4);
       var r = [];
-      for (var p = 0; p < 4; p++) r.push(toInt(row[p], -1));
+      for (var p = 0; p < n; p++) r.push(toInt(row[p], -1));
       out.push(r);
     }
     return out;
@@ -96,12 +116,17 @@
 
   function normalizeSeat(raw) {
     if (!isObj(raw) || !raw.uid) return null;
-    return {
+    var seat = {
       uid: String(raw.uid),
       name: raw.name != null ? String(raw.name) : "",
       bot: !!raw.bot,
       ready: !!raw.ready
     };
+    if (typeof raw.pid === "string") seat.pid = raw.pid;
+    if (typeof raw.flag === "string") seat.flag = raw.flag;
+    if (typeof raw.level === "number") seat.level = raw.level;
+    if (typeof raw.rating === "number") seat.rating = raw.rating;
+    return seat;
   }
 
   function normalizeSeats(raw) {
@@ -124,7 +149,7 @@
       .slice(-30);
   }
 
-  function normalizeState(raw) {
+  function normalizeState(raw, options) {
     if (!isObj(raw)) return null;
     var dice = null;
     if (isObj(raw.dice)) {
@@ -149,11 +174,22 @@
       };
       if (raw.lastMove.forfeit) lastMove.forfeit = true;
       if (raw.lastMove.pass) lastMove.pass = true;
+      if (raw.lastMove.auto) lastMove.auto = true;
+    }
+    var statsRaw = isObj(raw.stats) ? raw.stats : {};
+    function statRow(v) {
+      var arr = toArray(v);
+      return [0, 1, 2, 3].map(function (i) { return Math.max(0, toInt(arr[i], 0)); });
     }
     return {
       turn: toInt(raw.turn, 0),
       dice: dice,
-      pieces: normalizePieces(raw.pieces),
+      pieces: normalizePieces(raw.pieces, options && options.piecesPerPlayer),
+      stats: {
+        captures: statRow(statsRaw.captures),
+        sixes: statRow(statsRaw.sixes),
+        forfeits: statRow(statsRaw.forfeits)
+      },
       moveSeq: toInt(raw.moveSeq, 0),
       winner: raw.winner === null || raw.winner === undefined ? null : toInt(raw.winner, null),
       lastMove: lastMove,
@@ -179,26 +215,39 @@
     Object.keys(spectators).forEach(function (uid) {
       if (nowMs == null || nowMs - spectators[uid].ts <= 90000) spectatorCount++;
     });
+    var options = normalizeOptions(raw.options);
     return {
       id: id,
       name: raw.name != null ? String(raw.name) : "",
       host: raw.host != null ? String(raw.host) : null,
+      options: options,
+      chat: toArray(raw.chat).filter(isObj).slice(-30),
+      muted: isObj(raw.muted) ? clone(raw.muted) : {},
+      resultSummary: isObj(raw.resultSummary) ? clone(raw.resultSummary) : null,
       status: raw.status === "playing" || raw.status === "finished" ? raw.status : "waiting",
       createdAt: toInt(raw.createdAt, 0),
       startedAt: raw.startedAt == null ? null : toInt(raw.startedAt, 0),
       seats: normalizeSeats(raw.seats),
       spectators: spectators,
       spectatorCount: spectatorCount,
-      state: normalizeState(raw.state),
+      state: normalizeState(raw.state, options),
       log: normalizeLog(raw.log)
     };
   }
 
-  function initialState(turn) {
+  function initialState(turn, options) {
+    var n = options && [2, 3, 4].indexOf(options.piecesPerPlayer) !== -1
+      ? options.piecesPerPlayer : 4;
+    function row() {
+      var r = [];
+      for (var i = 0; i < n; i++) r.push(-1);
+      return r;
+    }
     return {
       turn: turn,
       dice: null,
-      pieces: [[-1, -1, -1, -1], [-1, -1, -1, -1], [-1, -1, -1, -1], [-1, -1, -1, -1]],
+      pieces: [row(), row(), row(), row()],
+      stats: { captures: [0, 0, 0, 0], sixes: [0, 0, 0, 0], forfeits: [0, 0, 0, 0] },
       moveSeq: 0,
       winner: null,
       lastMove: null,
@@ -219,6 +268,7 @@
       .map(function (id) { return normalizeRoom(raw[id], id, nowMs); })
       .filter(function (rm) {
         if (!rm) return false;
+        if (rm.options && rm.options.private) return false; // unlisted
         if (rm.status === "finished") {
           var finishedAt = rm.state && rm.state.lastMove ? rm.state.lastMove.ts : rm.createdAt;
           if (nowMs - finishedAt > 10 * 60 * 1000) return false;
@@ -233,7 +283,7 @@
       .map(function (rm) {
         return {
           id: rm.id, name: rm.name, host: rm.host, status: rm.status,
-          createdAt: rm.createdAt, seats: rm.seats,
+          createdAt: rm.createdAt, seats: rm.seats, options: rm.options,
           spectatorCount: rm.spectatorCount
         };
       });
@@ -403,6 +453,8 @@
     var config = opts.config;
     var apiBase = opts.apiBase != null ? String(opts.apiBase) : "";
     var name = opts.name != null ? String(opts.name) : "Player";
+    var profile = null; // {playerId, profileToken} for community features
+    var lastRejoin = null; // {roomId, rejoinToken, rejoinCode} from seat intents
     // 5 s: the server treats a host as away after 15 s without a
     // heartbeat, so presence must refresh well inside that window.
     var heartbeatMs = opts.heartbeatMs != null ? opts.heartbeatMs : 5000;
@@ -430,7 +482,8 @@
       var bot = opts.bot ||
         (typeof window !== "undefined" ? window.LudoBot : null);
       if (bot && typeof bot.chooseMove === "function") {
-        var mv = bot.chooseMove(clone(pieces), seat, diceValue, legal, random);
+        var difficulty = room && room.options && room.options.botDifficulty;
+        var mv = bot.chooseMove(clone(pieces), seat, diceValue, legal, random, difficulty);
         if (mv) return mv;
       }
       return legal.length ? legal[0] : null; // never freeze the room
@@ -630,7 +683,9 @@
       if (!db || !uid) return Promise.resolve();
       var ref = db.ref("presence/" + uid);
       ref.onDisconnect().remove();
-      return ref.set({ name: name, ts: now() }).catch(function () {
+      var entry = { name: name, ts: now() };
+      if (profile && profile.playerId) entry.pid = profile.playerId;
+      return ref.set(entry).catch(function () {
         // Heartbeat retries; presence is best-effort, never fatal.
       });
     }
@@ -782,6 +837,15 @@
         return intent(action, body);
       }).then(function (data) {
         if (!data) throw new Error(session.lastError || "Online action failed");
+        if (data.rejoinToken && data.rejoinCode) {
+          lastRejoin = {
+            roomId: data.roomId || body.roomId,
+            seat: data.seat,
+            rejoinToken: data.rejoinToken,
+            rejoinCode: data.rejoinCode
+          };
+          if (typeof session.onRejoin === "function") session.onRejoin(clone(lastRejoin));
+        }
         var id = wantRoomId ? data.roomId : body.roomId;
         if (!id) throw new Error("Online server returned no room");
         enterRoom(String(id), data.role);
@@ -828,7 +892,7 @@
         }
         var legal;
         try {
-          legal = rules().legalMoves(clone(cur.pieces), turnSeat, cur.dice.value);
+          legal = rules().legalMoves(clone(cur.pieces), turnSeat, cur.dice.value, room.options);
         } catch (e) {
           done();
           return;
@@ -907,21 +971,55 @@
         };
       },
 
-      createRoom: function (roomName) {
-        return enterFromIntent("create-room", {
+      createRoom: function (roomName, options) {
+        var body = {
           name: name,
-          roomName: roomName != null ? String(roomName) : name + "'s room"
-        }, true);
+          roomName: roomName != null ? String(roomName) : ""
+        };
+        if (options) body.options = options;
+        if (profile) {
+          body.playerId = profile.playerId;
+          body.profileToken = profile.profileToken;
+        }
+        return enterFromIntent("create-room", body, true);
       },
       quickMatch: function () {
-        return enterFromIntent("quick-match", { name: name }, true);
+        var body = { name: name };
+        if (profile) {
+          body.playerId = profile.playerId;
+          body.profileToken = profile.profileToken;
+        }
+        return enterFromIntent("quick-match", body, true);
       },
       joinRoom: function (id) {
-        // Throws on failure (e.g. room not found), matching the old
-        // session behaviour main.js expects.
-        return enterFromIntent("join-room",
-          { roomId: String(id), name: name }, false);
+        var body = { roomId: String(id), name: name };
+        if (profile) {
+          body.playerId = profile.playerId;
+          body.profileToken = profile.profileToken;
+        }
+        return enterFromIntent("join-room", body, false);
       },
+      reclaimSeat: function (id, secret) {
+        var body = { roomId: String(id) };
+        if (secret && secret.token) body.token = secret.token;
+        if (secret && secret.code) body.code = secret.code;
+        return enterFromIntent("reclaim-seat", body, false);
+      },
+      setProfile: function (p) {
+        profile = p && p.playerId ? p : null;
+        if (presenceJoined) writePresence();
+      },
+      profile: function () { return clone(profile); },
+      rejoinInfo: function () { return clone(lastRejoin); },
+      onRejoin: null,
+      // Generic intent + read-only db access for community features.
+      // Writes still go through server intents only (presence excepted);
+      // dbRef is used for public reads only (players, lobbyChat).
+      intent: function (action, body) { return intent(action, body || {}); },
+      dbRef: function (path) {
+        return ensureAuth().then(function () { return db.ref(path); });
+      },
+      presenceMap: function () { return clone(presenceMap); },
       spectateRoom: function (id) {
         return enterFromIntent("spectate-join",
           { roomId: String(id), name: name }, false);
@@ -1056,7 +1154,8 @@
       var bot = opts.bot ||
         (typeof window !== "undefined" ? window.LudoBot : null);
       if (bot && typeof bot.chooseMove === "function") {
-        var mv = bot.chooseMove(clone(pieces), seat, diceValue, legal, random);
+        var difficulty = room && room.options && room.options.botDifficulty;
+        var mv = bot.chooseMove(clone(pieces), seat, diceValue, legal, random, difficulty);
         if (mv) return mv;
       }
       return legal.length ? legal[0] : null; // never freeze the room
@@ -1200,6 +1299,11 @@
 
     // ------------------------------------------------------------ game flow
 
+    function roomOptions() {
+      return room && room.options ? room.options : DEFAULT_OPTIONS;
+    }
+    function sixBonusOn() { return roomOptions().sixBonus !== false; }
+
     function rollFor(seat) {
       if (!room || room.status !== "playing" || !room.state) return Promise.resolve(false);
       var state = room.state;
@@ -1217,22 +1321,23 @@
           return undefined;
         }
         cur.dice = { value: value, by: uid, seq: expectedSeq, ts: ts };
+        if (value === 6) cur.stats.sixes[seat] += 1;
         return cur;
       }).then(function (res) {
-        if (res.committed && value === 6) {
-          appendLog(id, colorName(seat) + " rolled 6");
+        if (res.committed) {
+          appendLog(id, colorName(seat) + " rolled " + value);
         }
         return !!res.committed;
       });
     }
 
-    function moveFor(seat, pieceIndex) {
+    function moveFor(seat, pieceIndex, auto) {
       if (!room || room.status !== "playing" || !room.state) return Promise.resolve(false);
       var state = room.state;
       if (state.turn !== seat || !state.dice || state.winner !== null) {
         return Promise.resolve(false);
       }
-      var legal = rules().legalMoves(clone(state.pieces), seat, state.dice.value);
+      var legal = rules().legalMoves(clone(state.pieces), seat, state.dice.value, roomOptions());
       var chosen = null;
       legal.forEach(function (mv) { if (mv.piece === pieceIndex) chosen = mv; });
       if (!chosen) return Promise.resolve(false);
@@ -1248,23 +1353,28 @@
             !cur.dice || cur.dice.seq !== expectedSeq || cur.winner !== null) {
           return undefined;
         }
-        var moves = r.legalMoves(clone(cur.pieces), seat, cur.dice.value);
+        var moves = r.legalMoves(clone(cur.pieces), seat, cur.dice.value, roomOptions());
         var mv = null;
         moves.forEach(function (m) { if (m.piece === pieceIndex) mv = m; });
         if (!mv) return undefined;
         var newPieces = r.applyMove(clone(cur.pieces), seat, mv);
         var winner = r.isWinner(clone(newPieces), seat) ? seat : null;
-        var extra = winner === null && !!r.extraTurnEarned(cur.dice.value, mv);
+        var extra = winner === null && !!r.extraTurnEarned(cur.dice.value, mv, roomOptions());
+        var stats = clone(cur.stats);
+        if (mv.captures && mv.captures.length) stats.captures[seat] += mv.captures.length;
+        var lastMove = {
+          seat: seat, piece: mv.piece, from: mv.from, to: mv.to,
+          captured: clone(mv.captures || []), ts: ts
+        };
+        if (auto) lastMove.auto = true;
         return {
           turn: winner !== null || extra ? seat : nextActiveSeat(seat, seatsSnapshot),
           dice: null,
-          pieces: normalizePieces(newPieces),
+          pieces: normalizePieces(newPieces, roomOptions().piecesPerPlayer),
+          stats: stats,
           moveSeq: cur.moveSeq + 1,
           winner: winner,
-          lastMove: {
-            seat: seat, piece: mv.piece, from: mv.from, to: mv.to,
-            captured: clone(mv.captures || []), ts: ts
-          },
+          lastMove: lastMove,
           // Extra turn via capture/home with dice != 6 resets the streak.
           sixStreak: cur.dice.value === 6 ? cur.sixStreak + 1 : 0
         };
@@ -1272,6 +1382,7 @@
         if (!res.committed) return false;
         var written = normalizeState(res.value);
         var lm = written ? written.lastMove : null;
+        if (auto) appendLog(id, colorName(seat) + " ran out of time — auto-moved");
         if (written && written.winner !== null) {
           transport.update("rooms/" + id, { status: "finished" });
           appendLog(id, colorName(seat) + " won the game");
@@ -1282,6 +1393,8 @@
           appendLog(id, colorName(seat) + " reached home");
         } else if (lm && lm.from === -1) {
           appendLog(id, colorName(seat) + " entered the track");
+        } else {
+          appendLog(id, colorName(seat) + " moved");
         }
         return true;
       });
@@ -1296,9 +1409,11 @@
       }
       var seat = state.turn;
       var diceValue = state.dice.value;
-      var forfeit = diceValue === 6 && state.sixStreak >= 2;
+      var forfeit = sixBonusOn() && diceValue === 6 && state.sixStreak >= 2;
+      var autoPass = !!(room.seats[seat] && !room.seats[seat].bot &&
+        now() > state.dice.ts + roomOptions().turnSeconds * 1000);
       if (!forfeit &&
-          rules().legalMoves(clone(state.pieces), seat, diceValue).length > 0) {
+          rules().legalMoves(clone(state.pieces), seat, diceValue, roomOptions()).length > 0) {
         return Promise.resolve(false);
       }
       var id = roomId;
@@ -1312,31 +1427,35 @@
             cur.winner !== null) {
           return undefined;
         }
-        var isForfeit = cur.dice.value === 6 && cur.sixStreak >= 2;
+        var isForfeit = sixBonusOn() && cur.dice.value === 6 && cur.sixStreak >= 2;
         if (!isForfeit &&
-            r.legalMoves(clone(cur.pieces), seat, cur.dice.value).length > 0) {
+            r.legalMoves(clone(cur.pieces), seat, cur.dice.value, roomOptions()).length > 0) {
           return undefined;
         }
         var lastMove = {
           seat: seat, piece: -1, from: -1, to: -1, captured: [], ts: ts
         };
         if (isForfeit) lastMove.forfeit = true; else lastMove.pass = true;
+        if (autoPass) lastMove.auto = true;
+        var stats = clone(cur.stats);
+        if (isForfeit) stats.forfeits[seat] += 1;
+        var rollsAgain = !isForfeit && cur.dice.value === 6 && sixBonusOn();
         return {
-          turn: isForfeit || cur.dice.value !== 6
-            ? nextActiveSeat(seat, seatsSnapshot)
-            : seat, // rolled 6, no move: same seat rolls again
+          turn: rollsAgain ? seat : nextActiveSeat(seat, seatsSnapshot),
           dice: null,
           pieces: cur.pieces,
+          stats: stats,
           moveSeq: cur.moveSeq + 1,
           winner: null,
           lastMove: lastMove,
-          sixStreak: isForfeit ? 0 : (cur.dice.value === 6 ? cur.sixStreak + 1 : 0)
+          sixStreak: rollsAgain ? cur.sixStreak + 1 : 0
         };
       }).then(function (res) {
         if (!res.committed) return false;
+        if (autoPass) appendLog(id, colorName(seat) + " ran out of time");
         if (forfeit) {
           appendLog(id, colorName(seat) + " rolled three 6s — turn forfeited");
-        } else if (diceValue === 6) {
+        } else if (diceValue === 6 && sixBonusOn()) {
           appendLog(id, colorName(seat) + " rolled 6 but has no move — rolls again");
         } else {
           appendLog(id, colorName(seat) + " has no move — turn passes");
@@ -1361,17 +1480,17 @@
             if (!room || !room.state || room.state.turn !== seat ||
                 !room.state.dice || room.state.dice.seq !== seq) return;
             var legal = rules().legalMoves(
-              clone(room.state.pieces), seat, room.state.dice.value);
+              clone(room.state.pieces), seat, room.state.dice.value, roomOptions());
             if (!legal.length) return; // resolution pass is already queued
             var mv = botChoose(room.state.pieces, seat, room.state.dice.value, legal);
-            if (mv) moveFor(seat, mv.piece);
+            if (mv) moveFor(seat, mv.piece, true);
           });
         });
       } else {
-        var legal = rules().legalMoves(clone(state.pieces), seat, state.dice.value);
+        var legal = rules().legalMoves(clone(state.pieces), seat, state.dice.value, roomOptions());
         if (!legal.length) return;
         var mv = botChoose(state.pieces, seat, state.dice.value, legal);
-        if (mv) moveFor(seat, mv.piece);
+        if (mv) moveFor(seat, mv.piece, true);
       }
     }
 
@@ -1410,8 +1529,8 @@
       }
 
       if (state.dice) {
-        var legal = rules().legalMoves(clone(state.pieces), turnSeat, state.dice.value);
-        var forfeit = state.dice.value === 6 && state.sixStreak >= 2;
+        var legal = rules().legalMoves(clone(state.pieces), turnSeat, state.dice.value, roomOptions());
+        var forfeit = sixBonusOn() && state.dice.value === 6 && state.sixStreak >= 2;
         if (forfeit || legal.length === 0) {
           // Primary resolver: the turn seat's own client (or the driver for
           // a bot / absent human). The driver also queues a slower backup
@@ -1434,7 +1553,7 @@
             if (!room || !room.state || room.state.turn !== turnSeat ||
                 !room.state.dice || room.state.dice.seq !== seq2) return;
             var moves = rules().legalMoves(
-              clone(room.state.pieces), turnSeat, room.state.dice.value);
+              clone(room.state.pieces), turnSeat, room.state.dice.value, roomOptions());
             if (!moves.length) return;
             var mv = botChoose(room.state.pieces, turnSeat, room.state.dice.value, moves);
             if (mv) moveFor(turnSeat, mv.piece);
@@ -1460,7 +1579,7 @@
       var base = state.dice
         ? state.dice.ts
         : (state.lastMove ? state.lastMove.ts : (room.startedAt || room.createdAt));
-      var deadline = base + turnMs;
+      var deadline = base + (roomOptions().turnSeconds ? roomOptions().turnSeconds * 1000 : turnMs);
       if (now() <= deadline) return;
       if (state.turn === mySeatIndex()) {
         autoAct(state.turn); // my own client acts for idle me
@@ -1635,15 +1754,18 @@
       return code;
     }
 
-    function createRoom(roomName) {
+    function createRoom(roomName, options) {
       return joinPresence().then(function () {
         if (roomId) return leaveRoom();
       }).then(function () {
         var attempt = function (triesLeft) {
           var id = makeRoomCode();
           var roomObj = {
-            name: roomName != null ? String(roomName) : name + "'s room",
+            name: roomName ? String(roomName) : name + "'s room",
             host: uid,
+            options: normalizeOptions(options),
+            chat: [],
+            muted: {},
             status: "waiting",
             createdAt: now(),
             startedAt: null,
@@ -1895,7 +2017,7 @@
         return transport.update("rooms/" + id, {
           status: "playing",
           startedAt: now(),
-          state: initialState(firstFilled),
+          state: initialState(firstFilled, norm.options),
           log: norm.log.concat([isRematch ? "Rematch" : "Game started"]).slice(-30)
         }).then(function () { return true; });
       });
@@ -1968,6 +2090,31 @@
       room: function () { return room ? clone(room) : null; },
       role: function () { return clone(role); },
 
+      chat: function (payload) {
+        if (!roomId || !room) return Promise.resolve(false);
+        var seat = mySeatIndex();
+        var isSpectator = seat === null && !!room.spectators[uid];
+        if (seat === null && !isSpectator) return Promise.resolve(false);
+        var entry = {
+          uid: uid,
+          name: seat !== null ? room.seats[seat].name : room.spectators[uid].name,
+          seat: seat, ts: now()
+        };
+        if (payload && typeof payload.text === "string") {
+          entry.text = payload.text.slice(0, 120);
+        } else if (payload && typeof payload.emote === "string") {
+          entry.emote = payload.emote;
+        } else {
+          return Promise.resolve(false);
+        }
+        var id = roomId;
+        return transport.transaction("rooms/" + id, function (current) {
+          if (!isObj(current)) return undefined;
+          var next = clone(current);
+          next.chat = toArray(current.chat).concat([entry]).slice(-30);
+          return next;
+        }).then(function (res) { return !!res.committed; });
+      },
       setReady: setReady,
       addBot: addBot,
       removeBot: removeBot,

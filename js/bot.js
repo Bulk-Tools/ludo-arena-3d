@@ -4,7 +4,8 @@
  * No DOM, no Firebase, no dependencies. Runs in Node (require) and in the
  * browser (window.LudoBot, using window.LudoRules).
  *
- * chooseMove(pieces, seat, dice, legalMoves, rng) -> one of legalMoves,
+ * chooseMove(pieces, seat, dice, legalMoves, rng, difficulty) -> one of
+ * legalMoves. difficulty: 'easy' | 'normal' (default) | 'hard'.
  * or null if legalMoves is empty. `rng` is an optional function returning
  * [0, 1); Math.random is used when it is not supplied.
  */
@@ -24,8 +25,9 @@
   /* How many of `seat`'s own pieces sit at relative position `pos`. */
   function ownCountAt(pieces, seat, pos) {
     var n = 0;
-    for (var i = 0; i < 4; i++) {
-      if (pieces[seat][i] === pos) n++;
+    var row = pieces[seat] || [];
+    for (var i = 0; i < row.length; i++) {
+      if (row[i] === pos) n++;
     }
     return n;
   }
@@ -41,8 +43,9 @@
     var threats = 0;
     for (var s = 0; s < 4; s++) {
       if (s === seat) continue;
-      for (var i = 0; i < 4; i++) {
-        var oppAbs = absSquare(s, pieces[s][i]);
+      var orow = pieces[s] || [];
+      for (var i = 0; i < orow.length; i++) {
+        var oppAbs = absSquare(s, orow[i]);
         if (oppAbs === null) continue;
         var behind = (abs - oppAbs + 52) % 52;
         if (behind >= 1 && behind <= 6) threats++;
@@ -60,7 +63,7 @@
    *   > plain progress,
    * with penalties for landing in danger and for breaking a blockade.
    */
-  function scoreMove(pieces, seat, move) {
+  function scoreMove(pieces, seat, move, hard) {
     var score = 0;
     var from = move.from;
     var to = move.to;
@@ -119,19 +122,39 @@
       }
     }
 
+    if (hard) {
+      // Endgame race: pushing home-column pieces and finishing matters
+      // more; also get pieces out of base early instead of racing one.
+      if (to >= 51) score += 18;
+      if (move.leavesBase) {
+        var inBase = 0;
+        var myRow = pieces[seat] || [];
+        for (var b = 0; b < myRow.length; b++) if (myRow[b] === -1) inBase++;
+        if (inBase >= 2) score += 16;
+      }
+      // A capture that also lands safe/blockade is a double win.
+      if (move.captures.length > 0 && (move.formsBlockade ||
+          (to <= 50 && isSafeAbs(absSquare(seat, to))))) score += 20;
+    }
+
     return score;
   }
 
-  function chooseMove(pieces, seat, dice, legalMoves, rng) {
+  function chooseMove(pieces, seat, dice, legalMoves, rng, difficulty) {
     if (!legalMoves || legalMoves.length === 0) return null;
     var random = typeof rng === 'function' ? rng : Math.random;
+    if (difficulty === 'easy' && random() < 0.75) {
+      // Easy bots play almost at random and often miss captures.
+      return legalMoves[Math.floor(random() * legalMoves.length) % legalMoves.length];
+    }
+    var hard = difficulty === 'hard';
 
     var best = null;
     var bestScore = -Infinity;
     for (var i = 0; i < legalMoves.length; i++) {
       // Small random jitter so bots are not perfectly predictable. It is
       // far smaller than any tactical bonus, so it only breaks near-ties.
-      var score = scoreMove(pieces, seat, legalMoves[i]) + random() * 4;
+      var score = scoreMove(pieces, seat, legalMoves[i], hard) + random() * (hard ? 0.5 : 4);
       if (score > bestScore) {
         bestScore = score;
         best = legalMoves[i];

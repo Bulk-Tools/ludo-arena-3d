@@ -1,0 +1,36 @@
+/* Ludo Arena 3D service worker: caches the static shell so vs-Computer
+ * works offline and the game installs to the home screen.
+ * NEVER caches /api responses (game state is server-authoritative). */
+const CACHE = 'ludo-arena-v2';
+const SHELL = [
+  './', './index.html', './css/style.css', './manifest.webmanifest',
+  './icons/icon-192.png', './icons/icon-512.png',
+  './js/i18n.js', './js/ludo-rules.js', './js/bot.js', './js/sound.js',
+  './js/net.js', './js/ui.js', './js/community.js', './js/main.js',
+  './js/board3d.js', './js/firebase-config.js', './lib/three.module.js'
+];
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches.open(CACHE).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting())
+  );
+});
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys().then((keys) => Promise.all(
+      keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))
+    )).then(() => self.clients.claim())
+  );
+});
+self.addEventListener('fetch', (event) => {
+  const url = new URL(event.request.url);
+  if (event.request.method !== 'GET') return;
+  if (url.pathname.includes('/api/')) return; // never cache intents
+  if (url.origin !== self.location.origin) return; // Firebase SDK etc: network
+  event.respondWith(
+    caches.match(event.request).then((hit) => hit || fetch(event.request).then((res) => {
+      const copy = res.clone();
+      caches.open(CACHE).then((cache) => cache.put(event.request, copy));
+      return res;
+    }).catch(() => caches.match('./index.html')))
+  );
+});

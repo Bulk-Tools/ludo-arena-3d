@@ -18,17 +18,18 @@ const MAX_TRACKED_UIDS = 5000;
  * predictably as their accepted calls age out of the window.
  * The optional nowMs parameter exists for deterministic tests.
  */
-function allow(uid, limit, windowMs, nowMs) {
+function allow(uid, limit, windowMs, nowMs, bucket) {
   const max = limit === undefined ? 40 : limit;
   const span = windowMs === undefined ? 10000 : windowMs;
   const now = nowMs === undefined ? Date.now() : nowMs;
   if (typeof uid !== 'string' || uid.length === 0) return false;
 
-  let stamps = windows.get(uid);
+  const key = bucket ? uid + '|' + bucket : uid;
+  let stamps = windows.get(key);
   if (!stamps) {
     if (windows.size >= MAX_TRACKED_UIDS) prune(now, span);
     stamps = [];
-    windows.set(uid, stamps);
+    windows.set(key, stamps);
   }
   const cutoff = now - span;
   let drop = 0;

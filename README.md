@@ -100,15 +100,22 @@ idle or disconnected player cannot freeze a room (bot takeover after
   exist only as server transitions. Clients have no code path that
   writes `rooms` (verified by grep + harness test).
 - **Least-privilege rules** (`database.rules.json`): `presence`
-  writable only by its owner with shape validation; `rooms` readable
-  by all (lobby/spectate), writable only by the server uid;
-  everything else denied.
+  writable only by its owner with shape validation (optional `pid`);
+  `rooms`, `players`, `lobbyChat` readable by all, writable only by
+  the server uid; `secrets` (rejoin/profile hashes), `invites`, `dms`
+  and `reports` are not readable by anyone and writable only by the
+  server uid; everything else denied. **v2.0.0 deploy order: publish
+  the updated rules BEFORE deploying the new code** — until then the
+  server cannot write `secrets/`/`players/`, so rejoin codes and
+  profiles will not be issued (games still work).
 - **Server identity:** a dedicated Email/Password Firebase user.
   Functions sign in via Auth REST using env vars and write RTDB via
   REST. No Admin SDK, no service-account key file in the repo.
 - **Validation + rate limits:** every intent field validated (types,
-  lengths, charset, ranges); per-uid rate limiting (40 intents/10 s,
-  tick 120/10 s); 8 KB body cap; POST-only endpoints.
+  lengths, charset, ranges); per-uid rate limiting with per-action
+  buckets (create-room 6/10 s, quick-match 10/10 s, chat 20/10 s,
+  reclaim 10/10 s plus a 5-failures/10 min seat-code limit, tick
+  120/10 s); 8 KB body cap; POST-only endpoints.
 - **Headers:** CSP (self + gstatic scripts + Firebase endpoints,
   importmap allowed by sha256 hash), `X-Content-Type-Options`,
   `Referrer-Policy`, `X-Frame-Options`, `Permissions-Policy` — see
@@ -137,7 +144,7 @@ the real deadline.
 npm start          # python3 -m http.server 8765
 # open http://127.0.0.1:8765 — vs-computer works fully offline.
 # Online play needs the deployed /api functions + Firebase config.
-npm test           # rules + bot games + local flow + api cheating tests
+npm test           # rules + bot games + local flow + api cheating + v2 features
 ```
 
 ## Deploy
@@ -146,7 +153,9 @@ npm test           # rules + bot games + local flow + api cheating tests
    auth; create the server user (email/password); create the
    Realtime Database.
 2. Publish `database.rules.json` after replacing `__SERVER_UID__`
-   with the server user's uid.
+   with the server user's uid. For v2.0.0 this step must happen
+   **before** deploying the new code (new nodes: `players`,
+   `lobbyChat`, `secrets`, `invites`, `dms`, `reports`).
 3. Put the web config in `js/firebase-config.js`.
 4. Vercel: import the repo, set env vars (below), deploy. Static
    site + `api/` functions deploy together.
@@ -168,5 +177,19 @@ npm test           # rules + bot games + local flow + api cheating tests
 | `tests/bot-games.test.js` | 36 full bot games (2/3/4 players), winner every time, invariants held |
 | `tests/net-flow.test.js` | local session flow: 3 clients + spectator, host migration, takeover, rejoin |
 | `tests/api-cheating.test.js` | 10,131 checks: out-of-turn/illegal/spoofed/stale intents rejected, 10,000 server dice in 1..6, winner only via server transition, tick housekeeping |
+| `tests/features.test.js` | 103 checks: room options, chat/filter/mute, rejoin token+code+rotation+rate limit, profile/friends/invites/DMs/block, lobby chat slow mode, reports, rating/XP/achievements, bot difficulty, i18n completeness, PWA manifest, rules privacy |
 | `tests/live-http.test.js` | production end-to-end over HTTPS (56 checks): 3 players + bot + spectator play real turns on the deployed site; direct RTDB writes to `rooms` denied. Run with `LUDO_LIVE_HTTP=1` + public Firebase config (see file header) |
 | `tests/live-api.test.js` | in-process variant of the live flow; needs the server password in env, so prefer `live-http` against the deployment |
+
+## Phase 2 design (not shipped)
+
+- **Tournaments:** scheduled brackets need persistent moderation,
+  no-show handling and abuse review before they are safe to run.
+- **Clubs/guilds:** persistent groups need ownership transfer, member
+  moderation and spam controls.
+- **Team mode 2v2** and **host-approve seat recovery** were deferred
+  from v2.0.0 to protect turn/winner correctness; rejoin by private
+  link/code covers the phone-died case.
+- Firebase RTDB is in asia-southeast1: excellent for Asia, higher
+  latency for the Americas/Europe. The game is turn-based, so it stays
+  playable worldwide; a region migration is a separate decision.

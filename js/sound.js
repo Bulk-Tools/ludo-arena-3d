@@ -6,6 +6,7 @@
   var ctx = null;
   var master = null;
   var muted = false;
+  var volume = 0.9;
   var noiseBuffer = null;
   var brownBuffer = null;
   var ambientNodes = null;
@@ -17,7 +18,7 @@
       if (!AC) return null;
       ctx = new AC();
       master = ctx.createGain();
-      master.gain.value = muted ? 0 : 0.9;
+      master.gain.value = muted ? 0 : volume;
       var comp = ctx.createDynamicsCompressor();
       comp.threshold.value = -18;
       comp.knee.value = 24;
@@ -46,10 +47,47 @@
       var t = ctx.currentTime;
       master.gain.cancelScheduledValues(t);
       master.gain.setValueAtTime(master.gain.value, t);
-      master.gain.linearRampToValueAtTime(muted ? 0 : 0.9, t + 0.12);
+      master.gain.linearRampToValueAtTime(muted ? 0 : volume, t + 0.12);
     }
   }
   function isMuted() { return muted; }
+  function setVolume(v) {
+    volume = Math.max(0, Math.min(1, Number(v) || 0));
+    if (ctx && master && !muted) {
+      master.gain.linearRampToValueAtTime(volume, ctx.currentTime + 0.08);
+    }
+  }
+  function getVolume() { return volume; }
+
+  // Dice shake before the roll: short rattling bursts.
+  function shake() {
+    if (!ready()) return;
+    try {
+      var t = ctx.currentTime + 0.01;
+      for (var i = 0; i < 4; i++) {
+        noiseBurst(t + i * 0.07, 0.04, 2200 + Math.random() * 1200, 1.2, 0.16);
+      }
+    } catch (e) { /* ignore */ }
+  }
+  // Warm chime when a piece reaches home.
+  function home() {
+    if (!ready()) return;
+    try {
+      var t = ctx.currentTime + 0.01;
+      [659.25, 783.99, 1046.5].forEach(function (f, i) {
+        tone(t + i * 0.09, 0.4, f, f, 0.14, 'sine');
+        tone(t + i * 0.09, 0.4, f * 2, f * 2, 0.03, 'sine');
+      });
+    } catch (e) { /* ignore */ }
+  }
+  // Soft pop for chat/emote arrival.
+  function pop() {
+    if (!ready()) return;
+    try {
+      var t = ctx.currentTime + 0.005;
+      tone(t, 0.09, 540, 880, 0.08, 'sine');
+    } catch (e) { /* ignore */ }
+  }
 
   function ready() {
     if (!ctx) init();
@@ -174,6 +212,16 @@
     } catch (e) { /* ignore */ }
   }
 
+  // Short clock tick for the last seconds of a turn.
+  function tick() {
+    if (!ready()) return;
+    try {
+      var t = ctx.currentTime + 0.005;
+      tone(t, 0.035, 1560, 1560, 0.08, 'square');
+      noiseBurst(t, 0.015, 5200, 0.7, 0.04, 'highpass');
+    } catch (e) { /* ignore */ }
+  }
+
   // Soft two-note chime (your turn).
   function turn() {
     if (!ready()) return;
@@ -272,10 +320,16 @@
     resume: resume,
     setMuted: setMuted,
     isMuted: isMuted,
+    setVolume: setVolume,
+    getVolume: getVolume,
+    shake: shake,
+    home: home,
+    pop: pop,
     dice: dice,
     hop: hop,
     capture: capture,
     select: select,
+    tick: tick,
     turn: turn,
     win: win,
     start: start,

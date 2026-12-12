@@ -1,0 +1,429 @@
+'use strict';
+/**
+ * features.test.js — v2.0.0 feature pack tests (plain Node).
+ * Options, chat, rejoin, profiles/friends/invites, lobby chat, DMs,
+ * reports, rating/XP/achievements, bot difficulty,
+ * i18n completeness and PWA manifest validity.
+ */
+const fs = require('fs');
+const path = require('path');
+const {
+  createService, cleanOptions, ratingDelta, levelForXp, filterProfanity
+} = require('../api/_lib/game-service');
+const rules = require('../js/ludo-rules.js');
+const bot = require('../js/bot.js');
+
+let checks = 0;
+let failures = 0;
+function check(cond, label) {
+  checks++;
+  if (!cond) {
+    failures++;
+    console.error('FAIL: ' + label);
+  }
+}
+function clone(v) {
+  return v === undefined ? null : JSON.parse(JSON.stringify(v));
+}
+function makeFakeDb() {
+  const tree = {};
+  const parts = (p) => String(p).split('/').filter((s) => s.length > 0);
+  function getAt(path) {
+    let node = tree;
+    for (const p of parts(path)) {
+      if (node === null || typeof node !== 'object') return null;
+      node = node[p];
+      if (node === undefined) return null;
+    }
+    return clone(node === undefined ? null : node);
+  }
+  function setAt(path, value) {
+    const ps = parts(path);
+    let node = tree;
+    for (let i = 0; i < ps.length - 1; i++) {
+      if (typeof node[ps[i]] !== 'object' || node[ps[i]] === null) node[ps[i]] = {};
+      node = node[ps[i]];
+    }
+    const key = ps[ps.length - 1];
+    if (value === null || value === undefined) delete node[key];
+    else node[key] = clone(value);
+  }
+  return {
+    tree,
+    async get(p) { return getAt(p); },
+    async put(p, v) { setAt(p, v); return clone(v); },
+    async patch(p, partial) {
+      const current = getAt(p) || {};
+      for (const k of Object.keys(partial)) {
+        if (partial[k] === null) delete current[k];
+        else current[k] = clone(partial[k]);
+      }
+      setAt(p, current);
+      return clone(current);
+    },
+    async remove(p) { setAt(p, null); return null; },
+    async transact(p, fn) {
+      const current = getAt(p);
+      const next = fn(clone(current));
+      if (next === undefined) return { committed: false, value: current };
+      setAt(p, next);
+      return { committed: true, value: getAt(p) };
+    }
+  };
+}
+function makeWorld() {
+  const db = makeFakeDb();
+  const clock = { t: 1700000000000 };
+  const diceQueue = [];
+  const service = createService({
+    db,
+    now: () => clock.t,
+    randomInt: () => (diceQueue.length ? diceQueue.shift() : 6)
+  });
+  return { db, clock, diceQueue, service };
+}
+
+(async () => {
+  // ---------------------------------------------------------- options unit
+  check(cleanOptions(undefined).piecesPerPlayer === 4, 'default options standard');
+  check(cleanOptions({ piecesPerPlayer: 5 }) === null, 'pieces 5 rejected');
+  check(cleanOptions({ turnSeconds: 45 }) === null, 'turnSeconds 45 rejected');
+  check(cleanOptions({ captureBonus: 'yes' }) === null, 'non-boolean bonus rejected');
+  check(cleanOptions({ botDifficulty: 'insane' }) === null, 'bad difficulty rejected');
+  check(cleanOptions({ hack: true }) === null, 'unknown option key rejected');
+  check(cleanOptions({ piecesPerPlayer: 2, private: true }).private === true, 'valid options accepted');
+
+  // rules variants
+  const bouncePieces = [[54, -1], [-1, -1], [-1, -1], [-1, -1]];
+  check(rules.legalMoves(bouncePieces, 0, 5).length === 0, 'exact finish blocks overshoot');
+  const bounced = rules.legalMoves(bouncePieces, 0, 5, { exactFinish: false });
+  check(bounced.length === 1 && bounced[0].to === 53, 'bounce-back 54+5 -> 53');
+  check(rules.extraTurnEarned(6, null) === true, 'six bonus default');
+  check(rules.extraTurnEarned(6, null, { sixBonus: false }) === false, 'six bonus off');
+  const capMove = { captures: [{ seat: 1, piece: 0 }], reachesHome: false };
+  check(rules.extraTurnEarned(3, capMove) === true, 'capture bonus default');
+  check(rules.extraTurnEarned(3, capMove, { captureBonus: false }) === false, 'capture bonus off');
+  check(rules.isWinner([[56, 56], [-1], [-1], [-1]], 0) === true, '2-piece winner');
+  check(ratingDelta(1000, 1000) === 16, 'rating delta even match = 16');
+  check(ratingDelta(1200, 1000) < 16 && ratingDelta(800, 1000) > 16, 'rating delta favours underdog');
+  check(levelForXp(0) === 1 && levelForXp(100) === 2 && levelForXp(400) === 3, 'level curve');
+  check(filterProfanity('you shit head') === 'you *** head', 'profanity filtered');
+
+  // bot difficulty sanity: hard takes the capture, easy sometimes misses
+  const botPieces = [[20, -1, -1, -1], [10, -1, -1, -1], [-1, -1, -1, -1], [-1, -1, -1, -1]];
+  // Red at 20 (abs 20), Green at 10 (abs 23); roll 3 captures.
+  const legal = rules.legalMoves(botPieces, 0, 3);
+  check(legal.some((m) => m.captures.length > 0), 'capture move exists');
+  let hardCaptures = 0;
+  for (let i = 0; i < 50; i++) {
+    const mv = bot.chooseMove(botPieces, 0, 3, legal, Math.random, 'hard');
+    if (mv.captures.length > 0) hardCaptures++;
+  }
+  check(hardCaptures === 50, 'hard bot always captures (' + hardCaptures + '/50)');
+  let easyMisses = 0;
+  const manyPieces = [[20, 30, 40, 45], [10, -1, -1, -1], [-1, -1, -1, -1], [-1, -1, -1, -1]];
+  const manyLegal = rules.legalMoves(manyPieces, 0, 3);
+  for (let i = 0; i < 200; i++) {
+    const mv = bot.chooseMove(manyPieces, 0, 3, manyLegal, Math.random, 'easy');
+    if (mv.captures.length === 0) easyMisses++;
+  }
+  check(easyMisses > 40, 'easy bot often misses capture (' + easyMisses + '/200)');
+
+  // ------------------------------------------- room options + private rooms
+  {
+    const w = makeWorld();
+    const bad = await w.service.createRoom('host1', { name: 'Host', options: { piecesPerPlayer: 9 } });
+    check(bad.status === 400, 'invalid options rejected at create');
+    const created = await w.service.createRoom('host1', {
+      name: 'Host', options: { piecesPerPlayer: 2, private: true, turnSeconds: 15 }
+    });
+    check(created.status === 200 && created.body.rejoinToken && created.body.rejoinCode,
+      'create returns rejoin token+code once');
+    const room = await w.db.get('rooms/' + created.body.roomId);
+    check(room.options.piecesPerPlayer === 2 && room.options.private === true, 'options stored');
+    check(!JSON.stringify(room).includes(created.body.rejoinToken), 'token never in room payload');
+    check(!JSON.stringify(room).includes(created.body.rejoinCode), 'code never in room payload');
+    // quick match must skip the private room and create its own
+    const qm = await w.service.quickMatch('guest1', { name: 'Guest' });
+    check(qm.status === 200 && qm.body.roomId !== created.body.roomId,
+      'quick match excludes private rooms');
+    // spoofed options after start: no intent mutates options
+    await w.service.addBot('host1', { roomId: created.body.roomId, seat: 1 });
+    await w.service.startGame('host1', { roomId: created.body.roomId });
+    const started = await w.db.get('rooms/' + created.body.roomId);
+    check(started.state.pieces[0].length === 2, '2-piece game state');
+    check(started.options.turnSeconds === 15, 'options immutable after start');
+  }
+
+  // ------------------------------------------------------------- room chat
+  {
+    const w = makeWorld();
+    const created = await w.service.createRoom('host1', { name: 'Host' });
+    const roomId = created.body.roomId;
+    const outsider = await w.service.chat('stranger', { roomId, text: 'hi' });
+    check(outsider.status === 403, 'non-member chat refused');
+    const okChat = await w.service.chat('host1', { roomId, text: 'hello shit' });
+    check(okChat.status === 200, 'member chat accepted');
+    let room = await w.db.get('rooms/' + roomId);
+    check(room.chat[0].text === 'hello ***', 'chat profanity filtered server-side');
+    const tooLong = await w.service.chat('host1', { roomId, text: 'x'.repeat(121) });
+    check(tooLong.status === 400, 'oversized chat refused');
+    const badEmote = await w.service.chat('host1', { roomId, emote: 'evil' });
+    check(badEmote.status === 400, 'unknown emote refused');
+    const emote = await w.service.chat('host1', { roomId, emote: 'gg' });
+    check(emote.status === 200, 'preset emote accepted');
+    // spectator can chat; host mute blocks
+    await w.service.spectateJoin('spec1', { roomId, name: 'Watcher' });
+    const specChat = await w.service.chat('spec1', { roomId, text: 'nice' });
+    check(specChat.status === 200, 'spectator chat accepted');
+    await w.service.joinRoom('guest1', { roomId, name: 'Guest' });
+    const mute = await w.service.hostMute('host1', { roomId, seat: 1, muted: true });
+    check(mute.status === 200, 'host mute works');
+    const mutedChat = await w.service.chat('guest1', { roomId, text: 'spam' });
+    check(mutedChat.status === 403, 'muted player chat refused');
+    const notHostMute = await w.service.hostMute('guest1', { roomId, seat: 0, muted: true });
+    check(notHostMute.status === 403, 'non-host mute refused');
+    room = await w.db.get('rooms/' + roomId);
+    check(room.chat.length <= 30, 'chat capped');
+  }
+
+  // ---------------------------------------------------------------- rejoin
+  {
+    const w = makeWorld();
+    const created = await w.service.createRoom('host1', { name: 'Host' });
+    const roomId = created.body.roomId;
+    const joined = await w.service.joinRoom('guest1', { roomId, name: 'Guest' });
+    check(joined.body.rejoinCode && joined.body.rejoinToken, 'join returns rejoin secrets');
+    await w.service.addBot('host1', { roomId, seat: 2 });
+    await w.service.startGame('host1', { roomId });
+    // wrong code refused, generic
+    const wrong = await w.service.reclaimSeat('newphone', { roomId, code: 'ABCDEFGH' });
+    check(wrong.status === 403, 'wrong rejoin code refused');
+    // reclaim guest seat by code on a new uid
+    const reclaimed = await w.service.reclaimSeat('newphone', {
+      roomId, code: joined.body.rejoinCode
+    });
+    check(reclaimed.status === 200 && reclaimed.body.seat === 1, 'code reclaim transfers seat');
+    check(reclaimed.body.rejoinCode !== joined.body.rejoinCode, 'code rotates after reclaim');
+    const room = await w.db.get('rooms/' + roomId);
+    check(room.seats[1].uid === 'newphone' && room.seats[1].bot === false, 'seat uid transferred');
+    check(room.log.some((l) => l.includes('rejoined')), 'rejoin logged');
+    // old code dead
+    const oldCode = await w.service.reclaimSeat('thirdphone', {
+      roomId, code: joined.body.rejoinCode
+    });
+    check(oldCode.status === 403, 'old code dead after rotation');
+    // old uid cannot act for the seat
+    w.diceQueue.push(6, 6, 6, 6);
+    // host rolls+moves or passes; just verify guest-old-uid roll refused on guest turn path
+    const oldRoll = await w.service.roll('guest1', { roomId });
+    check(oldRoll.status === 403, 'old uid roll refused after reclaim');
+    // host reclaim by token restores host
+    const hostBack = await w.service.reclaimSeat('hostnew', {
+      roomId, token: created.body.rejoinToken
+    });
+    check(hostBack.status === 200 && hostBack.body.host === true, 'host reclaim restores host');
+    const room2 = await w.db.get('rooms/' + roomId);
+    check(room2.host === 'hostnew', 'host field transferred');
+    // rate limit: 5 failures then 429
+    for (let i = 0; i < 5; i++) {
+      await w.service.reclaimSeat('brute', { roomId, code: 'ZZZZZZZ' + (i + 2) });
+    }
+    const limited = await w.service.reclaimSeat('brute', { roomId, code: 'ZZZZZZZ9' });
+    check(limited.status === 429, 'reclaim rate limited after 5 failures');
+    // secrets absent from room read
+    check(!JSON.stringify(room2).includes('tokenHash'), 'no hashes in room payload');
+  }
+
+  // ------------------------------------------------- profile/friends/invite
+  {
+    const w = makeWorld();
+    const a = await w.service.claimProfile('uidA', {
+      name: 'Alice', avatar: 'gem', flag: 'PK',
+      stats: { played: 999, won: 999 }, rating: 3000 // spoof attempt
+    });
+    check(a.status === 200 && a.body.playerId && a.body.profileToken, 'profile created');
+    check(a.body.profile.stats.won === 0 && a.body.profile.rating === 1000,
+      'client-submitted stats ignored');
+    const b = await w.service.claimProfile('uidB', { name: 'Bob', flag: 'IN' });
+    const wrongToken = await w.service.claimProfile('uidX', {
+      playerId: a.body.playerId, profileToken: 'wrong-token-wrong-token', name: 'Hacked'
+    });
+    check(wrongToken.status === 403, 'wrong profile token cannot edit');
+    const renamed = await w.service.claimProfile('uidA2', {
+      playerId: a.body.playerId, profileToken: a.body.profileToken, name: 'Alice2'
+    });
+    check(renamed.status === 200 && renamed.body.profile.name === 'Alice2',
+      'profile code moves profile to new phone');
+    // friends
+    const add = await w.service.friendAdd('uidA', {
+      playerId: a.body.playerId, profileToken: a.body.profileToken,
+      friendCode: b.body.playerId
+    });
+    check(add.status === 200, 'friend add by code');
+    const bProfile = await w.db.get('players/' + b.body.playerId);
+    check(bProfile.friends[a.body.playerId] === true, 'friendship stored both sides');
+    // invite flow
+    const created = await w.service.createRoom('uidA', {
+      name: 'Alice2', playerId: a.body.playerId, profileToken: a.body.profileToken
+    });
+    check(created.status === 200, 'create with profile');
+    const room = await w.db.get('rooms/' + created.body.roomId);
+    check(room.seats[0].pid === a.body.playerId, 'seat carries pid');
+    const spoofSeat = await w.service.joinRoom('uidEvil', {
+      roomId: created.body.roomId, name: 'Evil',
+      playerId: b.body.playerId, profileToken: 'forged-forged-forged'
+    });
+    check(spoofSeat.status === 403, 'seat pid impersonation refused');
+    const invite = await w.service.inviteFriend('uidA', {
+      playerId: a.body.playerId, profileToken: a.body.profileToken,
+      friendId: b.body.playerId, roomId: created.body.roomId
+    });
+    check(invite.status === 200, 'invite friend');
+    const invites = await w.service.listInvites('uidB', {
+      playerId: b.body.playerId, profileToken: b.body.profileToken
+    });
+    check(invites.body.invites.length === 1, 'friend sees invite');
+    const accept = await w.service.inviteRespond('uidB', {
+      playerId: b.body.playerId, profileToken: b.body.profileToken,
+      inviteId: invites.body.invites[0].inviteId, accept: true
+    });
+    check(accept.body.roomId === created.body.roomId, 'invite accept returns room');
+    // DMs friend-only
+    const dm = await w.service.sendDm('uidA', {
+      playerId: a.body.playerId, profileToken: a.body.profileToken,
+      friendId: b.body.playerId, text: 'hello friend'
+    });
+    check(dm.status === 200, 'DM to friend works');
+    const dms = await w.service.getDms('uidB', {
+      playerId: b.body.playerId, profileToken: b.body.profileToken,
+      friendId: a.body.playerId
+    });
+    check(dms.body.messages.length === 1, 'DM fetched via intent');
+    const c = await w.service.claimProfile('uidC', { name: 'Carol' });
+    const dmStranger = await w.service.sendDm('uidC', {
+      playerId: c.body.playerId, profileToken: c.body.profileToken,
+      friendId: a.body.playerId, text: 'spam'
+    });
+    check(dmStranger.status === 403, 'DM from non-friend refused');
+    // block stops DM + invite
+    await w.service.blockPlayer('uidB', {
+      playerId: b.body.playerId, profileToken: b.body.profileToken,
+      targetId: a.body.playerId, block: true
+    });
+    const dmBlocked = await w.service.sendDm('uidA', {
+      playerId: a.body.playerId, profileToken: a.body.profileToken,
+      friendId: b.body.playerId, text: 'still here?'
+    });
+    check(dmBlocked.status === 403, 'block stops DMs instantly');
+    // lobby chat slow mode + filter
+    const lc1 = await w.service.lobbyChat('uidA', {
+      playerId: a.body.playerId, profileToken: a.body.profileToken, text: 'hi shit'
+    });
+    check(lc1.status === 200, 'lobby chat accepted');
+    const lc2 = await w.service.lobbyChat('uidA', {
+      playerId: a.body.playerId, profileToken: a.body.profileToken, text: 'again'
+    });
+    check(lc2.status === 429, 'lobby chat slow mode');
+    w.clock.t += 4000;
+    const lobby = await w.db.get('lobbyChat');
+    check(lobby.messages[0].text === 'hi ***', 'lobby chat filtered');
+    // report
+    const report = await w.service.reportPlayer('uidA', {
+      playerId: a.body.playerId, profileToken: a.body.profileToken,
+      targetId: b.body.playerId, reason: 'abuse'
+    });
+    check(report.status === 200, 'report stored');
+    const reports = await w.db.get('reports');
+    check(Object.keys(reports).length === 1, 'report in private node');
+  }
+
+  // ------------------------------------------- full game result recording
+  {
+    const w = makeWorld();
+    const a = await w.service.claimProfile('uidA', { name: 'Alice' });
+    const b = await w.service.claimProfile('uidB', { name: 'Bob' });
+    const created = await w.service.createRoom('uidA', {
+      name: 'Alice', playerId: a.body.playerId, profileToken: a.body.profileToken,
+      options: { piecesPerPlayer: 2 }
+    });
+    const roomId = created.body.roomId;
+    await w.service.joinRoom('uidB', {
+      roomId, name: 'Bob', playerId: b.body.playerId, profileToken: b.body.profileToken
+    });
+    await w.service.startGame('uidA', { roomId });
+    // Craft a near-win state directly in the fake db (server state), then
+    // play the winning move through the real intent path.
+    const room = await w.db.get('rooms/' + roomId);
+    room.state.pieces = [[56, 53], [-1, -1], [-1, -1], [-1, -1]];
+    room.state.turn = 0;
+    room.state.dice = { value: 3, by: 'uidA', seq: room.state.moveSeq, ts: w.clock.t };
+    await w.db.put('rooms/' + roomId, room);
+    const moved = await w.service.move('uidA', {
+      roomId, piece: 1, moveSeq: room.state.moveSeq
+    });
+    check(moved.status === 200 && moved.body.winner === 0, 'winning move');
+    const pa = await w.db.get('players/' + a.body.playerId);
+    const pb = await w.db.get('players/' + b.body.playerId);
+    check(pa.stats.played === 1 && pa.stats.won === 1, 'winner stats recorded');
+    check(pb.stats.played === 1 && pb.stats.won === 0, 'loser stats recorded');
+    check(pa.rating === 1016 && pb.rating === 984, 'rating updated zero-sum (' + pa.rating + '/' + pb.rating + ')');
+    check(pa.xp >= 70 && pa.achievements.includes('first-win'), 'XP + first-win badge');
+    check(pa.streak === 1, 'daily streak started');
+    const finished = await w.db.get('rooms/' + roomId);
+    check(finished.resultSummary && finished.resultSummary['0'].ratingDelta === 16,
+      'result summary on room for winner screen');
+    // Idempotent: ticking a finished room must not double-record.
+    await w.service.tick('uidA', { roomId });
+    const pa2 = await w.db.get('players/' + a.body.playerId);
+    check(pa2.stats.played === 1, 'result recorded exactly once');
+    // Rematch carries options.
+    const rematch = await w.service.rematch('uidA', { roomId });
+    check(rematch.status === 200, 'rematch works');
+    const rematched = await w.db.get('rooms/' + roomId);
+    check(rematched.options.piecesPerPlayer === 2 &&
+      rematched.state.pieces[0].length === 2, 'rematch keeps options');
+  }
+
+  // ------------------------------------------------------ i18n + PWA files
+  const i18nPath = path.join(__dirname, '..', 'js', 'i18n.js');
+  if (fs.existsSync(i18nPath)) {
+    const i18n = require(i18nPath);
+    const langs = Object.keys(i18n.STRINGS);
+    check(langs.length === 9, 'nine languages shipped (' + langs.join(',') + ')');
+    const enKeys = Object.keys(i18n.STRINGS.en).sort();
+    for (const lang of langs) {
+      const keys = Object.keys(i18n.STRINGS[lang]).sort();
+      check(JSON.stringify(keys) === JSON.stringify(enKeys),
+        'i18n keys complete for ' + lang);
+    }
+    check(i18n.RTL_LANGS.includes('ur') && i18n.RTL_LANGS.includes('ar'), 'RTL languages marked');
+  } else {
+    check(false, 'js/i18n.js exists');
+  }
+  const manifestPath = path.join(__dirname, '..', 'manifest.webmanifest');
+  if (fs.existsSync(manifestPath)) {
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    check(!!manifest.name && Array.isArray(manifest.icons) && manifest.icons.length >= 2,
+      'PWA manifest valid with icons');
+    for (const icon of manifest.icons) {
+      check(fs.existsSync(path.join(__dirname, '..', icon.src)), 'icon exists: ' + icon.src);
+    }
+  } else {
+    check(false, 'manifest.webmanifest exists');
+  }
+  const rulesJson = JSON.parse(
+    fs.readFileSync(path.join(__dirname, '..', 'database.rules.json'), 'utf8')
+  );
+  for (const node of ['secrets', 'reports', 'dms', 'invites']) {
+    check(rulesJson.rules[node]['.read'] === false, node + '/ not publicly readable');
+  }
+  check(rulesJson.rules.players['.read'] === true, 'players/ public read');
+  check(rulesJson.rules.lobbyChat['.read'] === true, 'lobbyChat/ public read');
+
+  console.log('features: ' + (checks - failures) + '/' + checks + ' checks passed');
+  if (failures > 0) process.exit(1);
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

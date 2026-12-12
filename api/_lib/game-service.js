@@ -35,6 +35,120 @@ const SPECTATOR_PRUNE_MS = 180000;
 const WAITING_CLEANUP_MS = 5 * 60 * 1000;
 const FINISHED_CLEANUP_MS = 30 * 60 * 1000;
 const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
+const CHAT_CAP = 30;
+const LOBBY_CHAT_CAP = 50;
+const MAX_CHAT_LEN = 120;
+const MAX_LOBBY_CHAT_LEN = 200;
+const EMOTES = ['wave', 'laugh', 'wow', 'cry', 'fire', 'clap', 'think', 'gg'];
+const AVATARS = ['star', 'moon', 'sun', 'bolt', 'gem', 'crown', 'leaf', 'wave'];
+const REPORT_REASONS = ['abuse', 'cheating', 'spam', 'other'];
+const PLAYER_ID_RE = /^[A-HJ-NP-Z2-9]{8}$/;
+// Basic profanity filter (server-side, word-boundary, case-insensitive).
+const PROFANITY_RE = /\b(fuck|shit|bitch|bastard|asshole|dick|pussy|whore|slut|nigger|faggot|chutiya|madarchod|behenchod|bhosdi|gandu|harami)\b/gi;
+function filterProfanity(text) {
+  return text.replace(PROFANITY_RE, '***');
+}
+
+const DEFAULT_OPTIONS = {
+  piecesPerPlayer: 4,
+  turnSeconds: 30,
+  captureBonus: true,
+  sixBonus: true,
+  exactFinish: true,
+  botDifficulty: 'normal',
+  private: false
+};
+/** Validate host-supplied room options. Returns options or null if invalid. */
+function cleanOptions(value) {
+  if (value === undefined || value === null) return Object.assign({}, DEFAULT_OPTIONS);
+  if (!isObj(value)) return null;
+  const out = Object.assign({}, DEFAULT_OPTIONS);
+  for (const key of Object.keys(value)) {
+    if (!(key in DEFAULT_OPTIONS)) return null; // unknown key: reject
+  }
+  if (value.piecesPerPlayer !== undefined) {
+    if (![2, 3, 4].includes(value.piecesPerPlayer)) return null;
+    out.piecesPerPlayer = value.piecesPerPlayer;
+  }
+  if (value.turnSeconds !== undefined) {
+    if (![15, 30, 60].includes(value.turnSeconds)) return null;
+    out.turnSeconds = value.turnSeconds;
+  }
+  for (const key of ['captureBonus', 'sixBonus', 'exactFinish', 'private']) {
+    if (value[key] !== undefined) {
+      if (typeof value[key] !== 'boolean') return null;
+      out[key] = value[key];
+    }
+  }
+  if (value.botDifficulty !== undefined) {
+    if (!['easy', 'normal', 'hard'].includes(value.botDifficulty)) return null;
+    out.botDifficulty = value.botDifficulty;
+  }
+  return out;
+}
+/** Lenient options for rooms stored before options existed. */
+function normalizeOptions(raw) {
+  const cleaned = cleanOptions(isObj(raw) ? raw : undefined);
+  return cleaned || Object.assign({}, DEFAULT_OPTIONS);
+}
+
+// ------------------------------------------------------------- secrets/hash
+function sha256Hex(text) {
+  return crypto.createHash('sha256').update(text, 'utf8').digest('hex');
+}
+function hashSecret(secret, salt) {
+  return sha256Hex(salt + ':' + secret);
+}
+function secretMatches(secret, salt, expectedHash) {
+  if (typeof secret !== 'string' || !secret || !salt || !expectedHash) return false;
+  const actual = Buffer.from(hashSecret(secret, salt), 'utf8');
+  const expected = Buffer.from(String(expectedHash), 'utf8');
+  return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+}
+function randomCode(len) {
+  let out = '';
+  for (let i = 0; i < len; i++) {
+    out += ROOM_CODE_ALPHABET[crypto.randomInt(0, ROOM_CODE_ALPHABET.length)];
+  }
+  return out;
+}
+
+// ------------------------------------------------------- rating / XP / badges
+/** Elo-style: winner vs average opponent rating (bots count as 1000). */
+function ratingDelta(winnerRating, avgOpponentRating) {
+  const expected = 1 / (1 + Math.pow(10, (avgOpponentRating - winnerRating) / 400));
+  return Math.round(32 * (1 - expected));
+}
+function levelForXp(xp) {
+  return Math.floor(Math.sqrt(Math.max(0, xp) / 100)) + 1;
+}
+const ACHIEVEMENTS = [
+  { id: 'first-win', test: (p) => p.stats.won >= 1 },
+  { id: 'wins-10', test: (p) => p.stats.won >= 10 },
+  { id: 'wins-50', test: (p) => p.stats.won >= 50 },
+  { id: 'games-10', test: (p) => p.stats.played >= 10 },
+  { id: 'games-50', test: (p) => p.stats.played >= 50 },
+  { id: 'captures-100', test: (p) => p.stats.captures >= 100 },
+  { id: 'captures-500', test: (p) => p.stats.captures >= 500 },
+  { id: 'sixes-100', test: (p) => p.stats.sixes >= 100 },
+  { id: 'streak-3', test: (p) => p.streak >= 3 },
+  { id: 'streak-7', test: (p) => p.streak >= 7 },
+  { id: 'rating-1100', test: (p) => p.rating >= 1100 },
+  { id: 'rating-1300', test: (p) => p.rating >= 1300 }
+];
+function isoWeekKey(t) {
+  const d = new Date(t);
+  const day = (d.getUTCDay() + 6) % 7;
+  d.setUTCDate(d.getUTCDate() - day + 3);
+  const firstThursday = new Date(Date.UTC(d.getUTCFullYear(), 0, 4));
+  const fday = (firstThursday.getUTCDay() + 6) % 7;
+  firstThursday.setUTCDate(firstThursday.getUTCDate() - fday + 3);
+  const week = 1 + Math.round((d - firstThursday) / (7 * 24 * 3600 * 1000));
+  return d.getUTCFullYear() + '-W' + String(week).padStart(2, '0');
+}
+function utcDayKey(t) {
+  return new Date(t).toISOString().slice(0, 10);
+}
 
 /** Server dice: uniform 1..6 from the OS CSPRNG. Exported for tests. */
 function _rollDice() {
@@ -108,13 +222,14 @@ function toArray(v) {
   }
   return [];
 }
-function normalizePieces(raw) {
+function normalizePieces(raw, count) {
+  const perPlayer = [2, 3, 4].includes(count) ? count : 4;
   const rows = toArray(raw);
   const out = [];
   for (let s = 0; s < 4; s++) {
     const row = toArray(rows[s]);
     const r = [];
-    for (let p = 0; p < 4; p++) {
+    for (let p = 0; p < perPlayer; p++) {
       const pos = toInt(row[p], -1);
       r.push(pos >= -1 && pos <= 56 ? pos : -1);
     }
@@ -124,12 +239,17 @@ function normalizePieces(raw) {
 }
 function normalizeSeat(raw) {
   if (!isObj(raw) || typeof raw.uid !== 'string' || !raw.uid) return null;
-  return {
+  const seat = {
     uid: raw.uid,
     name: typeof raw.name === 'string' ? raw.name.slice(0, MAX_NAME_LEN) : '',
     bot: !!raw.bot,
     ready: !!raw.ready
   };
+  if (typeof raw.pid === 'string' && PLAYER_ID_RE.test(raw.pid)) seat.pid = raw.pid;
+  if (typeof raw.flag === 'string' && /^[A-Z]{2}$/.test(raw.flag)) seat.flag = raw.flag;
+  if (Number.isInteger(raw.level) && raw.level >= 1 && raw.level <= 999) seat.level = raw.level;
+  if (Number.isInteger(raw.rating) && raw.rating >= 100 && raw.rating <= 4000) seat.rating = raw.rating;
+  return seat;
 }
 function normalizeSeats(raw) {
   const out = [null, null, null, null];
@@ -145,7 +265,7 @@ function normalizeLog(raw) {
     .filter((x) => typeof x === 'string')
     .slice(-LOG_CAP);
 }
-function normalizeState(raw) {
+function normalizeState(raw, options) {
   if (!isObj(raw)) return null;
   let dice = null;
   if (isObj(raw.dice)) {
@@ -173,12 +293,23 @@ function normalizeState(raw) {
     };
     if (raw.lastMove.forfeit) lastMove.forfeit = true;
     if (raw.lastMove.pass) lastMove.pass = true;
+    if (raw.lastMove.auto) lastMove.auto = true;
   }
   const turn = toInt(raw.turn, 0);
+  const statsRaw = isObj(raw.stats) ? raw.stats : {};
+  const statRow = (v) => {
+    const arr = toArray(v);
+    return [0, 1, 2, 3].map((i) => Math.max(0, toInt(arr[i], 0)));
+  };
   return {
     turn: turn >= 0 && turn <= 3 ? turn : 0,
     dice,
-    pieces: normalizePieces(raw.pieces),
+    pieces: normalizePieces(raw.pieces, options && options.piecesPerPlayer),
+    stats: {
+      captures: statRow(statsRaw.captures),
+      sixes: statRow(statsRaw.sixes),
+      forfeits: statRow(statsRaw.forfeits)
+    },
     moveSeq: Math.max(0, toInt(raw.moveSeq, 0)),
     winner:
       raw.winner === null || raw.winner === undefined
@@ -202,9 +333,36 @@ function normalizeRoom(raw) {
       }
     }
   }
+  const options = normalizeOptions(raw.options);
+  const chat = toArray(raw.chat)
+    .filter(isObj)
+    .slice(-CHAT_CAP)
+    .map((m) => {
+      const entry = {
+        uid: typeof m.uid === 'string' ? m.uid.slice(0, 128) : '',
+        name: typeof m.name === 'string' ? m.name.slice(0, MAX_NAME_LEN) : '',
+        seat: Number.isInteger(m.seat) && m.seat >= 0 && m.seat <= 3 ? m.seat : null,
+        ts: toInt(m.ts, 0)
+      };
+      if (typeof m.text === 'string') entry.text = m.text.slice(0, MAX_CHAT_LEN);
+      if (typeof m.emote === 'string' && EMOTES.includes(m.emote)) entry.emote = m.emote;
+      return entry;
+    })
+    .filter((m) => m.text || m.emote);
+  const muted = {};
+  if (isObj(raw.muted)) {
+    for (const uid of Object.keys(raw.muted)) {
+      if (UID_RE.test(uid) && raw.muted[uid]) muted[uid] = true;
+    }
+  }
   return {
     name: typeof raw.name === 'string' ? raw.name.slice(0, MAX_ROOM_NAME_LEN) : '',
     host: typeof raw.host === 'string' ? raw.host : null,
+    options,
+    chat,
+    muted,
+    resultRecorded: !!raw.resultRecorded,
+    resultSummary: isObj(raw.resultSummary) ? clone(raw.resultSummary) : null,
     status:
       raw.status === 'playing' || raw.status === 'finished'
         ? raw.status
@@ -213,7 +371,7 @@ function normalizeRoom(raw) {
     startedAt: raw.startedAt == null ? null : toInt(raw.startedAt, 0),
     seats: normalizeSeats(raw.seats),
     spectators,
-    state: normalizeState(raw.state),
+    state: normalizeState(raw.state, options),
     log: normalizeLog(raw.log)
   };
 }
@@ -226,6 +384,11 @@ function serializeRoom(room) {
   return {
     name: room.name,
     host: room.host,
+    options: clone(room.options || DEFAULT_OPTIONS),
+    chat: clone(room.chat || []),
+    muted: clone(room.muted || {}),
+    resultRecorded: !!room.resultRecorded,
+    resultSummary: room.resultSummary ? clone(room.resultSummary) : null,
     status: room.status,
     createdAt: room.createdAt,
     startedAt: room.startedAt,
@@ -245,6 +408,9 @@ function normalizePresence(raw) {
           name: typeof entry.name === 'string' ? entry.name : '',
           ts: toInt(entry.ts, 0)
         };
+        if (typeof entry.pid === 'string' && PLAYER_ID_RE.test(entry.pid)) {
+          out[uid].pid = entry.pid;
+        }
       }
     }
   }
@@ -253,16 +419,16 @@ function normalizePresence(raw) {
 
 // ------------------------------------------------------------------ helpers
 
-function initialState(turn) {
+function initialState(turn, options) {
+  const perPlayer = options && [2, 3, 4].includes(options.piecesPerPlayer)
+    ? options.piecesPerPlayer
+    : 4;
+  const row = () => Array.from({ length: perPlayer }, () => -1);
   return {
     turn,
     dice: null,
-    pieces: [
-      [-1, -1, -1, -1],
-      [-1, -1, -1, -1],
-      [-1, -1, -1, -1],
-      [-1, -1, -1, -1]
-    ],
+    pieces: [row(), row(), row(), row()],
+    stats: { captures: [0, 0, 0, 0], sixes: [0, 0, 0, 0], forfeits: [0, 0, 0, 0] },
     moveSeq: 0,
     winner: null,
     lastMove: null,
@@ -455,12 +621,15 @@ function createService(opts) {
    * Shared by move() and tick auto-act so both compute winner, extra turn,
    * six streak, lastMove and log lines identically.
    */
-  function applyMoveToRoom(room, seat, move, diceValue, t, logSix) {
+  function applyMoveToRoom(room, seat, move, diceValue, t, auto) {
     const state = room.state;
     state.pieces = rules.applyMove(clone(state.pieces), seat, move);
     const winner = rules.isWinner(clone(state.pieces), seat) ? seat : null;
     const extra =
-      winner === null && rules.extraTurnEarned(diceValue, move);
+      winner === null && rules.extraTurnEarned(diceValue, move, room.options);
+    if (move.captures && move.captures.length > 0) {
+      state.stats.captures[seat] += move.captures.length;
+    }
     state.winner = winner;
     state.turn = winner !== null || extra ? seat : nextActiveSeat(room, seat);
     state.dice = null;
@@ -474,6 +643,10 @@ function createService(opts) {
       captured: clone(move.captures || []),
       ts: t
     };
+    if (auto) state.lastMove.auto = true;
+    if (auto) {
+      pushLog(room, rules.COLORS[seat] + ' ran out of time — auto-moved');
+    }
     if (winner !== null) {
       room.status = 'finished';
       pushLog(room, rules.COLORS[seat] + ' won the game');
@@ -487,18 +660,19 @@ function createService(opts) {
       pushLog(room, rules.COLORS[seat] + ' reached home');
     } else if (move.leavesBase) {
       pushLog(room, rules.COLORS[seat] + ' entered the track');
-    } else if (logSix && diceValue === 6) {
-      pushLog(room, rules.COLORS[seat] + ' rolled 6');
+    } else {
+      pushLog(room, rules.COLORS[seat] + ' moved');
     }
     return winner;
   }
 
   /** Resolve a rolled-but-unplayable turn (three 6s / no legal move). */
-  function applyPassToRoom(room, t) {
+  function applyPassToRoom(room, t, auto) {
     const state = room.state;
     const seat = state.turn;
     const diceValue = state.dice.value;
-    const forfeit = diceValue === 6 && state.sixStreak >= 2;
+    const sixBonus = !room.options || room.options.sixBonus !== false;
+    const forfeit = sixBonus && diceValue === 6 && state.sixStreak >= 2;
     const lastMove = {
       seat,
       piece: -1,
@@ -509,14 +683,19 @@ function createService(opts) {
     };
     if (forfeit) lastMove.forfeit = true;
     else lastMove.pass = true;
+    if (auto) lastMove.auto = true;
     state.lastMove = lastMove;
     state.dice = null;
     state.moveSeq += 1;
+    if (auto) {
+      pushLog(room, rules.COLORS[seat] + ' ran out of time');
+    }
     if (forfeit) {
       state.turn = nextActiveSeat(room, seat);
       state.sixStreak = 0;
+      state.stats.forfeits[seat] += 1;
       pushLog(room, rules.COLORS[seat] + ' rolled three 6s — turn forfeited');
-    } else if (diceValue === 6) {
+    } else if (diceValue === 6 && sixBonus) {
       state.sixStreak += 1; // same seat rolls again
       pushLog(
         room,
@@ -532,11 +711,110 @@ function createService(opts) {
   function passIsDue(room) {
     const state = room.state;
     if (!state || !state.dice || state.winner !== null) return false;
-    if (state.dice.value === 6 && state.sixStreak >= 2) return true;
+    const sixBonus = !room.options || room.options.sixBonus !== false;
+    if (sixBonus && state.dice.value === 6 && state.sixStreak >= 2) return true;
     return (
-      rules.legalMoves(clone(state.pieces), state.turn, state.dice.value)
+      rules.legalMoves(clone(state.pieces), state.turn, state.dice.value, room.options)
         .length === 0
     );
+  }
+
+  // ------------------------------------------------- profile / rejoin secrets
+  // Secrets live OUTSIDE rooms/ (publicly readable): secrets/rooms/{id}/{seat}
+  // and secrets/players/{playerId}, hashed with a per-entry salt. They are
+  // written only after the room transaction commits (transact fn may rerun).
+  async function issueRejoin(roomId, seat, uid) {
+    try {
+      const token = crypto.randomBytes(24).toString('base64url');
+      const code = randomCode(8);
+      const salt = crypto.randomBytes(16).toString('hex');
+      await db.put('secrets/rooms/' + roomId + '/' + seat, {
+        tokenHash: hashSecret(token, salt),
+        codeHash: hashSecret(code, salt),
+        salt,
+        uid,
+        updatedAt: now()
+      });
+      return { rejoinToken: token, rejoinCode: code };
+    } catch (err) {
+      // Rules not yet published for secrets/: seat still works, rejoin
+      // becomes available once the parent publishes database.rules.json.
+      return null;
+    }
+  }
+  async function attachRejoin(result, roomId, uid) {
+    if (result && result.status === 200 && result.body &&
+        Number.isInteger(result.body.seat)) {
+      const issued = await issueRejoin(roomId, result.body.seat, uid);
+      if (issued) Object.assign(result.body, issued);
+    }
+    return result;
+  }
+  function normalizeProfile(raw, playerId) {
+    if (!isObj(raw)) return null;
+    const stats = isObj(raw.stats) ? raw.stats : {};
+    const friends = {};
+    if (isObj(raw.friends)) {
+      for (const pid of Object.keys(raw.friends)) {
+        if (PLAYER_ID_RE.test(pid)) friends[pid] = true;
+      }
+    }
+    const blocked = {};
+    if (isObj(raw.blocked)) {
+      for (const pid of Object.keys(raw.blocked)) {
+        if (PLAYER_ID_RE.test(pid)) blocked[pid] = true;
+      }
+    }
+    return {
+      playerId,
+      name: typeof raw.name === 'string' ? raw.name.slice(0, MAX_NAME_LEN) : '',
+      avatar: AVATARS.includes(raw.avatar) ? raw.avatar : 'star',
+      flag: typeof raw.flag === 'string' && /^[A-Z]{2}$/.test(raw.flag) ? raw.flag : '',
+      xp: Math.max(0, toInt(raw.xp, 0)),
+      level: Math.max(1, toInt(raw.level, 1)),
+      rating: Math.min(4000, Math.max(100, toInt(raw.rating, 1000))),
+      stats: {
+        played: Math.max(0, toInt(stats.played, 0)),
+        won: Math.max(0, toInt(stats.won, 0)),
+        captures: Math.max(0, toInt(stats.captures, 0)),
+        sixes: Math.max(0, toInt(stats.sixes, 0))
+      },
+      weekly: isObj(raw.weekly)
+        ? { week: String(raw.weekly.week || ''), wins: Math.max(0, toInt(raw.weekly.wins, 0)) }
+        : { week: '', wins: 0 },
+      streak: Math.max(0, toInt(raw.streak, 0)),
+      lastPlayedDay: typeof raw.lastPlayedDay === 'string' ? raw.lastPlayedDay : '',
+      achievements: toArray(raw.achievements).filter((a) => typeof a === 'string'),
+      friends,
+      blocked,
+      createdAt: toInt(raw.createdAt, 0),
+      lastSeen: toInt(raw.lastSeen, 0)
+    };
+  }
+  /** Verify playerId+profileToken. Returns profile, or null. */
+  async function verifyProfile(playerId, token) {
+    if (typeof playerId !== 'string' || !PLAYER_ID_RE.test(playerId)) return null;
+    if (typeof token !== 'string' || token.length < 16 || token.length > 128) return null;
+    const secret = await db.get('secrets/players/' + playerId);
+    if (!isObj(secret) || !secretMatches(token, secret.salt, secret.tokenHash)) return null;
+    const raw = await db.get('players/' + playerId);
+    return normalizeProfile(raw, playerId);
+  }
+  /**
+   * Optional profile on seat-taking intents. No playerId -> guest (null).
+   * playerId present but token wrong -> { error } (impersonation refused).
+   */
+  async function profileForSeat(body) {
+    if (body.playerId === undefined || body.playerId === null) return { profile: null };
+    const profile = await verifyProfile(body.playerId, body.profileToken);
+    if (!profile) return { error: fail(403, 'Invalid profile') };
+    return { profile };
+  }
+  function seatProfileFields(profile) {
+    if (!profile) return {};
+    const fields = { pid: profile.playerId, level: profile.level, rating: profile.rating };
+    if (profile.flag) fields.flag = profile.flag;
+    return fields;
   }
 
   // ------------------------------------------------------------ room entry
@@ -550,6 +828,10 @@ function createService(opts) {
     const requestedRoomName = cleanRoomName(body.roomName);
     if (requestedRoomName === undefined) return fail(400, 'Invalid room name');
     const roomName = requestedRoomName || (name + "'s room").slice(0, MAX_ROOM_NAME_LEN);
+    const roomOptions = cleanOptions(body.options);
+    if (!roomOptions) return fail(400, 'Invalid room options');
+    const prof = await profileForSeat(body);
+    if (prof.error) return prof.error;
     const t = now();
 
     for (let attempt = 0; attempt < 12; attempt++) {
@@ -560,11 +842,15 @@ function createService(opts) {
       const room = {
         name: roomName,
         host: uid,
+        options: roomOptions,
+        chat: [],
+        resultRecorded: false,
+        resultSummary: null,
         status: 'waiting',
         createdAt: t,
         startedAt: null,
         seats: [
-          { uid, name, bot: false, ready: true },
+          Object.assign({ uid, name, bot: false, ready: true }, seatProfileFields(prof.profile)),
           null,
           null,
           null
@@ -577,7 +863,10 @@ function createService(opts) {
         normalizeRoom(raw) ? undefined : serializeRoom(room)
       );
       if (res.committed) {
-        return ok(Object.assign(roleBody(code, room, uid), { name: roomName }));
+        return attachRejoin(
+          ok(Object.assign(roleBody(code, room, uid), { name: roomName })),
+          code, uid
+        );
       }
       // Code collision: try another code.
     }
@@ -592,22 +881,28 @@ function createService(opts) {
     const name = cleanName(body.name);
     if (!name) return fail(400, 'Invalid name');
     const roomId = body.roomId;
+    const prof = await profileForSeat(body);
+    if (prof.error) return prof.error;
     const t = now();
 
-    return transactRoom(roomId, (room) => {
+    const joined = await transactRoom(roomId, (room) => {
       if (!room) return { error: fail(404, 'Room not found') };
       const existing = findSeat(room, uid);
       if (existing !== -1) {
         // Reclaim my seat (also after a bot takeover).
         room.seats[existing].bot = false;
         room.seats[existing].name = name;
+        Object.assign(room.seats[existing], seatProfileFields(prof.profile));
         delete room.spectators[uid];
         return { result: ok(roleBody(roomId, room, uid)), room };
       }
       if (room.status === 'waiting') {
         for (let i = 0; i < 4; i++) {
           if (!room.seats[i]) {
-            room.seats[i] = { uid, name, bot: false, ready: false };
+            room.seats[i] = Object.assign(
+              { uid, name, bot: false, ready: false },
+              seatProfileFields(prof.profile)
+            );
             delete room.spectators[uid];
             pushLog(room, name + ' joined');
             return { result: ok(roleBody(roomId, room, uid)), room };
@@ -618,6 +913,7 @@ function createService(opts) {
       room.spectators[uid] = { name, ts: t };
       return { result: ok(roleBody(roomId, room, uid)), room };
     });
+    return attachRejoin(joined, roomId, uid);
   }
 
   async function leaveRoom(uid, input) {
@@ -628,7 +924,7 @@ function createService(opts) {
     if (badRoom) return badRoom;
     const roomId = body.roomId;
 
-    return transactRoom(roomId, (room) => {
+    const left = await transactRoom(roomId, (room) => {
       if (!room) return { error: fail(404, 'Room not found') };
       const mySeat = findSeat(room, uid);
       const wasSpectator = !!room.spectators[uid];
@@ -663,6 +959,10 @@ function createService(opts) {
       }
       return { result: ok({ roomId, left: true, deleted: false }), room };
     });
+    if (left.body && left.body.deleted) {
+      try { await db.remove('secrets/rooms/' + roomId); } catch (err) { /* best effort */ }
+    }
+    return left;
   }
 
   async function quickMatch(uid, input) {
@@ -671,6 +971,9 @@ function createService(opts) {
     const body = payloadOf(input);
     const name = cleanName(body.name);
     if (!name) return fail(400, 'Invalid name');
+    const prof = await profileForSeat(body);
+    if (prof.error) return prof.error;
+    const myRating = prof.profile ? prof.profile.rating : 1000;
 
     const rawRooms = await db.get('rooms');
     const candidates = [];
@@ -681,19 +984,30 @@ function createService(opts) {
         if (
           room &&
           room.status === 'waiting' &&
+          !(room.options && room.options.private) &&
           room.seats.some((s) => !s)
         ) {
           candidates.push({ roomId, room });
         }
       }
     }
+    // Ranked preference: nearest average seat rating first, then fullest.
+    const avgRating = (room) => {
+      const rated = room.seats.filter((s) => s && s.rating);
+      if (!rated.length) return 1000;
+      return rated.reduce((sum, s) => sum + s.rating, 0) / rated.length;
+    };
     candidates.sort((a, b) => {
+      const byRating =
+        Math.abs(avgRating(a.room) - myRating) -
+        Math.abs(avgRating(b.room) - myRating);
+      if (byRating !== 0) return byRating;
       const byFilled = filledCount(b.room) - filledCount(a.room);
       return byFilled !== 0 ? byFilled : b.room.createdAt - a.room.createdAt;
     });
 
     for (const candidate of candidates) {
-      const joined = await joinRoom(uid, { roomId: candidate.roomId, name });
+      const joined = await joinRoom(uid, { roomId: candidate.roomId, name, playerId: body.playerId, profileToken: body.profileToken });
       if (joined.status === 200 && joined.body.seat !== null) {
         return joined;
       }
@@ -704,7 +1018,7 @@ function createService(opts) {
     }
     const arenaName =
       'Arena ' + String(1000 + Math.floor(Math.random() * 9000));
-    return createRoom(uid, { name, roomName: arenaName });
+    return createRoom(uid, { name, roomName: arenaName, playerId: body.playerId, profileToken: body.profileToken });
   }
 
   // ----------------------------------------------------------- lobby control
@@ -785,7 +1099,9 @@ function createService(opts) {
   function freshGame(room, t, logLine) {
     room.status = 'playing';
     room.startedAt = t;
-    room.state = initialState(firstFilledSeat(room));
+    room.resultRecorded = false;
+    room.resultSummary = null;
+    room.state = initialState(firstFilledSeat(room), room.options);
     pushLog(room, logLine);
   }
 
@@ -912,9 +1228,8 @@ function createService(opts) {
         seq: room.state.moveSeq,
         ts: t
       };
-      if (value === 6) {
-        pushLog(room, rules.COLORS[authz.seat] + ' rolled 6');
-      }
+      if (value === 6) room.state.stats.sixes[authz.seat] += 1;
+      pushLog(room, rules.COLORS[authz.seat] + ' rolled ' + value);
       // Pass/forfeit resolution is deliberately left to tick(), after
       // clients have had a moment to see the roll.
       return {
@@ -947,7 +1262,7 @@ function createService(opts) {
         ? {}
         : normalizePresence(await db.get('presence'));
 
-    return transactRoom(body.roomId, (room) => {
+    const moved = await transactRoom(body.roomId, (room) => {
       if (!room) return { error: fail(404, 'Room not found') };
       if (room.status !== 'playing' || !room.state) {
         return { error: fail(409, 'Game is not playing') };
@@ -964,13 +1279,15 @@ function createService(opts) {
       if (authz.error) return { error: authz.error };
       // Three 6s forfeit: block the move immediately, not only when tick
       // resolves it, so a fast client cannot spend the third 6.
-      if (state.dice.value === 6 && state.sixStreak >= 2) {
+      const sixBonus = !room.options || room.options.sixBonus !== false;
+      if (sixBonus && state.dice.value === 6 && state.sixStreak >= 2) {
         return { error: fail(409, 'Three 6s — turn forfeited') };
       }
       const legal = rules.legalMoves(
         clone(state.pieces),
         authz.seat,
-        state.dice.value
+        state.dice.value,
+        room.options
       );
       const chosen = legal.find((m) => m.piece === body.piece);
       if (!chosen) return { error: fail(400, 'Illegal move') };
@@ -991,6 +1308,10 @@ function createService(opts) {
         room
       };
     });
+    if (moved.body && moved.body.winner !== null && moved.body.winner !== undefined) {
+      await recordGameResult(body.roomId);
+    }
+    return moved;
   }
 
   // ------------------------------------------------------------------- tick
@@ -1012,7 +1333,7 @@ function createService(opts) {
     const t = now();
     const presence = normalizePresence(await db.get('presence'));
 
-    return transactRoom(roomId, (room) => {
+    const ticked = await transactRoom(roomId, (room) => {
       if (!room) return { error: fail(404, 'Room not found') };
       let acted = false;
 
@@ -1107,7 +1428,11 @@ function createService(opts) {
             : state.lastMove
               ? state.lastMove.ts
               : room.startedAt || room.createdAt;
-          if (t <= base + turnMs) break;
+          const roomTurnMs =
+            room.options && [15, 30, 60].includes(room.options.turnSeconds)
+              ? room.options.turnSeconds * 1000
+              : turnMs;
+          if (t <= base + roomTurnMs) break;
           const seat = state.turn;
           if (!room.seats[seat]) break;
           if (!state.dice) {
@@ -1118,18 +1443,27 @@ function createService(opts) {
               ts: t
             };
           }
+          const isHumanSeat = room.seats[seat] && !room.seats[seat].bot;
+          if (state.dice.value === 6 && state.dice.by === 'server') {
+            state.stats.sixes[seat] += 1;
+            pushLog(room, rules.COLORS[seat] + ' rolled 6');
+          }
           if (passIsDue(room)) {
-            applyPassToRoom(room, t);
+            applyPassToRoom(room, t, isHumanSeat);
           } else {
             const legal = rules.legalMoves(
               clone(state.pieces),
               seat,
-              state.dice.value
+              state.dice.value,
+              room.options
             );
             const chosen =
-              bot.chooseMove(clone(state.pieces), seat, state.dice.value, legal) ||
-              legal[0];
-            applyMoveToRoom(room, seat, chosen, state.dice.value, t, true);
+              bot.chooseMove(
+                clone(state.pieces), seat, state.dice.value, legal,
+                Math.random,
+                room.options && room.options.botDifficulty
+              ) || legal[0];
+            applyMoveToRoom(room, seat, chosen, state.dice.value, t, isHumanSeat);
           }
           acted = true;
         }
@@ -1158,6 +1492,524 @@ function createService(opts) {
       }
       return { result: ok({ roomId, acted: true, deleted: false }), room };
     });
+    if (ticked.body && ticked.body.deleted) {
+      try { await db.remove('secrets/rooms/' + roomId); } catch (err) { /* best effort */ }
+    } else if (ticked.body && ticked.body.acted) {
+      await recordGameResult(roomId);
+    }
+    return ticked;
+  }
+
+  // ------------------------------------------------------------ room chat
+  async function chat(uid, input) {
+    const bad = guardUid(uid);
+    if (bad) return bad;
+    const body = payloadOf(input);
+    const badRoom = guardRoomId(body);
+    if (badRoom) return badRoom;
+    const hasText = typeof body.text === 'string';
+    const hasEmote = typeof body.emote === 'string';
+    if (hasText === hasEmote) return fail(400, 'Send text or an emote');
+    let text = null;
+    if (hasText) {
+      text = body.text.trim();
+      if (text.length < 1 || text.length > MAX_CHAT_LEN) {
+        return fail(400, 'Message must be 1-' + MAX_CHAT_LEN + ' characters');
+      }
+      if (/[\u0000-\u001f\u007f]/.test(text)) return fail(400, 'Invalid characters');
+      text = filterProfanity(text);
+    } else if (!EMOTES.includes(body.emote)) {
+      return fail(400, 'Unknown emote');
+    }
+    const t = now();
+    return transactRoom(body.roomId, (room) => {
+      if (!room) return { error: fail(404, 'Room not found') };
+      const seat = findSeat(room, uid);
+      const isSpectator = !!room.spectators[uid];
+      if (seat === -1 && !isSpectator) {
+        return { error: fail(403, 'Join the room to chat') };
+      }
+      if (room.muted && room.muted[uid]) {
+        return { error: fail(403, 'The host muted you in this room') };
+      }
+      const entry = {
+        uid,
+        name: seat !== -1 ? room.seats[seat].name : room.spectators[uid].name,
+        seat: seat === -1 ? null : seat,
+        ts: t
+      };
+      if (text) entry.text = text;
+      else entry.emote = body.emote;
+      room.chat = (room.chat || []).concat([entry]).slice(-CHAT_CAP);
+      return { result: ok({ roomId: body.roomId }), room };
+    });
+  }
+
+  async function hostMute(uid, input) {
+    const bad = guardUid(uid);
+    if (bad) return bad;
+    const body = payloadOf(input);
+    const badRoom = guardRoomId(body);
+    if (badRoom) return badRoom;
+    if (!validSeat(body.seat) || typeof body.muted !== 'boolean') {
+      return fail(400, 'Invalid mute request');
+    }
+    return transactRoom(body.roomId, (room) => {
+      if (!room) return { error: fail(404, 'Room not found') };
+      if (room.host !== uid) return { error: fail(403, 'Host only') };
+      const target = room.seats[body.seat];
+      if (!target || target.bot) return { error: fail(409, 'That seat cannot be muted') };
+      if (target.uid === uid) return { error: fail(400, 'You cannot mute yourself') };
+      room.muted = room.muted || {};
+      if (body.muted) room.muted[target.uid] = true;
+      else delete room.muted[target.uid];
+      pushLog(room, target.name + (body.muted ? ' was muted by the host' : ' was unmuted'));
+      return { result: ok({ roomId: body.roomId, seat: body.seat, muted: body.muted }), room };
+    });
+  }
+
+  // ------------------------------------------------------------- rejoin seat
+  const reclaimAttempts = new Map(); // uid|roomId -> [timestamps]
+  async function reclaimSeat(uid, input) {
+    const bad = guardUid(uid);
+    if (bad) return bad;
+    const body = payloadOf(input);
+    const badRoom = guardRoomId(body);
+    if (badRoom) return badRoom;
+    const token = typeof body.token === 'string' ? body.token : null;
+    const code = typeof body.code === 'string' ? body.code.trim().toUpperCase() : null;
+    if (!token && !code) return fail(400, 'Rejoin code needed');
+    if (token && (token.length < 16 || token.length > 128)) return fail(400, 'Invalid rejoin code');
+    if (code && !/^[A-HJ-NP-Z2-9]{8}$/.test(code)) return fail(400, 'Invalid rejoin code');
+    const roomId = body.roomId;
+    const t = now();
+    const key = uid + '|' + roomId;
+    const recent = (reclaimAttempts.get(key) || []).filter((ts) => t - ts < 10 * 60 * 1000);
+    if (recent.length >= 5) {
+      return fail(429, 'Too many tries. Wait 10 minutes and try again.');
+    }
+    const generic = fail(403, 'That rejoin code does not match this room');
+    const secrets = await db.get('secrets/rooms/' + roomId);
+    let matchedSeat = -1;
+    let matchedUid = null;
+    if (isObj(secrets)) {
+      for (let seat = 0; seat < 4; seat++) {
+        const entry = secrets[String(seat)] || secrets[seat];
+        if (!isObj(entry)) continue;
+        const match = token
+          ? secretMatches(token, entry.salt, entry.tokenHash)
+          : secretMatches(code, entry.salt, entry.codeHash);
+        if (match) {
+          matchedSeat = seat;
+          matchedUid = entry.uid;
+          break;
+        }
+      }
+    }
+    if (matchedSeat === -1) {
+      recent.push(t);
+      reclaimAttempts.set(key, recent);
+      return generic;
+    }
+    const result = await transactRoom(roomId, (room) => {
+      if (!room) return { error: generic };
+      const seat = room.seats[matchedSeat];
+      if (!seat || isBotSeatUid(seat.uid) || seat.uid !== matchedUid) {
+        return { error: generic };
+      }
+      const oldUid = seat.uid;
+      seat.uid = uid;
+      seat.bot = false;
+      delete room.spectators[uid];
+      if (room.host === oldUid) room.host = uid;
+      pushLog(room, seat.name + ' rejoined');
+      return { result: ok(roleBody(roomId, room, uid)), room };
+    });
+    if (result.status !== 200) {
+      recent.push(t);
+      reclaimAttempts.set(key, recent);
+      return result;
+    }
+    reclaimAttempts.delete(key);
+    // Rotate: old token/code die here.
+    return attachRejoin(result, roomId, uid);
+  }
+
+  // ---------------------------------------------------------------- profile
+  async function claimProfile(uid, input) {
+    const bad = guardUid(uid);
+    if (bad) return bad;
+    const body = payloadOf(input);
+    const name = cleanName(body.name);
+    if (!name) return fail(400, 'Invalid name');
+    const avatar = body.avatar === undefined ? 'star' : body.avatar;
+    if (!AVATARS.includes(avatar)) return fail(400, 'Invalid avatar');
+    const flag = body.flag === undefined || body.flag === null ? '' : body.flag;
+    if (flag !== '' && !/^[A-Z]{2}$/.test(flag)) return fail(400, 'Invalid country');
+
+    if (body.playerId === undefined || body.playerId === null) {
+      // Create a fresh profile. Stats fields from the client are ignored:
+      // only the server ever writes played/won/rating/XP.
+      for (let attempt = 0; attempt < 12; attempt++) {
+        const playerId = randomCode(8);
+        const t = now();
+        const profile = {
+          name, avatar, flag,
+          xp: 0, level: 1, rating: 1000,
+          stats: { played: 0, won: 0, captures: 0, sixes: 0 },
+          weekly: { week: isoWeekKey(t), wins: 0 },
+          streak: 0, lastPlayedDay: '', achievements: [],
+          friends: {}, blocked: {},
+          createdAt: t, lastSeen: t
+        };
+        const res = await db.transact('players/' + playerId, (raw) =>
+          isObj(raw) ? undefined : profile
+        );
+        if (!res.committed) continue;
+        const token = crypto.randomBytes(24).toString('base64url');
+        const salt = crypto.randomBytes(16).toString('hex');
+        await db.put('secrets/players/' + playerId, {
+          tokenHash: hashSecret(token, salt), salt, updatedAt: t
+        });
+        return ok({
+          playerId,
+          profileToken: token,
+          profile: normalizeProfile(profile, playerId)
+        });
+      }
+      return fail(409, 'Could not create profile, try again');
+    }
+
+    const existing = await verifyProfile(body.playerId, body.profileToken);
+    if (!existing) return fail(403, 'Invalid profile');
+    const playerId = body.playerId;
+    let updated = null;
+    await db.transact('players/' + playerId, (raw) => {
+      const profile = normalizeProfile(raw, playerId);
+      if (!profile) return undefined;
+      profile.name = name;
+      profile.avatar = avatar;
+      profile.flag = flag;
+      profile.lastSeen = now();
+      updated = profile;
+      const stored = clone(profile);
+      delete stored.playerId;
+      return stored;
+    });
+    if (!updated) return fail(404, 'Profile not found');
+    return ok({ playerId, profile: updated });
+  }
+
+  // ---------------------------------------------------------------- friends
+  async function updateOwnProfile(playerId, fn) {
+    let out = null;
+    await db.transact('players/' + playerId, (raw) => {
+      const profile = normalizeProfile(raw, playerId);
+      if (!profile) return undefined;
+      fn(profile);
+      out = profile;
+      const stored = clone(profile);
+      delete stored.playerId;
+      return stored;
+    });
+    return out;
+  }
+  async function friendAdd(uid, input) {
+    const bad = guardUid(uid);
+    if (bad) return bad;
+    const body = payloadOf(input);
+    const me = await verifyProfile(body.playerId, body.profileToken);
+    if (!me) return fail(403, 'Invalid profile');
+    const code = typeof body.friendCode === 'string'
+      ? body.friendCode.trim().toUpperCase() : '';
+    if (!PLAYER_ID_RE.test(code)) return fail(400, 'Invalid friend code');
+    if (code === me.playerId) return fail(400, 'That is your own code');
+    const targetRaw = await db.get('players/' + code);
+    const target = normalizeProfile(targetRaw, code);
+    if (!target) return fail(404, 'No player with that code');
+    if (target.blocked[me.playerId]) return fail(403, 'Cannot add this player');
+    if (me.blocked[code]) return fail(403, 'You blocked this player');
+    await updateOwnProfile(me.playerId, (p) => { p.friends[code] = true; });
+    await updateOwnProfile(code, (p) => { p.friends[me.playerId] = true; });
+    return ok({ friend: { playerId: code, name: target.name, flag: target.flag, level: target.level } });
+  }
+  async function friendRemove(uid, input) {
+    const bad = guardUid(uid);
+    if (bad) return bad;
+    const body = payloadOf(input);
+    const me = await verifyProfile(body.playerId, body.profileToken);
+    if (!me) return fail(403, 'Invalid profile');
+    if (!PLAYER_ID_RE.test(body.friendId || '')) return fail(400, 'Invalid friend');
+    await updateOwnProfile(me.playerId, (p) => { delete p.friends[body.friendId]; });
+    await updateOwnProfile(body.friendId, (p) => { delete p.friends[me.playerId]; });
+    return ok({});
+  }
+  async function blockPlayer(uid, input) {
+    const bad = guardUid(uid);
+    if (bad) return bad;
+    const body = payloadOf(input);
+    const me = await verifyProfile(body.playerId, body.profileToken);
+    if (!me) return fail(403, 'Invalid profile');
+    if (!PLAYER_ID_RE.test(body.targetId || '')) return fail(400, 'Invalid player');
+    const block = body.block !== false;
+    await updateOwnProfile(me.playerId, (p) => {
+      if (block) {
+        p.blocked[body.targetId] = true;
+        delete p.friends[body.targetId];
+      } else {
+        delete p.blocked[body.targetId];
+      }
+    });
+    return ok({ blocked: block });
+  }
+  async function inviteFriend(uid, input) {
+    const bad = guardUid(uid);
+    if (bad) return bad;
+    const body = payloadOf(input);
+    const me = await verifyProfile(body.playerId, body.profileToken);
+    if (!me) return fail(403, 'Invalid profile');
+    if (!validRoomId(body.roomId)) return fail(400, 'Invalid room code');
+    if (!PLAYER_ID_RE.test(body.friendId || '')) return fail(400, 'Invalid friend');
+    if (!me.friends[body.friendId]) return fail(403, 'Only friends can be invited');
+    const target = normalizeProfile(await db.get('players/' + body.friendId), body.friendId);
+    if (!target || target.blocked[me.playerId]) return fail(403, 'Cannot invite this player');
+    const room = normalizeRoom(await db.get('rooms/' + body.roomId));
+    if (!room || findSeat(room, uid) === -1) {
+      return fail(403, 'You must be seated in the room to invite');
+    }
+    const inviteId = randomCode(10).toLowerCase();
+    const t = now();
+    await db.put('invites/' + body.friendId + '/' + inviteId, {
+      fromPid: me.playerId, fromName: me.name, roomId: body.roomId,
+      ts: t, expires: t + 2 * 60 * 1000
+    });
+    return ok({ inviteId });
+  }
+  async function listInvites(uid, input) {
+    const bad = guardUid(uid);
+    if (bad) return bad;
+    const body = payloadOf(input);
+    const me = await verifyProfile(body.playerId, body.profileToken);
+    if (!me) return fail(403, 'Invalid profile');
+    const raw = await db.get('invites/' + me.playerId);
+    const t = now();
+    const invites = [];
+    if (isObj(raw)) {
+      for (const id of Object.keys(raw)) {
+        const inv = raw[id];
+        if (!isObj(inv)) continue;
+        if (toInt(inv.expires, 0) < t) {
+          try { await db.remove('invites/' + me.playerId + '/' + id); } catch (err) { /* ignore */ }
+          continue;
+        }
+        if (me.blocked[inv.fromPid]) continue;
+        invites.push({
+          inviteId: id, fromPid: inv.fromPid, fromName: String(inv.fromName || ''),
+          roomId: inv.roomId, ts: toInt(inv.ts, 0)
+        });
+      }
+    }
+    invites.sort((a, b) => b.ts - a.ts);
+    return ok({ invites });
+  }
+  async function inviteRespond(uid, input) {
+    const bad = guardUid(uid);
+    if (bad) return bad;
+    const body = payloadOf(input);
+    const me = await verifyProfile(body.playerId, body.profileToken);
+    if (!me) return fail(403, 'Invalid profile');
+    if (typeof body.inviteId !== 'string' || !/^[a-z2-9]{10}$/.test(body.inviteId)) {
+      return fail(400, 'Invalid invite');
+    }
+    const inv = await db.get('invites/' + me.playerId + '/' + body.inviteId);
+    if (!isObj(inv) || toInt(inv.expires, 0) < now()) {
+      return fail(404, 'Invite expired');
+    }
+    await db.remove('invites/' + me.playerId + '/' + body.inviteId);
+    return ok({ roomId: body.accept ? inv.roomId : null });
+  }
+
+  // ------------------------------------------------------------- lobby chat
+  const lobbyChatLast = new Map(); // playerId -> last ts (slow mode)
+  async function lobbyChat(uid, input) {
+    const bad = guardUid(uid);
+    if (bad) return bad;
+    const body = payloadOf(input);
+    const me = await verifyProfile(body.playerId, body.profileToken);
+    if (!me) return fail(403, 'Create a profile to chat');
+    if (typeof body.text !== 'string') return fail(400, 'Message needed');
+    const text = body.text.trim();
+    if (text.length < 1 || text.length > MAX_LOBBY_CHAT_LEN) {
+      return fail(400, 'Message must be 1-' + MAX_LOBBY_CHAT_LEN + ' characters');
+    }
+    if (/[\u0000-\u001f\u007f]/.test(text)) return fail(400, 'Invalid characters');
+    const t = now();
+    const last = lobbyChatLast.get(me.playerId) || 0;
+    if (t - last < 3000) return fail(429, 'Slow mode: wait a few seconds');
+    lobbyChatLast.set(me.playerId, t);
+    const entry = {
+      pid: me.playerId, name: me.name, flag: me.flag, level: me.level,
+      text: filterProfanity(text), ts: t
+    };
+    await db.transact('lobbyChat', (raw) => {
+      const messages = isObj(raw) ? toArray(raw.messages) : [];
+      return { messages: messages.concat([entry]).slice(-LOBBY_CHAT_CAP) };
+    });
+    return ok({});
+  }
+
+  // -------------------------------------------------------------------- DMs
+  function dmPairKey(a, b) {
+    return [a, b].sort().join('_');
+  }
+  async function dmPeer(body) {
+    const me = await verifyProfile(body.playerId, body.profileToken);
+    if (!me) return { error: fail(403, 'Invalid profile') };
+    if (!PLAYER_ID_RE.test(body.friendId || '')) return { error: fail(400, 'Invalid friend') };
+    if (!me.friends[body.friendId]) return { error: fail(403, 'DMs are for friends only') };
+    if (me.blocked[body.friendId]) return { error: fail(403, 'You blocked this player') };
+    const peer = normalizeProfile(await db.get('players/' + body.friendId), body.friendId);
+    if (!peer) return { error: fail(404, 'Player not found') };
+    if (peer.blocked[me.playerId]) return { error: fail(403, 'Cannot message this player') };
+    if (!peer.friends[me.playerId]) return { error: fail(403, 'DMs are for friends only') };
+    return { me, peer };
+  }
+  async function sendDm(uid, input) {
+    const bad = guardUid(uid);
+    if (bad) return bad;
+    const body = payloadOf(input);
+    const checked = await dmPeer(body);
+    if (checked.error) return checked.error;
+    if (typeof body.text !== 'string') return fail(400, 'Message needed');
+    const text = body.text.trim();
+    if (text.length < 1 || text.length > MAX_LOBBY_CHAT_LEN) {
+      return fail(400, 'Message must be 1-' + MAX_LOBBY_CHAT_LEN + ' characters');
+    }
+    if (/[\u0000-\u001f\u007f]/.test(text)) return fail(400, 'Invalid characters');
+    const entry = {
+      fromPid: checked.me.playerId, name: checked.me.name,
+      text: filterProfanity(text), ts: now()
+    };
+    await db.transact('dms/' + dmPairKey(checked.me.playerId, body.friendId), (raw) => {
+      const messages = isObj(raw) ? toArray(raw.messages) : [];
+      return { messages: messages.concat([entry]).slice(-50) };
+    });
+    return ok({});
+  }
+  async function getDms(uid, input) {
+    const bad = guardUid(uid);
+    if (bad) return bad;
+    const body = payloadOf(input);
+    const checked = await dmPeer(body);
+    if (checked.error) return checked.error;
+    const raw = await db.get('dms/' + dmPairKey(checked.me.playerId, body.friendId));
+    const messages = isObj(raw) ? toArray(raw.messages).filter(isObj) : [];
+    return ok({ messages });
+  }
+
+  // ------------------------------------------------------------------ report
+  async function reportPlayer(uid, input) {
+    const bad = guardUid(uid);
+    if (bad) return bad;
+    const body = payloadOf(input);
+    const me = await verifyProfile(body.playerId, body.profileToken);
+    if (!me) return fail(403, 'Invalid profile');
+    if (!REPORT_REASONS.includes(body.reason)) return fail(400, 'Invalid reason');
+    const targetId = typeof body.targetId === 'string' ? body.targetId : '';
+    if (targetId && !PLAYER_ID_RE.test(targetId)) return fail(400, 'Invalid player');
+    const report = {
+      fromPid: me.playerId, targetId: targetId || null,
+      reason: body.reason, ts: now()
+    };
+    if (validRoomId(body.roomId)) report.roomId = body.roomId;
+    const reportId = Date.now().toString(36) + randomCode(6).toLowerCase();
+    await db.put('reports/' + reportId, report);
+    return ok({ reported: true });
+  }
+
+  // --------------------------------------------------------- result recording
+  /**
+   * Record a finished game into profiles exactly once: stats, XP, rating,
+   * weekly wins, streak, achievements. Only server-written results count;
+   * there is no client intent that submits a score.
+   */
+  async function recordGameResult(roomId) {
+    let snapshot = null;
+    await db.transact('rooms/' + roomId, (raw) => {
+      const room = normalizeRoom(raw);
+      if (!room || room.status !== 'finished' || !room.state ||
+          room.state.winner === null || room.resultRecorded) {
+        return undefined;
+      }
+      room.resultRecorded = true;
+      snapshot = room;
+      return serializeRoom(room);
+    });
+    if (!snapshot) return;
+    const t = now();
+    const winnerSeat = snapshot.state.winner;
+    const seats = snapshot.seats
+      .map((seat, i) => ({ seat, i }))
+      .filter((x) => x.seat);
+    const ratings = seats.map((x) => (x.seat.bot ? 1000 : x.seat.rating || 1000));
+    const winnerRating = ratings[seats.findIndex((x) => x.i === winnerSeat)] || 1000;
+    const oppRatings = seats
+      .filter((x) => x.i !== winnerSeat)
+      .map((x) => (x.seat.bot ? 1000 : x.seat.rating || 1000));
+    const avgOpp = oppRatings.length
+      ? oppRatings.reduce((a, b) => a + b, 0) / oppRatings.length
+      : 1000;
+    const gain = ratingDelta(winnerRating, avgOpp);
+    const loserPids = seats.filter((x) => x.i !== winnerSeat && x.seat.pid);
+    const lossEach = loserPids.length ? Math.round(gain / loserPids.length) : 0;
+    const summary = {};
+    for (const { seat, i } of seats) {
+      if (!seat.pid || isBotSeatUid(seat.uid)) continue;
+      const won = i === winnerSeat;
+      const captures = snapshot.state.stats.captures[i] || 0;
+      const sixes = snapshot.state.stats.sixes[i] || 0;
+      const xpGain = 20 + (won ? 50 : 0) + captures * 2 + sixes;
+      const delta = won ? gain : -lossEach;
+      let unlocked = [];
+      await updateOwnProfile(seat.pid, (p) => {
+        p.stats.played += 1;
+        if (won) p.stats.won += 1;
+        p.stats.captures += captures;
+        p.stats.sixes += sixes;
+        p.xp += xpGain;
+        p.level = levelForXp(p.xp);
+        p.rating = Math.min(4000, Math.max(100, p.rating + delta));
+        const week = isoWeekKey(t);
+        if (p.weekly.week !== week) p.weekly = { week, wins: 0 };
+        if (won) p.weekly.wins += 1;
+        const today = utcDayKey(t);
+        const yesterday = utcDayKey(t - 24 * 3600 * 1000);
+        if (p.lastPlayedDay === today) {
+          // streak unchanged
+        } else if (p.lastPlayedDay === yesterday) {
+          p.streak += 1;
+        } else {
+          p.streak = 1;
+        }
+        p.lastPlayedDay = today;
+        p.lastSeen = t;
+        for (const ach of ACHIEVEMENTS) {
+          if (!p.achievements.includes(ach.id) && ach.test(p)) {
+            p.achievements.push(ach.id);
+            unlocked.push(ach.id);
+          }
+        }
+      });
+      summary[String(i)] = { xpGain, ratingDelta: delta, achievements: unlocked };
+    }
+    if (Object.keys(summary).length) {
+      await db.transact('rooms/' + roomId, (raw) => {
+        const room = normalizeRoom(raw);
+        if (!room) return undefined;
+        room.resultSummary = summary;
+        return serializeRoom(room);
+      });
+    }
   }
 
   return {
@@ -1174,7 +2026,21 @@ function createService(opts) {
     tick,
     rematch,
     spectateJoin,
-    spectateLeave
+    spectateLeave,
+    chat,
+    hostMute,
+    reclaimSeat,
+    claimProfile,
+    friendAdd,
+    friendRemove,
+    blockPlayer,
+    inviteFriend,
+    listInvites,
+    inviteRespond,
+    lobbyChat,
+    sendDm,
+    getDms,
+    reportPlayer
   };
 }
 
@@ -1188,4 +2054,15 @@ function getDefaultService() {
   return cachedDefaultService;
 }
 
-module.exports = { createService, getDefaultService, _rollDice };
+module.exports = {
+  createService,
+  getDefaultService,
+  _rollDice,
+  DEFAULT_OPTIONS,
+  cleanOptions,
+  ratingDelta,
+  levelForXp,
+  ACHIEVEMENTS,
+  EMOTES,
+  filterProfanity
+};

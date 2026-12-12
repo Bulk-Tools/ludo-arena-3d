@@ -22,10 +22,10 @@ const MAX_BODY_CHARS = 8192;
 
 // action name (public URL) -> game-service method + per-uid rate budget.
 const ACTIONS = {
-  'create-room': { method: 'createRoom', rate: 40 },
+  'create-room': { method: 'createRoom', rate: 6, bucket: 'create' },
   'join-room': { method: 'joinRoom', rate: 40 },
   'leave-room': { method: 'leaveRoom', rate: 40 },
-  'quick-match': { method: 'quickMatch', rate: 40 },
+  'quick-match': { method: 'quickMatch', rate: 10, bucket: 'quick' },
   'set-ready': { method: 'setReady', rate: 40 },
   'add-bot': { method: 'addBot', rate: 40 },
   'remove-bot': { method: 'removeBot', rate: 40 },
@@ -35,7 +35,21 @@ const ACTIONS = {
   'tick': { method: 'tick', rate: 120 },
   'rematch': { method: 'rematch', rate: 40 },
   'spectate-join': { method: 'spectateJoin', rate: 40 },
-  'spectate-leave': { method: 'spectateLeave', rate: 40 }
+  'spectate-leave': { method: 'spectateLeave', rate: 40 },
+  'chat': { method: 'chat', rate: 20, bucket: 'chat' },
+  'host-mute': { method: 'hostMute', rate: 20, bucket: 'mute' },
+  'reclaim-seat': { method: 'reclaimSeat', rate: 10, bucket: 'reclaim' },
+  'claim-profile': { method: 'claimProfile', rate: 10, bucket: 'profile' },
+  'friend-add': { method: 'friendAdd', rate: 20, bucket: 'friend' },
+  'friend-remove': { method: 'friendRemove', rate: 20, bucket: 'friend' },
+  'block-player': { method: 'blockPlayer', rate: 20, bucket: 'friend' },
+  'invite-friend': { method: 'inviteFriend', rate: 20, bucket: 'invite' },
+  'list-invites': { method: 'listInvites', rate: 40, bucket: 'invite' },
+  'invite-respond': { method: 'inviteRespond', rate: 20, bucket: 'invite' },
+  'lobby-chat': { method: 'lobbyChat', rate: 20, bucket: 'lobbychat' },
+  'send-dm': { method: 'sendDm', rate: 30, bucket: 'dm' },
+  'get-dms': { method: 'getDms', rate: 60, bucket: 'dm' },
+  'report-player': { method: 'reportPlayer', rate: 10, bucket: 'report' }
 };
 
 function actionFromRequest(req) {
@@ -65,10 +79,11 @@ module.exports = async (req, res) => {
   if (!action) {
     return res.status(404).json({ ok: false, error: 'Unknown action' });
   }
+  const maxBody = action.maxBody || MAX_BODY_CHARS;
   let body = req.body;
   if (Buffer.isBuffer(body)) body = body.toString('utf8');
   if (typeof body === 'string') {
-    if (body.length > MAX_BODY_CHARS) {
+    if (body.length > maxBody) {
       return res.status(413).json({ ok: false, error: 'Body too large' });
     }
     try {
@@ -81,12 +96,12 @@ module.exports = async (req, res) => {
   if (typeof body !== 'object' || Array.isArray(body)) {
     return res.status(400).json({ ok: false, error: 'Invalid JSON body' });
   }
-  if (JSON.stringify(body).length > MAX_BODY_CHARS) {
+  if (JSON.stringify(body).length > maxBody) {
     return res.status(413).json({ ok: false, error: 'Body too large' });
   }
   try {
     const uid = await auth.verifyPlayer(req);
-    if (!ratelimit.allow(uid, action.rate)) {
+    if (!ratelimit.allow(uid, action.rate, 10000, undefined, action.bucket)) {
       return res.status(429).json({ ok: false, error: 'Too many requests' });
     }
     const result = await getDefaultService()[action.method](uid, body);

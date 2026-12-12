@@ -76,6 +76,36 @@
   function seatName(seat) {
     return SEAT_NAMES[seat] || 'Player';
   }
+  var SEAT_SYMBOLS = ['★', '●', '▲', '◆'];
+  function seatSymbol(seat) { return SEAT_SYMBOLS[seat] || ''; }
+  function flagEmoji(code) {
+    if (!code || !/^[A-Z]{2}$/.test(code)) return '';
+    return String.fromCodePoint(
+      0x1F1E6 + code.charCodeAt(0) - 65,
+      0x1F1E6 + code.charCodeAt(1) - 65
+    );
+  }
+  function t(key, vars) {
+    return window.I18N ? window.I18N.t(key, vars) : key;
+  }
+  function optionsSummary(options) {
+    if (!options) return '';
+    var parts = [];
+    if (options.piecesPerPlayer && options.piecesPerPlayer !== 4) {
+      parts.push(options.piecesPerPlayer + ' pieces');
+    }
+    if (options.turnSeconds && options.turnSeconds !== 30) {
+      parts.push(options.turnSeconds + 's turns');
+    }
+    if (options.botDifficulty && options.botDifficulty !== 'normal') {
+      parts.push(options.botDifficulty + ' bots');
+    }
+    if (options.exactFinish === false) parts.push('bounce finish');
+    if (options.captureBonus === false) parts.push('no capture bonus');
+    if (options.sixBonus === false) parts.push('no 6 bonus');
+    if (options.private) parts.push('private');
+    return parts.join(' · ');
+  }
   function seatColor(seat) {
     return SEAT_COLORS[seat] || '#d9a441';
   }
@@ -210,6 +240,8 @@
       }
 
       var metaParts = [filled + '/4 players'];
+      var optSummary = optionsSummary(room.options);
+      if (optSummary) metaParts.push(optSummary);
       var host = hostName(room);
       if (host) metaParts.push('Host: ' + host);
       if (room.spectatorCount) {
@@ -288,7 +320,12 @@
         }
         if (seatData.bot) tags.appendChild(el('span', { class: 'tag tag-bot', text: 'Bot' }));
         if (isMe) tags.appendChild(el('span', { class: 'tag tag-you', text: 'You' }));
-        if (seatData.ready) tags.appendChild(el('span', { class: 'tag tag-ready', text: 'Ready' }));
+        // Bots are always ready to start; humans show their real state.
+        if (seatData.bot || seatData.ready) {
+          tags.appendChild(el('span', { class: 'tag tag-ready', text: 'Ready' }));
+        } else {
+          tags.appendChild(el('span', { class: 'tag tag-notready', text: 'Not ready' }));
+        }
       }
 
       var action = null;
@@ -311,12 +348,20 @@
       var row = el('div', {
         class: 'seat-row' + (isMe ? ' is-me' : '') + (!seatData ? ' is-empty' : '')
       }, [
-        el('span', { class: 'seat-chip seat-' + seat, attrs: { 'aria-hidden': 'true' } }),
+        el('span', {
+          class: 'seat-chip seat-' + seat, text: seatSymbol(seat),
+          attrs: { 'aria-hidden': 'true' }
+        }),
         el('div', { class: 'seat-info' }, [
           el('div', { class: 'seat-color-name', text: seatName(seat) }),
           el('div', {
             class: 'seat-name' + (!seatData ? ' is-empty-name' : ''),
-            text: seatData ? (seatData.name || 'Player') : 'Empty seat'
+            text: seatData
+              ? ((flagEmoji(seatData.flag) ? flagEmoji(seatData.flag) + ' ' : '') +
+                 (seatData.name || 'Player') +
+                 (seatData.level ? '  ·  Lv ' + seatData.level : '') +
+                 (seatData.rating ? '  ·  ' + seatData.rating : ''))
+              : 'Empty seat'
           })
         ]),
         tags,
@@ -325,6 +370,12 @@
       rows.appendChild(row);
     });
 
+    var optLine = $('#room-options-line');
+    if (optLine) {
+      var summary = optionsSummary(room.options);
+      optLine.textContent = summary ? 'Options: ' + summary : '';
+      optLine.hidden = !summary;
+    }
     var spec = $('#spectator-line');
     if (spec) {
       var n = room.spectatorCount || 0;
@@ -394,7 +445,12 @@
     return pieces[seat].filter(function (p) { return p === 56; }).length;
   }
 
-  function renderDice(value, canRoll, label) {
+  /*
+   * value: 1..6 to show pips, or null for the ready-to-roll idle face
+   * (a clear "?" instead of a blank square). stale: value is a previous
+   * roll that is no longer live — dimmed so it cannot be misread.
+   */
+  function renderDice(value, canRoll, label, stale) {
     var btn = $('#dice-btn');
     var pips = $('#dice-pips');
     var labelEl = $('#dice-label');
@@ -407,22 +463,34 @@
         class: 'dice-pip' + (isOn ? ' is-on' : '') + (value === 1 && i === 4 ? ' is-center-red' : '')
       }));
     }
+    btn.classList.toggle('is-idle', value == null);
+    btn.classList.toggle('is-stale', !!stale && value != null);
     btn.classList.toggle('can-roll', !!canRoll);
     btn.disabled = !canRoll;
-    btn.setAttribute('aria-label', canRoll ? 'Roll the dice' : 'Dice' + (value ? ', last roll ' + value : ''));
+    btn.setAttribute('aria-label', canRoll ? 'Roll the dice' : 'Dice' + (value ? ', rolled ' + value : ''));
     if (labelEl) labelEl.textContent = label || (canRoll ? 'Roll' : 'Dice');
   }
 
-  // fraction: 1 = full time left, 0 = expired. null hides the bars.
-  function updateTimer(fraction) {
+  // fraction: 1 = full time left, 0 = expired. null hides the timer.
+  // secondsLeft: whole seconds for the numeric countdown (urgent <= 5).
+  function updateTimer(fraction, secondsLeft) {
     var track = $('#timer-track');
     var bar = $('#timer-bar');
-    var urgent = fraction != null && fraction < 0.25;
+    var seconds = $('#timer-seconds');
+    var urgent = fraction != null && secondsLeft != null
+      ? secondsLeft <= 5
+      : fraction != null && fraction < 0.25;
     if (track) track.classList.toggle('is-active', fraction != null);
     if (bar) {
       var f = fraction == null ? 0 : Math.max(0, Math.min(1, fraction));
       bar.style.transform = 'scaleX(' + f + ')';
       bar.classList.toggle('is-urgent', urgent);
+    }
+    if (seconds) {
+      var show = fraction != null && secondsLeft != null;
+      seconds.classList.toggle('is-active', show);
+      seconds.classList.toggle('is-urgent', show && urgent);
+      seconds.textContent = show ? Math.max(0, secondsLeft) + 's' : '';
     }
     $all('.card-timer-fill').forEach(function (fill) {
       var f2 = fraction == null ? 0 : Math.max(0, Math.min(1, fraction));
@@ -451,12 +519,19 @@
       var isMe = !!seatData && uiState.myUid && seatData.uid === uiState.myUid;
       var done = finishedCount(room, seat);
 
+      var totalPieces = room.options && room.options.piecesPerPlayer
+        ? room.options.piecesPerPlayer : 4;
       var pips = el('span', { class: 'finished-pips', attrs: { 'aria-hidden': 'true' } });
-      for (var i = 0; i < 4; i++) {
+      for (var i = 0; i < totalPieces; i++) {
         pips.appendChild(el('span', { class: 'finished-pip' + (i < done ? ' is-done' : '') }));
       }
 
-      var subChildren = [pips, el('span', { text: done + '/4 home' })];
+      var subChildren = [pips, el('span', {
+        class: 'home-count', text: done + '/' + totalPieces + ' home'
+      })];
+      if (seatData && seatData.level) {
+        subChildren.push(el('span', { class: 'tag tag-level', text: 'Lv ' + seatData.level }));
+      }
       if (seatData && seatData.bot) subChildren.push(el('span', { class: 'tag tag-bot', text: 'Bot' }));
       if (isMe) subChildren.push(el('span', { class: 'tag tag-you', text: 'You' }));
       if (isTurn && !uiState.myTurn) {
@@ -468,11 +543,17 @@
       var card = el('div', {
         class: 'player-card' + (isTurn ? ' is-turn' : '') + (!seatData ? ' is-empty' : '')
       }, [
-        el('span', { class: 'seat-chip seat-' + seat, attrs: { 'aria-hidden': 'true' } }),
+        el('span', {
+          class: 'seat-chip seat-' + seat, text: seatSymbol(seat),
+          attrs: { 'aria-hidden': 'true' }
+        }),
         el('div', { class: 'player-info' }, [
           el('div', {
             class: 'player-name',
-            text: seatData ? (seatData.name || seatName(seat)) : seatName(seat) + ' — empty',
+            text: seatData
+              ? ((flagEmoji(seatData.flag) ? flagEmoji(seatData.flag) + ' ' : '') +
+                 (seatData.name || seatName(seat)))
+              : seatName(seat) + ' — empty',
             title: seatData ? (seatData.name || '') : ''
           }),
           el('div', { class: 'player-sub' }, subChildren)
@@ -492,7 +573,8 @@
 
     if (uiState.deadlineMs && playing) {
       var now = uiState.nowMs || Date.now();
-      updateTimer((uiState.deadlineMs - now) / 30000);
+      var msLeft = uiState.deadlineMs - now;
+      updateTimer(msLeft / (uiState.turnMs || 30000), Math.ceil(msLeft / 1000));
     } else {
       updateTimer(null);
     }
@@ -507,7 +589,7 @@
       }
     }
 
-    renderDice(uiState.diceValue, !!uiState.canRoll, uiState.diceLabel);
+    renderDice(uiState.diceValue, !!uiState.canRoll, uiState.diceLabel, !!uiState.diceStale);
 
     var diceBtn = $('#dice-btn');
     if (diceBtn) {
@@ -536,10 +618,16 @@
 
   function renderLog(lines) {
     var wrap = $('#move-log');
-    if (!wrap) return;
-    clear(wrap);
-    (lines || []).slice(-6).forEach(function (line) {
-      wrap.appendChild(el('div', { class: 'log-line', text: line }));
+    var list = $('#log-lines');
+    if (!wrap || !list) return;
+    var shown = (lines || []).slice(-6);
+    wrap.classList.toggle('is-empty', shown.length === 0);
+    clear(list);
+    shown.forEach(function (line, i) {
+      list.appendChild(el('div', {
+        class: 'log-line' + (i === shown.length - 1 ? ' is-newest' : ''),
+        text: window.I18N ? window.I18N.translateLog(line) : line
+      }));
     });
   }
 
@@ -563,9 +651,31 @@
     }
     var stats = $('#winner-stats');
     if (stats) {
-      stats.textContent = info.moves != null
-        ? 'Finished in ' + info.moves + (info.moves === 1 ? ' move' : ' moves')
-        : '';
+      var parts = [];
+      if (info.moves != null) {
+        parts.push('Finished in ' + info.moves + (info.moves === 1 ? ' move' : ' moves'));
+      }
+      if (info.durationSec != null) {
+        var mins = Math.floor(info.durationSec / 60);
+        var secs = info.durationSec % 60;
+        parts.push(mins > 0 ? mins + 'm ' + secs + 's' : secs + 's');
+      }
+      if (info.captures != null) parts.push(info.captures + ' captures');
+      if (info.sixes != null) parts.push(info.sixes + ' sixes');
+      if (info.xpGain != null) parts.push('+' + info.xpGain + ' XP');
+      if (info.ratingDelta != null) {
+        parts.push((info.ratingDelta >= 0 ? '+' : '') + info.ratingDelta + ' rating');
+      }
+      if (info.achievements && info.achievements.length) {
+        parts.push('Badge: ' + info.achievements.join(', '));
+      }
+      stats.textContent = parts.join('  ·  ');
+    }
+    var shareBtn = $('#btn-share-result');
+    if (shareBtn) {
+      shareBtn.onclick = function () {
+        if (handlers.onShare) handlers.onShare();
+      };
     }
     var rematch = $('#btn-rematch');
     if (rematch) {
@@ -694,6 +804,9 @@
     SEAT_COLORS: SEAT_COLORS,
     seatName: seatName,
     seatColor: seatColor,
+    seatSymbol: seatSymbol,
+    flagEmoji: flagEmoji,
+    optionsSummary: optionsSummary,
     toast: toast,
     showScreen: showScreen,
     currentScreen: currentScreen,
