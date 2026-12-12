@@ -14,7 +14,7 @@ Four categories, one panel visible at a time, every feature ≤2 taps:
 |---|---|
 | **Play** (کھیلیں) | Quick Match (the one primary action) + 2v2 team-match toggle under it, Create Room → sheet (room name, game options incl. 2v2 Team Mode, create), Play Offline → sheet (vs Computer tab: colour + full options incl. 2v2 + start; Pass and Play tab: seat names/types + options incl. 2v2 (bots fill empty seats) + start; Resume saved game when present), Rejoin a game, Live rooms (Join / Watch spectate), your name |
 | **Social** (دوست) | Friends (list, add by code, invites, DMs, block), Lobby chat |
-| **Compete** (مقابلہ) | Leaderboard (all-time / weekly / rating), local Stats |
+| **Compete** (مقابلہ) | Leaderboard (all-time / weekly / rating), Match history (Watch replay → viewer), local Stats |
 | **Me** (میں) | Profile (avatar, flag, level/XP, rating, achievements, streak, friend code), Settings, How to Play, Privacy, Fair Play |
 
 Top bar (always, incl. in game): online count, sound, language,
@@ -47,7 +47,11 @@ element id exists inside its mapped `data-menu-panel`:
   `lobby-name-input`, `online-note`
 - Social: `friends-list`, `friend-code-input`, `btn-add-friend`,
   `lobby-chat-lines`, `lobby-chat-input`, `btn-lobby-chat-send`
-- Compete: `leaderboard-list` (+ `.lb-tab` ×3), `local-stats`
+- Compete: `leaderboard-list` (+ `.lb-tab` ×3), `match-history`
+  (online profile history + offline on-device history, Watch replay),
+  `local-stats`. Replay viewer overlay: restart/back/play/forward,
+  speed, seek, copy link; also from winner overlay (Watch replay /
+  Copy replay link) and `?replay=<id>` deep link (no name needed)
 - Me: `profile-card`, `[data-open-modal]` ×4 (settings/howto/
   privacy/fairplay — same modals as the top bar / footer)
 - Footer (all menus): `app-version`, `btn-privacy`, `btn-fairplay`

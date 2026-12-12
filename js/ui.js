@@ -912,6 +912,20 @@
         if (handlers.onRematch) handlers.onRematch();
       };
     }
+    var watchReplay = $('#btn-watch-replay');
+    if (watchReplay) {
+      watchReplay.hidden = !handlers.onWatchReplay;
+      watchReplay.onclick = function () {
+        if (handlers.onWatchReplay) handlers.onWatchReplay();
+      };
+    }
+    var copyReplay = $('#btn-copy-replay');
+    if (copyReplay) {
+      copyReplay.hidden = !handlers.onCopyReplay;
+      copyReplay.onclick = function () {
+        if (handlers.onCopyReplay) handlers.onCopyReplay();
+      };
+    }
     var lobby = $('#btn-winner-lobby');
     if (lobby) {
       lobby.onclick = function () {

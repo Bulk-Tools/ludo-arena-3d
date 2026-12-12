@@ -65,6 +65,8 @@ below is catalogued here.
 | 403 | `muted` | The host muted you in this room | Server text |
 | 429 | `rate_limited` | Slow mode: wait a few seconds / Too many reports today | Yes (`errSlowMode` via `slow_mode` mapping where sent; generic `errRateLimited`) |
 | 404 | `invite_expired` | Invite expired (incl. blocked sender — generic) | Yes (`inviteExpired`) |
+| 404 | `replay_not_found` | Replay id malformed/unknown (generic, no enumeration) | Yes (`errReplayNotFound`) |
+| 410 | `replay_expired` | Replay older than 90 days; deleted on access | Yes (`errReplayExpired`) |
 | 403 | `chat_muted` | Chat is muted for a while (body carries `muteUntil`) | Yes (`errChatMuted`) |
 | 403 | `blocked_room` | This room is not available (block relationship — generic, direction never revealed) | Yes (`errBlockedRoom`) |
 | 409 | `friend_list_full` | Friend list is full (200) | Yes (`errFriendListFull`) |

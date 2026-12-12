@@ -1,4 +1,4 @@
-# Ludo Arena 3D — Contracts (v2.5.0, Milestone 5)
+# Ludo Arena 3D — Contracts (v3.0.0, Milestone 10)
 
 The typed contracts between client, server and future offline modes.
 If code and this document disagree, the code + tests win and this
@@ -330,3 +330,35 @@ Maths lives in shared `js/core/progression.js` (client + server).
   `recoveryRequest` (taken-over human seat only, exact name, profile
   proof when the seat has one, host-only decide, 5-min expiry, caps,
   claim re-validates, audit event + server-only record).
+
+## Replay / history / ops actions (v3.0.0, 37 actions total)
+
+- `match-history` `{playerId, profileToken}` → `{history}` newest
+  first, ≤50 entries `{id, ts, mode, teamMode, won, names, moves,
+  winner}`. Profile proof required; expired entries filtered.
+- `replay-get` `{replayId}` → `{replay}`. The unguessable id
+  (24-char base64url) is the capability: participants get it from
+  the finished room/history, anyone with the share link
+  (`?replay=<id>`) can watch read-only. No list endpoint; unknown
+  id → generic `404 replay_not_found`; older than 90 days →
+  `410 replay_expired` and the record is deleted. Participant
+  profile ids are stored server-only and never returned.
+- Replay schema v1 (`js/core/replay.js`): `{v, id, createdAt,
+  startedAt, finishedAt, roomId, mode, options, seats[{name,bot}],
+  winner, winningTeam, stats, events[]}`; events ≤1000, compact
+  `{q,s,d,p,m,f,t,c,pieces,turn,w,wt}` (seq, turn seat, dice,
+  piece/-1 pass, move seat, from/to, captures, resulting piece
+  matrix, next turn, winner, winning team). Server records events
+  during play under `secrets/history-events/` and builds the replay
+  at finish into `secrets/replays/<id>` + per-profile
+  `secrets/history-index/<pid>`; raw log deleted after build.
+  Offline games build the same schema on-device only (≤20 kept,
+  never uploaded, no share link).
+- `client-error` `{kind, message, version, lang}` → `{ok}`. Kind
+  whitelist; message scrubbed (emails/URLs/long numbers removed,
+  ≤200 chars); stored server-only newest 100 with no uid or
+  personal data; identical kind+message deduped for 60 s. Clients
+  never send it from offline mode.
+- `health` `{}` → `{version, time, rooms:{waiting, playing,
+  finished, stuck}}`. Counts only, no room ids or player data;
+  `stuck` = playing rooms idle >30 min (sweep threshold).

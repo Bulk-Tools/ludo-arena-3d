@@ -519,7 +519,7 @@ async function main() {
       .find((h) => h.key === 'Content-Security-Policy').value;
     check(csp.includes("worker-src 'self'") &&
       csp.includes("object-src 'none'"), 'CSP audit locks present');
-    check(vercel.rewrites.length === 33, '33 action rewrites');
+    check(vercel.rewrites.length === 37, '37 action rewrites (v3.0.0: +match-history, replay-get, client-error, health)');
     const rules = JSON.parse(read('database.rules.json'));
     check(rules.rules.presence.$uid['.validate']
       .includes("hasChildren(['ts'])"),

@@ -4,6 +4,41 @@ All notable changes to Ludo Arena 3D are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [3.0.0] - 2026-12-12
+
+Milestone 10 Release hardening + replay/history, ONE batch per
+Saud's order (register #19/#20). Built and tested locally; not live
+until pushed and browser play-tested. Server-authoritative
+invariants unchanged. Deploy note: no database-rules change needed
+(new data lives under `secrets/`, already server-only); publish
+rules before code as always (see `docs/DEPLOYMENT.md`).
+
+### Added
+- Replay/history: server-recorded structured event log per finished
+  online game (schema v1, ≤1000 events, 90-day expiry), profile
+  match history in Compete (≤50, result/opponents/team), replay
+  viewer on the board (play/pause/step/seek/speed, keyboard),
+  shareable read-only replay link `?replay=<unguessable id>`
+  (participants + link holders only, no list endpoint, participant
+  ids never returned), winner-overlay Watch replay / Copy link,
+  offline games history on-device only (≤20, never uploaded).
+  i18n ×9 (510 keys/language, Urdu natural + Nastaliq).
+- Client error reporting to a server-only log (kind whitelist,
+  scrubbed ≤200 chars, newest 100, deduped, no uid/personal data,
+  never sent from offline mode) + `health` action (version + room
+  counts incl. stuck; 37 actions total).
+- `docs/RELEASE-CHECKLIST.md` (Saud instructions #1–#21 → evidence/
+  status, deferred list honest), `docs/DEPLOYMENT.md` (rules-first
+  order, env vars, rollback, smoke tests, incidents), performance
+  budgets, README refresh.
+- SEO/social: canonical + absolute Open Graph/Twitter image URLs;
+  PWA manifest icon dimensions machine-verified in validate.
+
+### Changed
+- Version 3.0.0 synced everywhere (package, client constant,
+  server `SERVER_VERSION`, service-worker cache, footer); validate
+  enforces the sync.
+
 ## [2.9.0] - 2026-12-12
 
 Milestone 7 Community & social + Milestone 9 Security & privacy +

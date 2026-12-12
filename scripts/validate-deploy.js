@@ -167,9 +167,24 @@ if (manifest) {
   check(Array.isArray(manifest.icons) && manifest.icons.length >= 2,
     'manifest: at least two icons required');
   for (const icon of manifest.icons || []) {
-    check(fs.existsSync(path.join(root, icon.src)),
+    const iconPath = path.join(root, icon.src);
+    check(fs.existsSync(iconPath),
       'manifest: icon missing on disk: ' + icon.src);
+    // PNG IHDR width/height must match the declared sizes.
+    if (fs.existsSync(iconPath) && icon.type === 'image/png') {
+      const head = fs.readFileSync(iconPath).subarray(0, 24);
+      const isPng = head.length === 24 &&
+        head[0] === 0x89 && head[1] === 0x50;
+      const dims = isPng
+        ? head.readUInt32BE(16) + 'x' + head.readUInt32BE(20) : 'not-png';
+      check(dims === icon.sizes,
+        'manifest: icon ' + icon.src + ' is ' + dims +
+        ', declared ' + icon.sizes);
+    }
   }
+  check(manifest.display === 'standalone' && !!manifest.start_url &&
+    !!manifest.theme_color && !!manifest.background_color,
+    'manifest: display/start_url/theme/background required');
 }
 {
   const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
@@ -212,10 +227,25 @@ if (manifest) {
       i18nJs.includes('display=swap') &&
       i18nJs.includes('fonts.googleapis.com'),
       'js/i18n.js: dynamic Noto Nastaliq Urdu loader missing');
+    // Server version (health action) tracks package.json.
+    const serviceJs = fs.readFileSync(
+      path.join(root, 'api/_lib/game-service.js'), 'utf8');
+    check(serviceJs.includes(
+      "const SERVER_VERSION = '" + pkg.version + "';"),
+      'api/_lib/game-service.js: SERVER_VERSION must match package.json');
+    // SEO/social meta: canonical + absolute og/twitter image.
+    check(indexHtml.includes('rel="canonical"') &&
+      indexHtml.includes('property="og:url"') &&
+      /property="og:image" content="https:\/\//.test(indexHtml) &&
+      /name="twitter:image" content="https:\/\//.test(indexHtml) &&
+      indexHtml.includes('rel="icon"'),
+      'index.html: canonical/og/twitter meta + favicon required');
   }
   for (const doc of ['docs/CONTRACTS.md', 'docs/INSTRUCTIONS.md',
     'docs/ROADMAP-3.0.md', 'docs/BASELINE-3.0.md', 'docs/ERRORS.md',
-    'docs/MODERATION.md', 'docs/THREAT-MODEL.md']) {
+    'docs/MODERATION.md', 'docs/THREAT-MODEL.md',
+    'docs/RELEASE-CHECKLIST.md', 'docs/DEPLOYMENT.md',
+    'docs/PERFORMANCE.md', 'docs/DEVICE-MATRIX.md', 'docs/MENU-MAP.md']) {
     check(fs.existsSync(path.join(root, doc)), doc + ' missing');
   }
   check((scripts.test || '').includes('tests/fuzz.test.js'),

@@ -48,3 +48,17 @@ p95 close to it, long frames near zero.
   scene dirty, so a skipped frame can never go stale. Without
   reduced motion the board keeps rendering, because sway/pulse are
   time-based animations.
+
+## Budgets (v3.0.0)
+
+- Frame: 60 FPS target in game on a mid phone; p95 frame time
+  ≤33 ms before quality auto-degrades (Low/Balanced/High profiles,
+  FPS meter shows median/p95/long frames).
+- Payloads: API body ≤8192 chars; replay ≤1000 events; history
+  ≤50 online / ≤20 offline entries; client-error log ≤100.
+- Lists: `content-visibility: auto` on room/friend/leaderboard/
+  chat/history rows; board throttles behind menus (render budget
+  above); replay viewer renders one board state per step, no
+  extra network beyond one `replay-get`.
+- Honest limit: budgets are enforced by caps + static tests;
+  real-device fps remains Saud's A16 proof.

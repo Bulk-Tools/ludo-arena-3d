@@ -449,6 +449,20 @@
       toast(t('profileCodeInvalid'), 'error');
     }
   }
+  // Match history + replay fetch (v3.0.0): server intents only;
+  // history is profile-verified, replay needs its unguessable id.
+  async function matchHistory() {
+    var s = session();
+    if (!s || !s.intent || !profileCreds) return null;
+    var res = await s.intent('match-history', credsBody({}));
+    return res && Array.isArray(res.history) ? res.history : null;
+  }
+  async function replayGet(replayId) {
+    var s = session();
+    if (!s || !s.intent) return null;
+    var res = await s.intent('replay-get', { replayId: replayId });
+    return res && res.replay ? res.replay : null;
+  }
   async function updateProfileFields(fields) {
     var s = session();
     if (!s || !profileCreds) return;
@@ -1616,6 +1630,9 @@
     showPrivacy: showPrivacy,
     showFairPlay: showFairPlay,
     refreshOpenModal: refreshOpenModal,
-    profile: function () { return profile; }
+    profile: function () { return profile; },
+    matchHistory: matchHistory,
+    replayGet: replayGet,
+    hasProfile: function () { return !!profileCreds; }
   };
 })();

@@ -313,6 +313,20 @@ Mobile · Performance · Process/Loop · Deferred/Cancelled
   `js/transport/local-transport.js`, `tests/offline.test.js`,
   CHANGELOG 2.4.0, ROADMAP Milestone 4.
 
+### 20. Keep going automatically until all done
+- **Date:** 12 Dec 2026, 18:15 PKT · **Category:** Process/Loop
+- **His words:** keep doing automatically till all done.
+- **Status:** in progress — milestones run one batch at a time
+  without per-step asks; v3.0.0 (Milestone 10) is the final batch.
+- **Where:** ROADMAP Milestones 0–10, CHANGELOG.
+
+### 21. Keep watching mail after every run
+- **Date:** 12 Dec 2026, 18:18 PKT · **Category:** Process
+- **His words:** *"Keep watching mail after every run."*
+- **Status:** done — mail-watch runs outside this repo (every
+  30 min, important mail only).
+- **Where:** outside repo (mail-watch cron).
+
 ## Deferred / cancelled (explicit)
 
 - **Voice chat/messages** — cancelled by Saud (#10). Text only.
@@ -345,3 +359,10 @@ Mobile · Performance · Process/Loop · Deferred/Cancelled
   (publish database.rules.json presence ts-only first/with) +
   browser play-test (#11). Remaining: Milestone 10 release
   hardening → v3.0.
+- **Milestone 10 BUILT as v3.0.0** (12 Dec, one batch #19/#20):
+  replay/history + viewer + share link, client error reporting +
+  health action (37 actions), release checklist, deployment
+  runbook, README/CHANGELOG, version 3.0.0 synced. Not live until
+  the one push + browser play-test (#11) + ChatGPT cycle (#15).
+  Deferred honestly: Android nearby (native, post-3.0),
+  tournaments/clubs (Phase 2), Redis rate limiting (no account).

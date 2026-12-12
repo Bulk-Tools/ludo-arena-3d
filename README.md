@@ -1,9 +1,14 @@
 # Ludo Arena 3D
 
-Online multiplayer 3D Ludo in the browser. No sign-in: pick a name and
-play. Live online-player count, rooms with invite links, quick match,
-spectate live games, bots fill empty seats, an instant vs-computer
-mode, and 2v2 team mode (Red+Yellow vs Green+Blue) online and offline. The board is a real 3D scene (Three.js): wooden
+Online multiplayer 3D Ludo in the browser (v3.0.0). No sign-in: pick
+a name and play. Live online-player count, rooms with invite links,
+quick match, spectate live games, bots fill empty seats, instant
+vs-computer and pass-and-play offline modes, 2v2 team mode
+(Red+Yellow vs Green+Blue) online and offline, profiles/friends/
+leaderboards/seasons, text chat with role tags, match history with
+a step-through replay viewer and shareable replay links, and 9
+languages (Urdu in Nastaliq script). Installable PWA; offline games
+never touch the network and their history stays on the device. The board is a real 3D scene (Three.js): wooden
 table, glossy pieces, tumbling dice, synthesized sound — no audio
 files, no image assets.
 
@@ -87,6 +92,12 @@ rooms/{roomId}        { name, host, status, createdAt, startedAt,
                                  pieces:[[4 ints]x4], moveSeq, winner,
                                  lastMove, sixStreak } | null,
                         log: [strings, max 30] }       (server-writable only)
+players/{pid}         public profile (server-writable only)
+lobbyChat/…           lobby messages (server-writable only)
+secrets/…             profile tokens, rejoin secrets, replays,
+                      history index, client-error log
+                      (server read+write only, never client-visible)
+invites/ dms/ reports/  server-only community state
 ```
 
 Piece encoding: `-1` base, `0..50` main track relative to own start
@@ -197,13 +208,18 @@ npm run test:all   # validate + full test suite
 
 Programme docs: `docs/INSTRUCTIONS.md` (Saud's instruction register —
 every instruction from the beginning, with status; read this first),
-`docs/BASELINE-3.0.md` (Milestone 0 baseline),
-`docs/ROADMAP-3.0.md` (Milestones 0–10 to v3.0) and
-`docs/CONTRACTS.md` (API/state/transport contracts). CI
+`docs/ROADMAP-3.0.md` (Milestones 0–10), `docs/CONTRACTS.md`
+(API/state/transport contracts), `docs/RELEASE-CHECKLIST.md`
+(instructions → evidence), `docs/DEPLOYMENT.md` (runbook),
+`docs/THREAT-MODEL.md`, `docs/MODERATION.md`, `docs/PERFORMANCE.md`.
+CI
 (`.github/workflows/ci.yml`) runs syntax checks, validate, and the
 unit/security suites on Node 20; live suites stay out of CI.
 
 ## Deploy
+
+Full runbook: `docs/DEPLOYMENT.md` (rules-first order, smoke tests,
+rollback by Vercel promote, incident steps). Short version:
 
 1. Firebase project: enable **Anonymous** and **Email/Password**
    auth; create the server user (email/password); create the
@@ -238,6 +254,7 @@ unit/security suites on Node 20; live suites stay out of CI.
 | `tests/live-v2.test.js` | production checks for the v2 pack: profiles, friends, DMs, lobby chat, room options, room chat, phone-death rejoin by code with rotation and old-owner lockout; secrets/dms nodes locked. Same gating as `live-http` |
 | `tests/fuzz.test.js` | 778,224 checks: seeded property tests — 84 random legal games / 27,506 moves across option variants, malformed-payload validator fuzz (never throws), dice orientation, transport contract, i18n parity + hardcoded-string scan, fix-pack regressions |
 | `tests/stabilisation.test.js` | 67 checks: fail-closed client (static), idempotent roll/move/start/reclaim, structured errors, persistent reclaim throttling across instances, per-IP buckets, DB backoff, deployment validation |
+| `tests/replay.test.js` | 55 checks: replay core, server-recorded finished-game replay + profile history, share-link privacy/expiry, offline history, client-error bounds, health action, release statics |
 | `tests/live-api.test.js` | in-process variant of the live flow; needs the server password in env, so prefer `live-http` against the deployment |
 
 ## Phase 2 design (not shipped)
@@ -246,9 +263,9 @@ unit/security suites on Node 20; live suites stay out of CI.
   no-show handling and abuse review before they are safe to run.
 - **Clubs/guilds:** persistent groups need ownership transfer, member
   moderation and spam controls.
-- **Team mode 2v2** and **host-approve seat recovery** were deferred
-  from v2.0.0 to protect turn/winner correctness; rejoin by private
-  link/code covers the phone-died case.
+- **Android nearby play** is native-app work, post-3.0.
+- **Redis/distributed rate limiting** needs an account; buckets are
+  per serverless instance until then (documented residual).
 - Firebase RTDB is in asia-southeast1: excellent for Asia, higher
   latency for the Americas/Europe. The game is turn-based, so it stays
   playable worldwide; a region migration is a separate decision.

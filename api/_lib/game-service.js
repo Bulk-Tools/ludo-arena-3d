@@ -24,6 +24,9 @@ const gameConfig = require('../../js/core/game-config.js');
 const validation = require('../../js/core/validation.js');
 const gameEvents = require('../../js/core/events.js');
 const progression = require('../../js/core/progression.js');
+const replayCore = require('../../js/core/replay.js');
+// Kept in sync with package.json by scripts/validate-deploy.js.
+const SERVER_VERSION = '3.0.0';
 
 const {
   ROOM_CODE_ALPHABET, ROOM_ID_RE, UID_RE, PLAYER_ID_RE,
@@ -238,7 +241,10 @@ const MESSAGE_CODES = {
   'Recovery request not found': 'recovery_not_found',
   'Seat is not available for recovery': 'recovery_unavailable',
   'Recovery not approved yet': 'recovery_pending',
-  'Recovery was declined': 'recovery_declined'
+  'Recovery was declined': 'recovery_declined',
+  'Replay not found': 'replay_not_found',
+  'Replay has expired': 'replay_expired',
+  'Invalid replay code': 'replay_not_found'
 };
 function fail(status, error, code, extra) {
   return {
@@ -500,6 +506,10 @@ function normalizeRoom(raw) {
     chat,
     muted,
     resultRecorded: !!raw.resultRecorded,
+    // Public once the game is finished: the unguessable replay id is
+    // the share link (participants + link holders can watch).
+    replayId: typeof raw.replayId === 'string' &&
+      replayCore.REPLAY_ID_RE.test(raw.replayId) ? raw.replayId : null,
     // Bounded copy: only seat-indexed numeric summaries are ever stored.
     resultSummary: isObj(raw.resultSummary)
       ? clone(Object.fromEntries(
@@ -541,6 +551,7 @@ function serializeRoom(room) {
     chat: clone(room.chat || []),
     muted: clone(room.muted || {}),
     resultRecorded: !!room.resultRecorded,
+    replayId: room.replayId || null,
     resultSummary: room.resultSummary ? clone(room.resultSummary) : null,
     idem: clone(room.idem || {}),
     status: room.status,
@@ -782,7 +793,7 @@ function createService(opts) {
    * Shared by move() and tick auto-act so both compute winner, extra turn,
    * six streak, lastMove and log lines identically.
    */
-  function applyMoveToRoom(room, turnSeat, moveSeat, move, diceValue, t, auto) {
+  function applyMoveToRoom(room, turnSeat, moveSeat, move, diceValue, t, auto, sink) {
     const state = room.state;
     const teamMode = !!(room.options && room.options.teamMode);
     state.pieces = rules.applyMove(clone(state.pieces), moveSeat, move);
@@ -801,6 +812,17 @@ function createService(opts) {
     }
     state.winner = winner;
     state.winningTeam = winTeam;
+    if (sink) {
+      sink.push(replayCore.makeEvent({
+        q: state.moveSeq, s: turnSeat, d: diceValue, p: move.piece,
+        m: moveSeat, f: move.from, t: move.to,
+        c: (move.captures || []).map((c) => [c.seat, c.piece]),
+        a: !!auto, pieces: state.pieces,
+        turn: winner !== null || extra
+          ? turnSeat : nextActiveSeat(room, turnSeat),
+        w: winner, wt: winTeam
+      }, room.options && room.options.piecesPerPlayer));
+    }
     state.turn = winner !== null || extra
       ? turnSeat : nextActiveSeat(room, turnSeat);
     state.dice = null;
@@ -842,7 +864,7 @@ function createService(opts) {
   }
 
   /** Resolve a rolled-but-unplayable turn (three 6s / no legal move). */
-  function applyPassToRoom(room, t, auto) {
+  function applyPassToRoom(room, t, auto, sink) {
     const state = room.state;
     const seat = state.turn;
     const diceValue = state.dice.value;
@@ -859,6 +881,15 @@ function createService(opts) {
     if (forfeit) lastMove.forfeit = true;
     else lastMove.pass = true;
     if (auto) lastMove.auto = true;
+    if (sink) {
+      sink.push(replayCore.makeEvent({
+        q: state.moveSeq, s: seat, d: diceValue, p: -1, m: seat,
+        f: -1, t: -1, c: [], a: !!auto, pieces: state.pieces,
+        turn: forfeit || !(diceValue === 6 && sixBonus)
+          ? nextActiveSeat(room, seat) : seat,
+        w: null, wt: null
+      }, room.options && room.options.piecesPerPlayer));
+    }
     state.lastMove = lastMove;
     state.dice = null;
     state.moveSeq += 1;
@@ -1431,6 +1462,7 @@ function createService(opts) {
     room.startedAt = t;
     room.resultRecorded = false;
     room.resultSummary = null;
+    room.replayId = null;
     room.state = initialState(firstFilledSeat(room), room.options);
     pushLog(room, ev(room.options && room.options.teamMode
       ? 'teamGameStarted' : logEvent.e));
@@ -1633,7 +1665,11 @@ function createService(opts) {
         ? {}
         : normalizePresence(await db.get('presence'));
 
+    const historySink = [];
+    let historyStartedAt = null;
     const moved = await transactRoom(body.roomId, (room) => {
+      historySink.length = 0; // transaction fn may rerun; last run wins
+      historyStartedAt = room ? room.startedAt : null;
       if (!room) return { error: fail(404, 'Room not found') };
       const replay = idempotentReplay(room, uid, 'move', idemKey, idemFingerprint, t);
       if (replay) return replay;
@@ -1671,7 +1707,8 @@ function createService(opts) {
       if (!chosen) return { error: fail(400, 'Illegal move') };
       const diceValue = state.dice.value;
       const winner = applyMoveToRoom(
-        room, authz.seat, chosen.seat, chosen, diceValue, t, false);
+        room, authz.seat, chosen.seat, chosen, diceValue, t, false,
+        historySink);
       const result = ok({
         roomId: body.roomId,
         seat: authz.seat,
@@ -1687,6 +1724,9 @@ function createService(opts) {
       storeIdempotent(room, uid, 'move', idemKey, idemFingerprint, result.body, t);
       return { result, room };
     });
+    if (moved.body && moved.body.ok) {
+      await flushHistoryEvents(body.roomId, historyStartedAt, historySink);
+    }
     if (moved.body && moved.body.winner !== null && moved.body.winner !== undefined) {
       await recordGameResult(body.roomId);
     }
@@ -1712,7 +1752,11 @@ function createService(opts) {
     const t = now();
     const presence = normalizePresence(await db.get('presence'));
 
+    const historySink = [];
+    let historyStartedAt = null;
     const ticked = await transactRoom(roomId, (room) => {
+      historySink.length = 0;
+      historyStartedAt = room ? room.startedAt : null;
       if (!room) return { error: fail(404, 'Room not found') };
       let acted = false;
       // Activity BEFORE this tick mutates anything: the abandoned-room
@@ -1820,7 +1864,7 @@ function createService(opts) {
           t - room.state.dice.ts > PASS_DELAY_MS &&
           passIsDue(room)
         ) {
-          applyPassToRoom(room, t);
+          applyPassToRoom(room, t, false, historySink);
           acted = true;
         }
 
@@ -1856,7 +1900,7 @@ function createService(opts) {
             pushLog(room, ev('rolled', { s: seat, n: 6 }));
           }
           if (passIsDue(room)) {
-            applyPassToRoom(room, t, isHumanSeat);
+            applyPassToRoom(room, t, isHumanSeat, historySink);
           } else {
             const legal = rules.legalMovesForTurn(
               clone(state.pieces),
@@ -1873,7 +1917,7 @@ function createService(opts) {
                 Object.assign({}, room.options, { controllerSeat: seat })
               ) || legal[0];
             applyMoveToRoom(room, seat, chosen.seat, chosen,
-              state.dice.value, t, isHumanSeat);
+              state.dice.value, t, isHumanSeat, historySink);
           }
           acted = true;
         }
@@ -1905,7 +1949,11 @@ function createService(opts) {
       }
       return { result: ok({ roomId, acted: true, deleted: false }), room };
     });
+    if (ticked.body && ticked.body.ok && !ticked.body.deleted) {
+      await flushHistoryEvents(roomId, historyStartedAt, historySink);
+    }
     if (ticked.body && ticked.body.deleted) {
+      try { await db.remove('secrets/history-events/' + roomId); } catch (err) { /* best effort */ }
       try { await db.remove('secrets/rooms/' + roomId); } catch (err) { /* best effort */ }
       try { await db.remove('secrets/reclaimAttempts/' + roomId); } catch (err) { /* best effort */ }
       try { await db.remove('secrets/idempotency/' + roomId); } catch (err) { /* best effort */ }
@@ -3078,6 +3126,22 @@ function createService(opts) {
     } catch (err) { /* best effort; rating already recorded */ }
   }
 
+  /**
+   * Persist replay events captured during a committed room
+   * transaction. Events live server-only (secrets/history-events),
+   * keyed by moveSeq so a duplicate flush overwrites identically.
+   * Best effort: replay recording must never break a live game.
+   */
+  async function flushHistoryEvents(roomId, startedAt, sink) {
+    if (!sink || !sink.length || !startedAt) return;
+    for (const event of sink.slice(0, replayCore.MAX_EVENTS)) {
+      try {
+        await db.put('secrets/history-events/' + roomId + '/' +
+          startedAt + '/' + event.q, event);
+      } catch (err) { /* best effort */ }
+    }
+  }
+
   async function recordGameResult(roomId) {
     let snapshot = null;
     await db.transact('rooms/' + roomId, (raw) => {
@@ -3233,6 +3297,204 @@ function createService(opts) {
         return serializeRoom(room);
       });
     }
+    await buildReplay(roomId, snapshot, t);
+  }
+
+  /**
+   * Build the bounded, versioned replay for a finished game from the
+   * server-recorded event log, publish its unguessable id on the room
+   * (the share link), and index it in each participant profile's
+   * match history. Best effort throughout: a replay failure never
+   * un-records a result. Participants + link holders can watch;
+   * the replay itself lives server-only (secrets/replays).
+   */
+  async function buildReplay(roomId, snapshot, t) {
+    try {
+      if (snapshot.replayId) return snapshot.replayId;
+      const startedAt = snapshot.startedAt;
+      if (!startedAt) return null;
+      const rawEvents = await db.get(
+        'secrets/history-events/' + roomId + '/' + startedAt);
+      const events = replayCore.normalizeEvents(
+        rawEvents, snapshot.options && snapshot.options.piecesPerPlayer);
+      if (!events.length) return null;
+      const replayId = crypto.randomBytes(18).toString('base64url')
+        .slice(0, 24);
+      const seats = snapshot.seats.map((seat) => seat ? {
+        name: seat.name, bot: !!seat.bot,
+        ...(seat.flag ? { flag: seat.flag } : {}),
+        ...(seat.level ? { level: seat.level } : {})
+      } : null);
+      const replay = replayCore.normalizeReplay({
+        v: replayCore.SCHEMA,
+        id: replayId,
+        createdAt: t,
+        startedAt,
+        finishedAt: snapshot.state.lastMove
+          ? snapshot.state.lastMove.ts : t,
+        roomId,
+        mode: 'online',
+        options: snapshot.options,
+        seats,
+        winner: snapshot.state.winner,
+        winningTeam: snapshot.state.winningTeam,
+        stats: snapshot.state.stats,
+        events
+      });
+      if (!replay) return null;
+      const participants = snapshot.seats
+        .map((seat, i) => ({ seat, i }))
+        .filter((x) => x.seat && x.seat.pid && !isBotSeatUid(x.seat.uid));
+      await db.put('secrets/replays/' + replayId, Object.assign({}, replay, {
+        participants: participants.map((x) => x.seat.pid)
+      }));
+      await db.transact('rooms/' + roomId, (raw) => {
+        const room = normalizeRoom(raw);
+        if (!room || room.startedAt !== startedAt ||
+            room.status !== 'finished') return undefined;
+        room.replayId = replayId;
+        return serializeRoom(room);
+      });
+      for (const x of participants) {
+        const entry = replayCore.historyEntry(replay, x.i);
+        try {
+          await db.transact('secrets/history-index/' + x.seat.pid,
+            (raw) => replayCore.appendHistory(
+              raw, entry, replayCore.MAX_HISTORY, t));
+        } catch (err) { /* best effort per participant */ }
+      }
+      try {
+        await db.remove(
+          'secrets/history-events/' + roomId + '/' + startedAt);
+      } catch (err) { /* sweep cleans up with the room */ }
+      return replayId;
+    } catch (err) {
+      return null;
+    }
+  }
+
+  // ------------------------------------------------- replay / history
+  /** Recent finished games for the verified profile (newest first). */
+  async function matchHistory(uid, input) {
+    const bad = guardUid(uid);
+    if (bad) return bad;
+    const body = payloadOf(input);
+    const me = await verifyProfile(body.playerId, body.profileToken);
+    if (!me) return fail(403, 'Invalid profile');
+    const raw = await db.get('secrets/history-index/' + me.playerId);
+    return ok({
+      history: replayCore.normalizeHistory(
+        raw, replayCore.MAX_HISTORY, now())
+    });
+  }
+
+  /**
+   * Fetch one replay by its unguessable id. Anyone holding the share
+   * link (or a participant, who receives the id on the finished room
+   * and in match history) can watch; there is no listing/enumeration
+   * path and participant profile ids are never returned.
+   */
+  async function replayGet(uid, input) {
+    const bad = guardUid(uid);
+    if (bad) return bad;
+    const body = payloadOf(input);
+    if (typeof body.replayId !== 'string' ||
+        !replayCore.REPLAY_ID_RE.test(body.replayId)) {
+      return fail(404, 'Replay not found');
+    }
+    const raw = await db.get('secrets/replays/' + body.replayId);
+    const replay = replayCore.normalizeReplay(raw);
+    if (!replay) return fail(404, 'Replay not found');
+    if (replayCore.isExpired(replay, now())) {
+      try { await db.remove('secrets/replays/' + body.replayId); }
+      catch (err) { /* best effort */ }
+      return fail(410, 'Replay has expired');
+    }
+    return ok({ replay });
+  }
+
+  // ------------------------------------------- operational monitoring
+  const CLIENT_ERROR_KINDS = [
+    'window-error', 'unhandled-rejection', 'legal-moves',
+    'session-create', 'board', 'other'
+  ];
+  function scrubErrorText(text) {
+    return String(text || '')
+      .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/g, '[email]')
+      .replace(/https?:\/\/\S+/g, '[url]')
+      .replace(/\b\d{7,}\b/g, '[number]')
+      .replace(/[\u0000-\u001f\u007f]/g, ' ')
+      .slice(0, 200);
+  }
+  /**
+   * Lightweight client error reporting: kind + scrubbed short message
+   * + app version/language only. No uid, no name, no personal data.
+   * Stored server-only, hard-capped at the newest 100 entries.
+   */
+  async function clientError(uid, input) {
+    const bad = guardUid(uid);
+    if (bad) return bad;
+    const body = payloadOf(input);
+    const kind = CLIENT_ERROR_KINDS.includes(body.kind)
+      ? body.kind : 'other';
+    const entry = {
+      kind,
+      message: scrubErrorText(body.message),
+      version: typeof body.version === 'string'
+        ? body.version.slice(0, 16) : '',
+      lang: typeof body.lang === 'string' ? body.lang.slice(0, 8) : '',
+      ts: now()
+    };
+    if (!entry.message) return ok({ recorded: false });
+    try {
+      await db.transact('secrets/client-errors', (raw) => {
+        // RTDB may hand arrays back as numeric-key objects.
+        const list = toArray(raw)
+          .filter((e) => isObj(e) && typeof e.message === 'string');
+        const last = list[list.length - 1];
+        if (last && last.kind === entry.kind &&
+            last.message === entry.message &&
+            entry.ts - toInt(last.ts, 0) < 60000) {
+          return list; // dedupe a crash loop
+        }
+        return list.concat([entry]).slice(-100);
+      });
+    } catch (err) { /* monitoring must never break play */ }
+    return ok({ recorded: true });
+  }
+
+  /**
+   * Health snapshot for operators/smoke tests: counts only, no room
+   * ids or player data. stuckRooms = playing rooms with no activity
+   * for over 30 minutes (the sweep threshold; see DEPLOYMENT.md).
+   */
+  async function health(uid, input) {
+    const bad = guardUid(uid);
+    if (bad) return bad;
+    const t = now();
+    const roomsRaw = await db.get('rooms');
+    const counts = { waiting: 0, playing: 0, finished: 0, stuck: 0 };
+    if (isObj(roomsRaw)) {
+      for (const id of Object.keys(roomsRaw)) {
+        const room = normalizeRoom(roomsRaw[id]);
+        if (!room) continue;
+        counts[room.status] = (counts[room.status] || 0) + 1;
+        if (room.status === 'playing') {
+          const last = Math.max(
+            room.startedAt || 0,
+            room.state && room.state.lastMove
+              ? room.state.lastMove.ts || 0 : 0,
+            room.state && room.state.dice
+              ? room.state.dice.ts || 0 : 0);
+          if (last && t - last > PLAYING_ABANDONED_MS) counts.stuck += 1;
+        }
+      }
+    }
+    return ok({
+      version: SERVER_VERSION,
+      time: t,
+      rooms: counts
+    });
   }
 
   return {
@@ -3268,7 +3530,11 @@ function createService(opts) {
     getDms,
     reportPlayer,
     setPrivacy,
-    profileView
+    profileView,
+    matchHistory,
+    replayGet,
+    clientError,
+    health
   };
 }
 
@@ -3298,6 +3564,7 @@ module.exports = {
   cleanIdempotencyKey,
   _fail: fail,
   _messageCodes: MESSAGE_CODES,
+  _serverVersion: SERVER_VERSION,
   _cleanup: {
     WAITING_CLEANUP_MS, WAITING_MAX_MS,
     PLAYING_ABANDONED_MS, FINISHED_CLEANUP_MS

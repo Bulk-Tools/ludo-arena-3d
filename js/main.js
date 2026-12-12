@@ -14,6 +14,9 @@ const I18N = window.I18N || null;
 const ErrorManager = window.ErrorManager || null;
 if (ErrorManager) {
   ErrorManager.setToastHandler((msg) => UI.toast(msg, 'error'));
+  if (ErrorManager.setReportHandler) {
+    ErrorManager.setReportHandler((entry) => reportClientError(entry));
+  }
   ErrorManager.installGlobalHandlers(window);
 }
 function t(key, vars) { return I18N ? I18N.t(key, vars) : key; }
@@ -263,7 +266,9 @@ const ERROR_MESSAGE_KEYS = {
   chat_muted: 'errChatMuted', blocked_room: 'errBlockedRoom',
   friend_list_full: 'errFriendListFull',
   block_list_full: 'errBlockListFull', invite_limit: 'errInviteLimit',
-  invite_expired: 'inviteExpired', slow_mode: 'errSlowMode'
+  invite_expired: 'inviteExpired', slow_mode: 'errSlowMode',
+  replay_not_found: 'errReplayNotFound',
+  replay_expired: 'errReplayExpired'
 };
 function friendlyError(session, fallback) {
   const code = session && session.lastErrorCode;
@@ -714,6 +719,7 @@ function recordLocalStats(room, winner) {
     ? Offline.recordResult(raw, currentOfflineSetup, room, ownerSeat)
     : raw;
   if (stats) storageSet('ludoLocalStats', JSON.stringify(stats));
+  recordLocalHistory(room, winner);
   storageRemove(OFFLINE_SAVE_KEY);
   renderLocalStats();
   renderResumeCard();
@@ -803,6 +809,32 @@ function maybeShowWinner() {
         achievements: mySummary ? mySummary.achievements : null
       },
       {
+        onWatchReplay: () => {
+          UI.hideWinner();
+          if (activeKind === 'local' && lastLocalReplayId) {
+            openReplayById(lastLocalReplayId);
+          } else if (currentRoom && currentRoom.replayId) {
+            openReplayById(currentRoom.replayId);
+          } else {
+            // Server builds the replay just after the finish; retry once.
+            window.setTimeout(() => {
+              if (currentRoom && currentRoom.replayId) {
+                openReplayById(currentRoom.replayId);
+              } else {
+                UI.toast(t('errReplayNotFound'), 'error');
+              }
+            }, 1800);
+          }
+        },
+        onCopyReplay: activeKind === 'local' ? null : () => {
+          if (currentRoom && currentRoom.replayId) {
+            copyReplayLink(currentRoom.replayId);
+          } else {
+            window.setTimeout(() => {
+              copyReplayLink(currentRoom && currentRoom.replayId);
+            }, 1800);
+          }
+        },
         onRematch: () => { doRematch(canRematch); },
         onLobby: () => { leaveGame(); },
         onShare: () => {
@@ -1749,6 +1781,389 @@ function createOnlineSession() {
   }
 }
 
+/* ---------------- match history + replay viewer (v3.0.0) ---------------- */
+
+const LOCAL_HISTORY_KEY = 'ludoLocalHistory';
+let lastLocalReplayId = null;
+let historyCache = null; // merged entries, newest first
+let replayState = null;  // {replay, index, timer, shareId}
+
+function replayCore() { return window.LudoReplay || null; }
+
+function loadLocalHistory() {
+  const Replay = replayCore();
+  let raw = null;
+  try { raw = JSON.parse(storageGet(LOCAL_HISTORY_KEY) || 'null'); }
+  catch (e) { raw = null; }
+  if (!Replay || !raw || typeof raw !== 'object') {
+    return { entries: [], replays: {} };
+  }
+  const entries = Replay.normalizeHistory(
+    raw.entries, Replay.MAX_LOCAL_HISTORY, Date.now());
+  const replays = {};
+  entries.forEach((entry) => {
+    const replay = raw.replays
+      ? Replay.normalizeReplay(raw.replays[entry.id]) : null;
+    if (replay) replays[entry.id] = replay;
+  });
+  return {
+    entries: entries.filter((e) => replays[e.id]),
+    replays
+  };
+}
+
+/* Offline finished game -> device-local replay + history entry.
+ * Never uploaded; online history is server-recorded instead. */
+function recordLocalHistory(room, winner) {
+  const Replay = replayCore();
+  if (!Replay || !room || !room.history || !room.history.length) return;
+  const ownerSeat = localSession &&
+    typeof localSession.ownerSeat === 'number'
+    ? localSession.ownerSeat : mySeat();
+  const id = 'local-' + Date.now().toString(36) + '-' +
+    Math.random().toString(36).slice(2, 8);
+  const replay = Replay.normalizeReplay({
+    v: Replay.SCHEMA,
+    id,
+    createdAt: Date.now(),
+    startedAt: room.startedAt || Date.now(),
+    finishedAt: room.state && room.state.lastMove
+      ? room.state.lastMove.ts : Date.now(),
+    roomId: room.id,
+    mode: 'offline',
+    options: room.options,
+    seats: (room.seats || []).map((seat) => seat
+      ? { name: seat.name, bot: !!seat.bot } : null),
+    winner,
+    winningTeam: room.state ? room.state.winningTeam : null,
+    stats: room.state ? room.state.stats : null,
+    events: room.history
+  });
+  if (!replay) return;
+  lastLocalReplayId = id;
+  const store = loadLocalHistory();
+  store.replays[id] = replay;
+  store.entries = Replay.appendHistory(
+    store.entries, Replay.historyEntry(replay, ownerSeat),
+    Replay.MAX_LOCAL_HISTORY, Date.now());
+  const keep = {};
+  store.entries.forEach((e) => { keep[e.id] = store.replays[e.id]; });
+  storageSet(LOCAL_HISTORY_KEY,
+    JSON.stringify({ entries: store.entries, replays: keep }));
+  historyCache = null;
+  renderMatchHistory();
+}
+
+function historyRow(entry) {
+  const row = document.createElement('div');
+  row.className = 'history-row';
+  const main = document.createElement('div');
+  main.className = 'history-main';
+  const names = document.createElement('div');
+  names.className = 'history-names';
+  names.textContent = (entry.names || []).filter(Boolean).join(' · ') ||
+    t('matchHistory');
+  const meta = document.createElement('div');
+  meta.className = 'history-meta';
+  const bits = [];
+  if (entry.ts) {
+    bits.push(new Date(entry.ts).toLocaleDateString(
+      I18N ? I18N.lang() : undefined));
+  }
+  if (entry.mode === 'offline') bits.push(t('historyOffline'));
+  if (entry.teamMode) bits.push(t('historyTeam'));
+  if (entry.moves) bits.push(t('finishedInMoves', { n: entry.moves }));
+  meta.textContent = bits.join(' · ');
+  main.appendChild(names);
+  main.appendChild(meta);
+  row.appendChild(main);
+  if (entry.won !== null) {
+    const result = document.createElement('span');
+    result.className = 'history-result' + (entry.won ? ' is-won' : '');
+    result.textContent = entry.won ? t('historyWon') : t('historyLost');
+    row.appendChild(result);
+  }
+  const watch = document.createElement('button');
+  watch.type = 'button';
+  watch.className = 'btn btn-ghost btn-small';
+  watch.textContent = t('watchReplay');
+  watch.addEventListener('click', () => openReplayById(entry.id));
+  row.appendChild(watch);
+  return row;
+}
+
+async function renderMatchHistory() {
+  const host = document.getElementById('match-history');
+  if (!host) return;
+  const Replay = replayCore();
+  const local = loadLocalHistory().entries;
+  let online = [];
+  if (window.Community && window.Community.matchHistory &&
+      window.Community.hasProfile && window.Community.hasProfile()) {
+    try {
+      online = (await window.Community.matchHistory()) || [];
+    } catch (e) { online = []; }
+  }
+  const merged = Replay
+    ? Replay.normalizeHistory(
+        online.concat(local), Replay.MAX_HISTORY, Date.now())
+    : local;
+  historyCache = merged;
+  host.textContent = '';
+  if (!merged.length) {
+    const empty = document.createElement('p');
+    empty.className = 'history-empty';
+    empty.textContent = t('noHistory');
+    host.appendChild(empty);
+    return;
+  }
+  merged.forEach((entry) => host.appendChild(historyRow(entry)));
+}
+
+function replayUrl(replayId) {
+  const url = new URL(window.location.href);
+  url.search = '?replay=' + encodeURIComponent(replayId);
+  url.hash = '';
+  return url.toString();
+}
+
+async function copyReplayLink(replayId) {
+  if (!replayId) {
+    UI.toast(t('errReplayNotFound'), 'error');
+    return;
+  }
+  const url = replayUrl(replayId);
+  try {
+    await navigator.clipboard.writeText(url);
+    UI.toast(t('replayLinkCopied'), 'success');
+  } catch (e) {
+    window.prompt(t('copyReplayLink'), url);
+  }
+}
+
+function replaySeatName(replay, seat) {
+  const data = replay && replay.seats && replay.seats[seat];
+  return data && data.name ? data.name : UI.seatName(seat);
+}
+
+function describeReplayEvent(replay, state) {
+  if (!state.event) return t('replayStart');
+  const ev = state.event;
+  const name = replaySeatName(replay, ev.m);
+  let text;
+  if (ev.p < 0) text = t('replayNoMove', { name, n: ev.d });
+  else if (ev.c && ev.c.length) {
+    text = t('replayCaptured', { name, n: ev.d });
+  } else {
+    text = t('nameRolled', { name, n: ev.d });
+  }
+  if (ev.w !== null && ev.w !== undefined) {
+    text += ' · ' + t('wins', { name: replaySeatName(replay, ev.w) });
+  }
+  return text;
+}
+
+function renderReplayStep() {
+  if (!replayState) return;
+  const Replay = replayCore();
+  const { replay, index } = replayState;
+  const state = Replay.stateAt(replay, index);
+  boardCall('clearHighlights');
+  boardCall('setPieces', state.pieces);
+  boardCall('setDiceFace', state.dice || 6);
+  boardCall('setTurnGlow', state.winner === null ? state.turn : null);
+  const eventEl = document.getElementById('replay-event');
+  if (eventEl) eventEl.textContent = describeReplayEvent(replay, state);
+  const progress = document.getElementById('replay-progress');
+  if (progress) {
+    progress.textContent = t('replayMoveOf', {
+      n: Math.max(0, index + 1), total: replay.events.length
+    });
+  }
+  const seek = document.getElementById('replay-seek');
+  if (seek) seek.value = String(index);
+  const playLabel = document.getElementById('replay-play-label');
+  if (playLabel) {
+    playLabel.textContent = replayState.timer
+      ? t('replayPause') : t('replayPlay');
+  }
+}
+
+function stopReplayTimer() {
+  if (replayState && replayState.timer) {
+    window.clearInterval(replayState.timer);
+    replayState.timer = null;
+  }
+}
+
+function openReplay(replay, shareId) {
+  const Replay = replayCore();
+  const clean = Replay ? Replay.normalizeReplay(replay) : null;
+  if (!clean) {
+    UI.toast(t('errReplayNotFound'), 'error');
+    return false;
+  }
+  stopReplayTimer();
+  replayState = { replay: clean, index: -1, timer: null, shareId: shareId || null };
+  const overlay = document.getElementById('replay-overlay');
+  if (overlay) overlay.hidden = false;
+  const meta = document.getElementById('replay-meta');
+  if (meta) {
+    const bits = [clean.seats.filter(Boolean)
+      .map((s) => s.name).filter(Boolean).join(' · ')];
+    if (clean.finishedAt) {
+      bits.push(new Date(clean.finishedAt).toLocaleDateString(
+        I18N ? I18N.lang() : undefined));
+    }
+    if (clean.mode === 'offline') bits.push(t('historyOffline'));
+    if (clean.options && clean.options.teamMode) bits.push(t('historyTeam'));
+    meta.textContent = bits.filter(Boolean).join(' · ');
+  }
+  const seek = document.getElementById('replay-seek');
+  if (seek) seek.max = String(clean.events.length - 1);
+  const copyBtn = document.getElementById('btn-replay-copy');
+  if (copyBtn) copyBtn.hidden = !shareId;
+  boardCall('setRenderMode', 'full');
+  renderReplayStep();
+  const closeBtn = document.getElementById('btn-replay-close');
+  if (closeBtn) closeBtn.focus();
+  return true;
+}
+
+async function openReplayById(replayId) {
+  if (!replayId) {
+    UI.toast(t('errReplayNotFound'), 'error');
+    return false;
+  }
+  const local = loadLocalHistory().replays[replayId];
+  if (local) return openReplay(local, null);
+  if (window.Community && window.Community.replayGet) {
+    try {
+      const replay = await window.Community.replayGet(replayId);
+      if (replay) return openReplay(replay, replayId);
+    } catch (e) { /* toast below */ }
+  }
+  UI.toast(t('errReplayNotFound'), 'error');
+  return false;
+}
+
+function closeReplay() {
+  stopReplayTimer();
+  replayState = null;
+  const overlay = document.getElementById('replay-overlay');
+  if (overlay) overlay.hidden = true;
+  const params = new URLSearchParams(window.location.search);
+  if (params.has('replay')) {
+    window.history.replaceState(null, '', window.location.pathname);
+  }
+  if (currentRoom && currentRoom.state &&
+      (currentRoom.status === 'playing' ||
+       currentRoom.status === 'finished')) {
+    snapToState(currentRoom);
+  } else {
+    attractBoard();
+  }
+}
+
+function bindReplayViewer() {
+  const on = (id, fn) => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('click', fn);
+  };
+  on('btn-replay-close', closeReplay);
+  on('btn-replay-restart', () => {
+    if (!replayState) return;
+    stopReplayTimer();
+    replayState.index = -1;
+    renderReplayStep();
+  });
+  on('btn-replay-back', () => {
+    if (!replayState) return;
+    stopReplayTimer();
+    replayState.index = Math.max(-1, replayState.index - 1);
+    renderReplayStep();
+  });
+  on('btn-replay-forward', () => {
+    if (!replayState) return;
+    stopReplayTimer();
+    replayState.index = Math.min(
+      replayState.replay.events.length - 1, replayState.index + 1);
+    renderReplayStep();
+  });
+  on('btn-replay-play', () => {
+    if (!replayState) return;
+    if (replayState.timer) {
+      stopReplayTimer();
+      renderReplayStep();
+      return;
+    }
+    if (replayState.index >= replayState.replay.events.length - 1) {
+      replayState.index = -1;
+    }
+    const speedEl = document.getElementById('replay-speed');
+    const delay = speedEl ? parseInt(speedEl.value, 10) || 800 : 800;
+    replayState.timer = window.setInterval(() => {
+      if (!replayState) return;
+      if (replayState.index >= replayState.replay.events.length - 1) {
+        stopReplayTimer();
+        renderReplayStep();
+        return;
+      }
+      replayState.index += 1;
+      renderReplayStep();
+    }, delay);
+    renderReplayStep();
+  });
+  on('btn-replay-copy', () => {
+    if (replayState && replayState.shareId) {
+      copyReplayLink(replayState.shareId);
+    }
+  });
+  const seek = document.getElementById('replay-seek');
+  if (seek) {
+    seek.addEventListener('input', () => {
+      if (!replayState) return;
+      stopReplayTimer();
+      replayState.index = parseInt(seek.value, 10);
+      renderReplayStep();
+    });
+  }
+  document.addEventListener('keydown', (event) => {
+    if (!replayState) return;
+    if (event.key === 'Escape') closeReplay();
+    else if (event.key === 'ArrowRight') {
+      replayState.index = Math.min(
+        replayState.replay.events.length - 1, replayState.index + 1);
+      renderReplayStep();
+    } else if (event.key === 'ArrowLeft') {
+      replayState.index = Math.max(-1, replayState.index - 1);
+      renderReplayStep();
+    }
+  });
+}
+
+/* Lightweight client error reporting (v3.0.0): kind + short message
+ * only, throttled, and NEVER from offline mode (zero-network rule). */
+let clientErrorsSent = 0;
+const clientErrorSeen = {};
+function reportClientError(entry) {
+  if (!onlineAvailable || activeKind === 'local' || !onlineSession ||
+      typeof onlineSession.intent !== 'function') return;
+  if (clientErrorsSent >= 5) return;
+  const kind = entry && entry.context ? String(entry.context) : 'other';
+  const message = entry && entry.message ? String(entry.message) : '';
+  const key = kind + '|' + message;
+  if (clientErrorSeen[key]) return;
+  clientErrorSeen[key] = true;
+  clientErrorsSent += 1;
+  onlineSession.intent('client-error', {
+    kind,
+    message: message.slice(0, 200),
+    version: window.LudoVersion || '',
+    lang: I18N ? I18N.lang() : ''
+  }).catch(() => {});
+}
+
 /* ---------------- wiring ---------------- */
 
 function bindUi() {
@@ -2060,6 +2475,7 @@ function setLanguage(code) {
   // (play-test B: leaderboard add/report, rooms, featured, profile).
   UI.renderRooms(lobbyRooms, lobbyRoomHandlers);
   renderLocalStats();
+  renderMatchHistory();
   renderResumeCard();
   UI.renderOnline(undefined); // keeps last count, new language word
   UI.renderNameButton(myName);
@@ -2166,7 +2582,9 @@ function boot() {
   UI.showScreen('lobby');
   UI.renderRooms([], lobbyRoomHandlers);
   renderLocalStats();
+  renderMatchHistory();
   renderResumeCard();
+  bindReplayViewer();
   bindUi();
   if (window.Community) applySettings(window.Community.settings());
   createOnlineSession();
@@ -2216,9 +2634,13 @@ function boot() {
   hideLoading();
 
   const params = new URLSearchParams(window.location.search);
+  const replayParam = params.get('replay');
   const inviteRoom = params.get('room');
   const rejoinMatch = window.location.hash.match(/rejoin=([A-Za-z0-9_-]+)/);
-  if (inviteRoom && rejoinMatch) {
+  if (replayParam) {
+    // Shareable replay link: watchable without a name or sign-in.
+    window.setTimeout(() => openReplayById(replayParam), 600);
+  } else if (inviteRoom && rejoinMatch) {
     // Personal rejoin link: reclaim the seat (fragment never hits logs).
     window.history.replaceState(null, '', window.location.pathname +
       '?room=' + encodeURIComponent(inviteRoom));

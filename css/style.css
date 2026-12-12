@@ -2121,3 +2121,50 @@ body:has(.semantic-board[open]) .fps-meter { display: none; }
   }
   .fps-meter { bottom: calc(72px + var(--safe-bottom)); }
 }
+
+/* ---------- Match history + replay viewer (v3.0.0) ---------- */
+.match-history { max-height: 320px; overflow-y: auto; }
+.history-row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 4px; border-bottom: 1px solid var(--border, rgba(255,255,255,.08));
+  content-visibility: auto;
+}
+.history-row:last-child { border-bottom: none; }
+.history-main { flex: 1 1 auto; min-width: 0; }
+.history-names { font-weight: 700; overflow-wrap: anywhere; }
+.history-meta { color: var(--muted); font-size: 13px; }
+.history-result { font-weight: 800; }
+.history-result.is-won { color: var(--gold); }
+.history-empty { color: var(--muted); margin: 0; }
+.replay-overlay {
+  position: fixed; inset: 0; z-index: 65;
+  display: flex; align-items: flex-end; justify-content: center;
+  padding: calc(12px + var(--safe-top)) calc(12px + var(--safe-right))
+    calc(12px + var(--safe-bottom)) calc(12px + var(--safe-left));
+  background: linear-gradient(transparent 40%, rgba(10, 7, 5, 0.45));
+  pointer-events: none;
+}
+.replay-panel {
+  pointer-events: auto;
+  width: min(560px, 100%);
+  max-height: 46dvh; overflow-y: auto;
+  padding: 16px 18px 14px;
+  animation: panel-in .3s cubic-bezier(.2, .9, .3, 1.2);
+}
+.replay-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+}
+.replay-title { margin: 0; font-size: 20px; }
+.replay-meta { margin: 4px 0 0; color: var(--muted); font-size: 13.5px; overflow-wrap: anywhere; }
+.replay-event { margin: 8px 0 0; font-weight: 700; min-height: 1.4em; }
+.replay-controls {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px;
+}
+.replay-controls .btn { min-height: 44px; }
+.replay-speed { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; }
+.replay-seek { width: 100%; margin-top: 10px; min-height: 32px; }
+.replay-progress { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+#btn-replay-copy { margin-top: 10px; }
+@media (prefers-reduced-motion: reduce) {
+  .replay-panel { animation: none; }
+}

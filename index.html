@@ -9,7 +9,10 @@
 <meta property="og:type" content="website">
 <meta property="og:title" content="Ludo Arena 3D — Play Ludo Online">
 <meta property="og:description" content="Play Ludo online in a polished 3D arena. Quick match, private rooms, spectating, or vs the computer. No sign-in, free to play. لوڈو آن لائن کھیلیں — سائن ان نہیں، مفت۔">
-<meta property="og:image" content="icons/icon-512.png">
+<link rel="canonical" href="https://ludo-arena-3d-neonic-tools.vercel.app/">
+<meta property="og:url" content="https://ludo-arena-3d-neonic-tools.vercel.app/">
+<meta property="og:image" content="https://ludo-arena-3d-neonic-tools.vercel.app/icons/icon-512.png">
+<meta name="twitter:image" content="https://ludo-arena-3d-neonic-tools.vercel.app/icons/icon-512.png">
 <meta name="twitter:card" content="summary">
 <meta name="twitter:title" content="Ludo Arena 3D — Play Ludo Online">
 <meta name="twitter:description" content="3D Ludo with friends or the computer. No sign-in, free to play.">
@@ -346,6 +349,10 @@
         <h2 class="panel-title" data-i18n="stats">Stats</h2>
         <div id="local-stats" class="local-stats"></div>
       </section>
+      <section class="panel" aria-label="Match history" data-i18n-aria="matchHistory">
+        <h2 class="panel-title" data-i18n="matchHistory">Match history</h2>
+        <div id="match-history" class="match-history"></div>
+      </section>
     </div>
     </div><!-- /compete panel -->
 
@@ -364,7 +371,7 @@
     </div>
     </div><!-- /me panel -->
 
-    <p class="lobby-footer"><span data-i18n="noSignIn">No sign-in. Free to play.</span> · <span id="app-version" class="app-version">v2.9.0</span></p>
+    <p class="lobby-footer"><span data-i18n="noSignIn">No sign-in. Free to play.</span> · <span id="app-version" class="app-version">v3.0.0</span></p>
     <p class="lobby-footer lobby-links">
       <button id="btn-privacy" class="link-btn" type="button" data-i18n="privacy">Privacy</button> ·
       <button id="btn-fairplay" class="link-btn" type="button" data-i18n="fairPlay">Fair Play</button>
@@ -532,6 +539,8 @@
     <p id="winner-stats" class="winner-stats"></p>
     <div class="winner-actions">
       <button id="btn-share-result" class="btn btn-ghost" type="button"><span data-i18n="shareResult">Share result</span></button>
+      <button id="btn-watch-replay" class="btn btn-ghost" type="button" hidden><span data-i18n="watchReplay">Watch replay</span></button>
+      <button id="btn-copy-replay" class="btn btn-ghost" type="button" hidden><span data-i18n="copyReplayLink">Copy replay link</span></button>
       <button id="btn-winner-lobby" class="btn btn-ghost" type="button" data-i18n="backToLobby">Back to Lobby</button>
       <button id="btn-rematch" class="btn btn-primary" type="button">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -540,6 +549,35 @@
         <span id="btn-rematch-label" data-i18n="rematch">Rematch</span>
       </button>
     </div>
+  </div>
+</div>
+
+<!-- ============ REPLAY VIEWER ============ -->
+<div id="replay-overlay" class="replay-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="replay-title">
+  <div class="panel replay-panel">
+    <div class="replay-head">
+      <h2 id="replay-title" class="replay-title" data-i18n="replayTitle">Replay</h2>
+      <button id="btn-replay-close" class="icon-btn" type="button" aria-label="Close" data-i18n-aria="close">✕</button>
+    </div>
+    <p id="replay-meta" class="replay-meta"></p>
+    <p id="replay-event" class="replay-event" role="status"></p>
+    <div class="replay-controls">
+      <button id="btn-replay-restart" class="btn btn-ghost btn-small" type="button"><span data-i18n="replayRestart">Restart</span></button>
+      <button id="btn-replay-back" class="btn btn-ghost btn-small" type="button" aria-label="Step back" data-i18n-aria="replayBack">⏮</button>
+      <button id="btn-replay-play" class="btn btn-primary btn-small" type="button"><span id="replay-play-label" data-i18n="replayPlay">Play</span></button>
+      <button id="btn-replay-forward" class="btn btn-ghost btn-small" type="button" aria-label="Step forward" data-i18n-aria="replayForward">⏭</button>
+      <label class="replay-speed"><span data-i18n="replaySpeed">Speed</span>
+        <select id="replay-speed">
+          <option value="1600">0.5×</option>
+          <option value="800" selected>1×</option>
+          <option value="400">2×</option>
+          <option value="200">4×</option>
+        </select>
+      </label>
+    </div>
+    <input id="replay-seek" class="replay-seek" type="range" min="-1" max="0" step="1" value="-1" aria-label="Replay" data-i18n-aria="replayTitle">
+    <p id="replay-progress" class="replay-progress"></p>
+    <button id="btn-replay-copy" class="btn btn-ghost btn-small" type="button" hidden><span data-i18n="copyReplayLink">Copy replay link</span></button>
   </div>
 </div>
 
@@ -597,6 +635,7 @@
 <script src="js/core/events.js"></script>
 <script src="js/core/progression.js"></script>
 <script src="js/core/settings.js"></script>
+<script src="js/core/replay.js"></script>
 <script src="js/services/error-manager.js"></script>
 <script src="js/sound.js"></script>
 <script src="js/net.js"></script>

@@ -132,6 +132,22 @@
     {
       "source": "/api/profile-view",
       "destination": "/api/action?action=profile-view"
+    },
+    {
+      "source": "/api/match-history",
+      "destination": "/api/action?action=match-history"
+    },
+    {
+      "source": "/api/replay-get",
+      "destination": "/api/action?action=replay-get"
+    },
+    {
+      "source": "/api/client-error",
+      "destination": "/api/action?action=client-error"
+    },
+    {
+      "source": "/api/health",
+      "destination": "/api/action?action=health"
     }
   ],
   "headers": [

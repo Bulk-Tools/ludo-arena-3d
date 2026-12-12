@@ -2,7 +2,7 @@
 /**
  * POST /api/<action> — single dispatcher for every game intent.
  *
- * All fourteen intent endpoints (create-room, join-room, leave-room,
+ * All intent endpoints (create-room, join-room, leave-room,
  * quick-match, set-ready, add-bot, remove-bot, start-game, roll, move,
  * tick, rematch, spectate-join, spectate-leave) are rewritten to this one
  * serverless function by vercel.json, because the Vercel Hobby plan allows
@@ -56,7 +56,11 @@ const ACTIONS = {
   'get-dms': { method: 'getDms', rate: 30, bucket: 'dmread', ipRate: 90 },
   'report-player': { method: 'reportPlayer', rate: 10, bucket: 'report', ipRate: 30 },
   'set-privacy': { method: 'setPrivacy', rate: 10, bucket: 'privacy', ipRate: 30 },
-  'profile-view': { method: 'profileView', rate: 30, bucket: 'profileview', ipRate: 90 }
+  'profile-view': { method: 'profileView', rate: 30, bucket: 'profileview', ipRate: 90 },
+  'match-history': { method: 'matchHistory', rate: 20, bucket: 'history', ipRate: 60 },
+  'replay-get': { method: 'replayGet', rate: 20, bucket: 'replay', ipRate: 60 },
+  'client-error': { method: 'clientError', rate: 5, bucket: 'clienterror', ipRate: 20 },
+  'health': { method: 'health', rate: 6, bucket: 'health', ipRate: 18 }
 };
 
 function actionFromRequest(req) {

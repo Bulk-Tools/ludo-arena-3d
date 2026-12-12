@@ -33,11 +33,12 @@
   if (typeof module === "object" && module.exports) {
     module.exports = factory(
       require("./core/game-config.js"), require("./core/validation.js"),
-      require("./core/events.js"));
+      require("./core/events.js"), require("./core/replay.js"));
   } else {
-    root.Net = factory(root.GameConfig, root.Validation, root.GameEvents);
+    root.Net = factory(root.GameConfig, root.Validation, root.GameEvents,
+      root.LudoReplay);
   }
-})(typeof self !== "undefined" ? self : this, function (gameConfig, validation, gameEvents) {
+})(typeof self !== "undefined" ? self : this, function (gameConfig, validation, gameEvents, replayCore) {
   "use strict";
 
   // ---------------------------------------------------------------- helpers
@@ -223,7 +224,14 @@
       spectators: spectators,
       spectatorCount: spectatorCount,
       state: normalizeState(raw.state, options),
-      log: normalizeLog(raw.log)
+      log: normalizeLog(raw.log),
+      // Finished online rooms carry the shareable replay id; offline
+      // rooms carry the device-local replay event log (v3.0.0).
+      replayId: typeof raw.replayId === "string" && replayCore &&
+        replayCore.REPLAY_ID_RE.test(raw.replayId) ? raw.replayId : null,
+      history: replayCore
+        ? replayCore.normalizeEvents(raw.history, options.piecesPerPlayer)
+        : []
     };
   }
 
@@ -1524,6 +1532,24 @@
       }).then(function () {}, function () {});
     }
 
+    // Offline replay log: one bounded event per resolved turn, deduped
+    // by seq (pass-and-play sessions share the tree; first writer wins).
+    function appendHistory(id, event) {
+      if (!id || !event || !replayCore) return Promise.resolve();
+      return transport.transaction("rooms/" + id, function (current) {
+        if (!isObj(current)) return undefined;
+        var next = clone(current);
+        var list = replayCore.normalizeEvents(
+          current.history, roomOptions().piecesPerPlayer);
+        if (list.some(function (e) { return e.q === event.q; })) {
+          return undefined;
+        }
+        next.history = list.concat([event])
+          .slice(-replayCore.MAX_EVENTS);
+        return next;
+      }).then(function () {}, function () {});
+    }
+
     // ------------------------------------------------------------ game flow
 
     function roomOptions() {
@@ -1571,6 +1597,7 @@
 
       var id = roomId;
       var expectedSeq = state.moveSeq;
+      var diceValue = state.dice.value;
       var seatsSnapshot = clone(room.seats);
       var ts = now();
       var r = rules();
@@ -1617,6 +1644,17 @@
         if (!res.committed) return false;
         var written = normalizeState(res.value);
         var lm = written ? written.lastMove : null;
+        if (written && lm && replayCore) {
+          appendHistory(id, replayCore.makeEvent({
+            q: expectedSeq, s: seat, d: diceValue, p: lm.piece,
+            m: lm.seat, f: lm.from, t: lm.to,
+            c: (lm.captured || []).map(function (c) {
+              return [c.seat, c.piece];
+            }),
+            a: !!auto, pieces: written.pieces, turn: written.turn,
+            w: written.winner, wt: written.winningTeam
+          }, roomOptions().piecesPerPlayer));
+        }
         var moveSeat = lm ? lm.seat : seat;
         if (auto) appendLog(id, gameEvents.make("timeoutAuto", { s: seat }));
         if (written && written.winner !== null) {
@@ -1695,6 +1733,15 @@
         };
       }).then(function (res) {
         if (!res.committed) return false;
+        var writtenPass = normalizeState(res.value);
+        if (writtenPass && replayCore) {
+          appendHistory(id, replayCore.makeEvent({
+            q: expectedSeq, s: seat, d: diceValue, p: -1, m: seat,
+            f: -1, t: -1, c: [], a: !!autoPass,
+            pieces: writtenPass.pieces, turn: writtenPass.turn,
+            w: null, wt: null
+          }, roomOptions().piecesPerPlayer));
+        }
         if (autoPass) appendLog(id, gameEvents.make("timeout", { s: seat }));
         if (forfeit) {
           appendLog(id, gameEvents.make("threeSixes", { s: seat }));
@@ -2268,6 +2315,7 @@
         return transport.update("rooms/" + id, {
           status: "playing",
           startedAt: now(),
+          history: [],
           state: initialState(firstFilled, norm.options),
           log: norm.log.concat([gameEvents.make(
             norm.options && norm.options.teamMode

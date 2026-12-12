@@ -21,12 +21,18 @@
   var log = [];
   var toastHandler = null;
   var resyncHandler = null;
+  var reportHandler = null;
 
   function setToastHandler(fn) {
     toastHandler = typeof fn === 'function' ? fn : null;
   }
   function setResyncHandler(fn) {
     resyncHandler = typeof fn === 'function' ? fn : null;
+  }
+  /* Optional sink for lightweight server error reporting (v3.0.0);
+   * main.js decides when reporting is allowed (never offline). */
+  function setReportHandler(fn) {
+    reportHandler = typeof fn === 'function' ? fn : null;
   }
 
   /*
@@ -52,6 +58,7 @@
       }
       if (opts.toast && toastHandler) toastHandler(String(opts.toast));
       if (opts.resync && resyncHandler) resyncHandler(entry);
+      if (reportHandler) reportHandler(entry);
     } catch (e) { /* error handling must never throw */ }
     return entry;
   }
@@ -78,6 +85,7 @@
     clear: clear,
     setToastHandler: setToastHandler,
     setResyncHandler: setResyncHandler,
+    setReportHandler: setReportHandler,
     installGlobalHandlers: installGlobalHandlers
   };
 });

@@ -371,20 +371,29 @@ no Redis account.
 Acceptance: security suite expanded (community-security) and green;
 BASELINE data-exposure updated; validate enforces no secrets.
 
-## Milestone 10 — Release hardening (v3.0) `[ ]`
+## Milestone 10 — Release hardening (v3.0) `[x]` built; live-verify pending
 
-Full regression (unit, security, live, browser play-test of every
-feature), deployment runbook (rules-first order), rollback plan,
-changelog/release notes, version 3.0.0.
+Built as v3.0.0 in one batch (#19/#20): replay/history (server-
+recorded event log, profile match history in Compete, replay viewer
+play/pause/step/seek/speed, shareable read-only replay link,
+offline on-device history, i18n ×9 → 510 keys), client error
+reporting (bounded, scrubbed, server-only) + `health` action
+(37 actions), full regression green incl. new replay suite,
+`docs/RELEASE-CHECKLIST.md` (Saud #1–#21 → evidence/status),
+`docs/DEPLOYMENT.md` (rules-first, rollback, smoke tests,
+incidents), README/CHANGELOG v3.0.0, version synced everywhere,
+SEO/social meta + PWA icon verification in validate.
 
-Acceptance: Saud's loop rule satisfied — every feature played after the
-final push, problems fixed and re-tested until clean; final link
-delivered with honest unverified-items list.
+Acceptance: Saud's loop rule — every feature played after the final
+push, problems fixed and re-tested until clean, ChatGPT cycle,
+final link with honest unverified-items list. That live half runs
+after the push; until then v3.0.0 is built + tested, not claimed
+live.
 
 ## Deferred (with reasons)
 
-- Distributed rate limiting (Redis/Upstash): no account exists; revisit
-  in Milestone 9 if Saud provisions one.
+- Distributed rate limiting (Redis/Upstash): no account exists;
+  still deferred at v3.0.0 (per-instance buckets, documented).
 - Tournaments/clubs: need moderation + scheduling design (post-3.0 or
   Milestone 7/8 re-evaluation).
 - Milestone renumbering (12 Dec): Saud's menu-first + smoothness +
