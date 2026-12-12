@@ -1674,6 +1674,12 @@
   window.Community = {
     hooks: hooks,
     settings: function () { return settings; },
+    // One-tap in-game toggles (auto-roll chip) write through the
+    // same save+apply path as the Settings modal.
+    setSetting: function (key, value) {
+      settings[key] = value;
+      saveSettings();
+    },
     start: start,
     ensureProfile: ensureProfile,
     refreshProfile: refreshProfile,

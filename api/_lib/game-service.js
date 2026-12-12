@@ -26,7 +26,7 @@ const gameEvents = require('../../js/core/events.js');
 const progression = require('../../js/core/progression.js');
 const replayCore = require('../../js/core/replay.js');
 // Kept in sync with package.json by scripts/validate-deploy.js.
-const SERVER_VERSION = '3.1.1';
+const SERVER_VERSION = '3.1.2';
 
 const {
   ROOM_CODE_ALPHABET, ROOM_ID_RE, UID_RE, PLAYER_ID_RE,

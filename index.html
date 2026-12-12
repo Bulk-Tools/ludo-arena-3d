@@ -210,7 +210,7 @@
         <div id="resume-card" class="resume-card" hidden>
           <strong data-i18n="savedGameFound">Saved offline game found</strong>
           <p class="action-hint" data-i18n="resumeHint">Your offline game is saved on this device.</p>
-          <div class="field-row">
+          <div class="field-row resume-actions">
             <button id="btn-resume-offline" class="btn btn-primary" type="button"><span data-i18n="resumeGame">Resume saved game</span></button>
             <button id="btn-discard-save" class="btn btn-ghost" type="button"><span data-i18n="discardSave">Discard saved game</span></button>
           </div>
@@ -379,7 +379,7 @@
     </div>
     </div><!-- /me panel -->
 
-    <p class="lobby-footer"><span data-i18n="noSignIn">No sign-in. Free to play.</span> · <span id="app-version" class="app-version">v3.1.1</span></p>
+    <p class="lobby-footer"><span data-i18n="noSignIn">No sign-in. Free to play.</span> · <span id="app-version" class="app-version">v3.1.2</span></p>
     <p class="lobby-footer lobby-links">
       <button id="btn-privacy" class="link-btn" type="button" data-i18n="privacy">Privacy</button> ·
       <button id="btn-fairplay" class="link-btn" type="button" data-i18n="fairPlay">Fair Play</button>
@@ -501,13 +501,23 @@
   </button>
   </div>
 
-  <button id="dice-btn" class="dice-btn" type="button" aria-label="Roll the dice" data-i18n-aria="rollDiceAria" disabled>
-    <span id="dice-face" class="dice-face" aria-hidden="true">
-      <span id="dice-pips" class="dice-pips"></span>
-      <span id="dice-idle" class="dice-idle">?</span>
-    </span>
-    <span id="dice-label" class="dice-label" data-i18n="roll">Roll</span>
-  </button>
+  <!-- Dice zone: auto-roll chip sits directly above the dice so the
+       player can turn auto-roll off in one tap, no Settings trip.
+       Label/pressed state are set by js/main.js (existing
+       autoRollOffline/autoRollOnline i18n keys). -->
+  <div class="dice-zone">
+    <button id="btn-auto-roll-chip" class="auto-roll-chip" type="button"
+            aria-pressed="true" hidden>
+      <span id="auto-roll-chip-label" data-i18n="autoRollOffline">Auto-roll offline</span>
+    </button>
+    <button id="dice-btn" class="dice-btn" type="button" aria-label="Roll the dice" data-i18n-aria="rollDiceAria" disabled>
+      <span id="dice-face" class="dice-face" aria-hidden="true">
+        <span id="dice-pips" class="dice-pips"></span>
+        <span id="dice-idle" class="dice-idle">?</span>
+      </span>
+      <span id="dice-label" class="dice-label" data-i18n="roll">Roll</span>
+    </button>
+  </div>
 </section>
 
 <!-- ============ ROOM CHAT ============ -->

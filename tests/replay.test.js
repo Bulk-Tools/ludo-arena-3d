@@ -276,7 +276,7 @@ async function serverTests() {
 
   // Health: counts only.
   const health = await s.health('alice', {});
-  check(health.status === 200 && health.body.version === '3.1.1' &&
+  check(health.status === 200 && health.body.version === '3.1.2' &&
     health.body.rooms.finished === 1 && health.body.rooms.stuck === 0,
     'server: health version + room counts');
   check(!JSON.stringify(health.body).includes(roomId),
@@ -362,7 +362,7 @@ async function offlineTests() {
   const action = read('api/action.js');
   const vercel = JSON.parse(read('vercel.json'));
   const pkg = JSON.parse(read('package.json'));
-  check(pkg.version === '3.1.1', 'static: version 3.1.1');
+  check(pkg.version === '3.1.2', 'static: version 3.1.2');
   for (const name of ['match-history', 'replay-get', 'client-error', 'health']) {
     check(action.includes("'" + name + "'"), 'static: action ' + name);
     check(vercel.rewrites.some((r) => r.source === '/api/' + name),
@@ -395,8 +395,8 @@ async function offlineTests() {
   }
   const sw = read('sw.js');
   check(sw.includes("'./js/core/replay.js'") &&
-    sw.includes("ludo-arena-v3.1.1"),
-    'static: SW shell + cache v3.1.1');
+    sw.includes("ludo-arena-v3.1.2"),
+    'static: SW shell + cache v3.1.2');
 }
 
 (async () => {

@@ -746,6 +746,7 @@ function computeTurn() {
 }
 
 function renderHudState() {
+  renderAutoRollChip();
   if (!currentRoom) return;
   const turn = computeTurn();
   // Diff state updates: chat/heartbeat snapshots with identical HUD
@@ -785,6 +786,59 @@ function renderHudState() {
  * on a 6 count as one choice), instant no-move pass. Automation
  * only sends the same intents a tap would — server/local authority
  * and legality are unchanged, and any manual tap cancels it. */
+/* In-game auto-roll chip (v3.1.2): auto-roll offline defaults ON
+   (Saud's automation order), so the off switch must be one tap
+   from the dice, not buried in Settings. The chip flips the
+   setting for the CURRENT kind (local -> autoRollOffline,
+   online -> autoRollOnline) through the same save+apply path as
+   Settings; applySettings re-runs automation scheduling, so
+   turning it off cancels a pending auto-roll and turning it on
+   mid-turn schedules one. Spectators never see it. */
+function autoRollSettingKey() {
+  return activeKind === 'online' ? 'autoRollOnline' : 'autoRollOffline';
+}
+function renderAutoRollChip() {
+  const chip = document.getElementById('btn-auto-roll-chip');
+  if (!chip) return;
+  const show = !!currentRoom && currentRoom.status === 'playing' &&
+    mySeat() != null;
+  chip.hidden = !show;
+  if (!show) return;
+  const key = autoRollSettingKey();
+  const settings = currentSettings();
+  const on = window.LudoAutomation
+    ? window.LudoAutomation.shouldAutoRoll(settings, activeKind)
+    : key === 'autoRollOnline'
+      ? !!(settings && settings.autoRollOnline === true)
+      : !(settings && settings.autoRollOffline === false);
+  chip.setAttribute('aria-pressed', on ? 'true' : 'false');
+  chip.classList.toggle('is-on', on);
+  const label = document.getElementById('auto-roll-chip-label');
+  if (label) {
+    label.removeAttribute('data-i18n');
+    label.textContent = (on ? '\u2713 ' : '') + t(key);
+  }
+}
+function toggleAutoRollChip() {
+  if (!currentRoom || currentRoom.status !== 'playing' ||
+      mySeat() == null) return;
+  const key = autoRollSettingKey();
+  const settings = currentSettings();
+  const on = window.LudoAutomation
+    ? window.LudoAutomation.shouldAutoRoll(settings, activeKind)
+    : key === 'autoRollOnline'
+      ? !!(settings && settings.autoRollOnline === true)
+      : !(settings && settings.autoRollOffline === false);
+  unlockAudio();
+  haptic(14);
+  if (window.Community && window.Community.setSetting) {
+    window.Community.setSetting(key, !on); // save + applySettings
+  } else if (settings) {
+    settings[key] = !on;
+    applySettings(settings);
+  }
+  renderAutoRollChip();
+}
 function cancelAutomation() {
   if (autoTimer) window.clearTimeout(autoTimer);
   autoTimer = 0;
@@ -2557,6 +2611,11 @@ function bindUi() {
     });
   }
 
+  const autoRollChip = document.getElementById('btn-auto-roll-chip');
+  if (autoRollChip) {
+    autoRollChip.addEventListener('click', toggleAutoRollChip);
+  }
+
   const nameBtn = document.getElementById('name-btn');
   if (nameBtn) {
     nameBtn.addEventListener('click', () => UI.showNameModal(myName || ''));
@@ -2831,6 +2890,7 @@ function applySettings(settings) {
   document.body.classList.toggle('large-text', !!settings.largeText);
   document.body.classList.toggle('high-contrast', !!settings.highContrast);
   document.body.classList.toggle('reduced-motion', !!settings.reducedMotion);
+  renderAutoRollChip();
   if (currentRoom && currentRoom.status === 'playing') {
     lastHudRenderKey = '';
     updateTurnUi(); // automation toggles take effect at once
@@ -2887,6 +2947,7 @@ function setLanguage(code) {
   UI.renderNameButton(myName);
   UI.renderSoundButton(muted);
   UI.setColorPicker(selectedSeat);
+  renderAutoRollChip();
   if (window.Community && window.Community.refreshLanguage) {
     window.Community.refreshLanguage(lobbyRooms);
   }

@@ -4,6 +4,22 @@ All notable changes to Ludo Arena 3D are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [3.1.2] - 2026-12-12
+
+Play-test defect fixes for v3.1.1 (one batch, not pushed yet):
+
+### Fixed
+- **Saved-game card overflow**: "Discard saved game" overflowed the
+  Saved offline game card and was partly hidden behind the Live
+  rooms panel (nowrap buttons in a non-wrapping row inside the
+  narrow lobby column). Resume/Discard now wrap and shrink inside
+  the card at every width, phone and desktop.
+- **Auto-roll off in one tap**: auto-roll offline stays ON by
+  default (automation order), but a small Auto-roll chip now sits
+  directly above the dice in-game; one tap turns it off (or back
+  on) for the current mode without opening Settings. Turning it
+  off cancels a pending auto-roll immediately.
+
 ## [3.1.1] - 2026-12-12
 
 Play-test defect fixes for v3.1.0 (one batch, not pushed yet):

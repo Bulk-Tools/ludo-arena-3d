@@ -2373,3 +2373,86 @@ body.board-2d .screen-lobby {
   background: linear-gradient(180deg, #3b2a6e 0%, #2a1c5c 45%, #1c1142 100%);
 }
 body.reduced-motion .dice-btn.is-rolling .dice-face { animation: none; }
+
+/* ---------- v3.1.2 play-test fixes ---------- */
+/* Saved-game card overflow (reproduced twice): .btn is nowrap and
+   .field-row only wrapped under 760px, so "Resume saved game" +
+   "Discard saved game" exceeded the narrow lobby column on desktop
+   and Discard slid under the Live rooms panel (later in the DOM,
+   painted over it). The resume actions now wrap and shrink at
+   every width; lobby grid children may shrink below content size
+   instead of forcing the column wider than its track. */
+.lobby-grid > * { min-width: 0; }
+.menu-sheet, .resume-card { min-width: 0; max-width: 100%; }
+.resume-actions { flex-wrap: wrap; }
+.resume-actions .btn {
+  flex: 1 1 150px;
+  min-width: 0;
+  min-height: 44px;
+  white-space: normal;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+/* Dice zone: chip directly above the dice, one tap to turn
+   auto-roll off. The zone takes the dice button's old corner /
+   bottom-centre placement; the button itself is static inside it,
+   so chip+dice move together at every size and never overlap. */
+.dice-zone {
+  position: absolute;
+  right: calc(22px + var(--safe-right));
+  bottom: calc(30px + var(--safe-bottom));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+.dice-zone .dice-btn {
+  position: static;
+  right: auto;
+  bottom: auto;
+  transform: none;
+  pointer-events: auto;
+}
+.hud .auto-roll-chip { pointer-events: auto; }
+.auto-roll-chip {
+  min-height: 44px;
+  max-width: min(240px, 72vw);
+  padding: 8px 16px;
+  border-radius: 999px;
+  border: 1px solid var(--border-soft);
+  background: rgba(20, 12, 45, 0.85);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+.auto-roll-chip.is-on {
+  border-color: var(--gold);
+  color: var(--gold-bright);
+  background: rgba(58, 41, 122, 0.92);
+}
+.auto-roll-chip:active { transform: scale(0.97); }
+.auto-roll-chip:focus-visible {
+  outline: 2px solid var(--gold-bright);
+  outline-offset: 2px;
+}
+html[lang="ur"] .auto-roll-chip { line-height: 1.7; padding-bottom: 10px; }
+@media (max-width: 760px) {
+  .dice-zone {
+    right: auto;
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: calc(26px + var(--safe-bottom));
+  }
+}
+@media (max-height: 500px) and (max-width: 900px) {
+  .dice-zone { bottom: calc(18px + var(--safe-bottom)); }
+}

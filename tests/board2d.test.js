@@ -177,7 +177,7 @@ check(G.clampPos(99) === 56 && G.clampPos(-9) === -1 &&
   check(index.includes('js/core/board-geometry.js'),
     'index loads board geometry');
   check(index.includes('home-profile-strip'), 'home profile strip in index');
-  check(index.includes('>v3.1.1<'), 'footer v3.1.1');
+  check(index.includes('>v3.1.2<'), 'footer v3.1.2');
 
   const community = read('js/community.js');
   check(community.includes("t('boardFast2d')") &&
@@ -218,6 +218,34 @@ check(G.clampPos(99) === 56 && G.clampPos(-9) === -1 &&
   const index = read('index.html');
   check(index.includes('data-i18n="connectingNote">Connecting'),
     'v3.1.1: banner default wording is Connecting');
+}
+
+/* ---- v3.1.2 play-test fixes ---- */
+{
+  const css = read('css/style.css');
+  const index = read('index.html');
+  const main = read('js/main.js');
+  const community = read('js/community.js');
+  check(index.includes('field-row resume-actions') &&
+    css.includes('.resume-actions { flex-wrap: wrap; }') &&
+    /\.resume-actions \.btn \{[\s\S]{0,200}min-width: 0;[\s\S]{0,200}white-space: normal;/.test(css) &&
+    css.includes('.lobby-grid > * { min-width: 0; }'),
+    'v3.1.2: Discard saved game wraps/shrinks inside card, never under Live rooms');
+  check(index.includes('id="btn-auto-roll-chip"') &&
+    index.includes('class="dice-zone"') &&
+    index.indexOf('btn-auto-roll-chip') < index.indexOf('id="dice-btn"') &&
+    css.includes('.dice-zone .dice-btn') &&
+    css.includes('.auto-roll-chip.is-on'),
+    'v3.1.2: auto-roll chip above dice in dice zone');
+  check(main.includes('function renderAutoRollChip()') &&
+    main.includes('function toggleAutoRollChip()') &&
+    main.includes("activeKind === 'online' ? 'autoRollOnline' : 'autoRollOffline'") &&
+    main.includes("setAttribute('aria-pressed'") &&
+    community.includes('setSetting: function'),
+    'v3.1.2: chip flips current-kind auto-roll via save+apply path');
+  const settings = read('js/core/settings.js');
+  check(settings.includes('autoRollOffline: true'),
+    'v3.1.2: auto-roll offline default stays ON (automation order)');
 }
 
 console.log('board2d: ' + (checks - failures) + '/' + checks + ' checks passed');
