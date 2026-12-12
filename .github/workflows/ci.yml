@@ -22,11 +22,10 @@ jobs:
             node --check "$f" || exit 1
           done
           echo "syntax OK"
-      - name: Validate deployment config
-        run: npm run validate
-      - name: Unit + flow + feature tests
-        run: npm run test:unit
-      - name: Security tests
-        run: npm run test:security
+      # Full suite incl. i18n completeness + accessibility gates (M6).
+      # test:all = validate + every offline suite; a missing i18n key
+      # in any of the 9 languages fails the build here.
+      - name: Full test suite (validate + all suites)
+        run: npm run test:all
       # Live suites are intentionally excluded: they need production
       # credentials and run against the deployment, not in CI.
