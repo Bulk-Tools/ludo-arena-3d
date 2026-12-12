@@ -102,20 +102,45 @@ idle or disconnected player cannot freeze a room (bot takeover after
 - **Least-privilege rules** (`database.rules.json`): `presence`
   writable only by its owner with shape validation (optional `pid`);
   `rooms`, `players`, `lobbyChat` readable by all, writable only by
-  the server uid; `secrets` (rejoin/profile hashes), `invites`, `dms`
-  and `reports` are not readable by anyone and writable only by the
-  server uid; everything else denied. **v2.0.0 deploy order: publish
-  the updated rules BEFORE deploying the new code** — until then the
-  server cannot write `secrets/`/`players/`, so rejoin codes and
-  profiles will not be issued (games still work).
+  the server uid; `secrets` (rejoin/profile hashes, reclaim attempt
+  records, reclaim idempotency records), `invites`, `dms` and
+  `reports` are readable and writable only by the server uid (locked
+  to the public; server-only read is required or the server locks
+  itself out); everything else denied. **Deploy order: publish
+  updated rules BEFORE deploying code that needs new nodes.**
 - **Server identity:** a dedicated Email/Password Firebase user.
   Functions sign in via Auth REST using env vars and write RTDB via
   REST. No Admin SDK, no service-account key file in the repo.
 - **Validation + rate limits:** every intent field validated (types,
   lengths, charset, ranges); per-uid rate limiting with per-action
   buckets (create-room 6/10 s, quick-match 10/10 s, chat 20/10 s,
-  reclaim 10/10 s plus a 5-failures/10 min seat-code limit, tick
-  120/10 s); 8 KB body cap; POST-only endpoints.
+  reclaim 10/10 s, tick 120/10 s), plus per-IP buckets (hashed first
+  `x-forwarded-for` hop, 3x the uid budget for shared NAT) on
+  create/quick/chat/lobby-chat/reclaim; 8 KB body cap; POST-only
+  endpoints. Distributed rate limiting (Redis) is deferred — no
+  account exists (see `docs/ROADMAP-3.0.md`).
+- **Idempotency (v2.1.0):** roll/move/start/rematch/reclaim accept a
+  client `idempotencyKey`; the server stores a bounded, expiring
+  record (hashed key + request fingerprint + original result) and a
+  duplicate request replays the original result without re-applying.
+  The client generates one key per attempt and reuses it on bounded
+  retries (network/429/5xx only). Reclaim records live in the
+  server-only `secrets` node because the result carries fresh rejoin
+  secrets; roll/move/start/rematch records live on the room with only
+  the key hash stored.
+- **Rejoin throttling (v2.1.0):** reclaim failures persist in
+  `secrets/reclaimAttempts/{roomId}` (hashed uids only, 10-minute
+  window, pruned on access), so limits hold across serverless
+  instances and rotating anonymous identities: 5 failures/10 min per
+  uid+room; past 20 failures/room wrong codes get 429 but the correct
+  code still works; past 100 (extreme flood) even the correct code
+  waits for the window to drain.
+- **Structured errors:** every failure body is
+  `{ ok:false, error, code }` with a stable machine-readable `code`.
+- **Fail-closed client:** if legal-move calculation fails, no piece is
+  selectable and the dice is disabled; the client logs, toasts a
+  recoverable error, and resyncs authoritative state instead of
+  guessing.
 - **Headers:** CSP (self + gstatic scripts + Firebase endpoints,
   importmap allowed by sha256 hash), `X-Content-Type-Options`,
   `Referrer-Policy`, `X-Frame-Options`, `Permissions-Policy` — see
@@ -133,10 +158,17 @@ moves and scores, so cheating those is not possible from a client.
 A player can still *see* the full game state (Ludo has no hidden
 information, so this is fine) and can stall until the turn timer
 auto-moves for them. Rate limiting is per warm function instance
-(basic). Presence/rooms are world-readable by design (lobby and
-spectating); display names are public. Clock skew between clients
-can shift the *displayed* timer bar slightly; the server enforces
-the real deadline.
+(basic), mitigated for sensitive actions by per-IP buckets and, for
+reclaim, persistent RTDB-backed counters. Presence/rooms/players/
+lobbyChat are world-readable by design (lobby and spectating);
+display names, seat/spectator/chat anonymous uids (needed for
+presence matching and mute filtering), profile friend/blocked id
+maps, and capped chat history (room 30, lobby 50, DMs 50 in the
+locked node) are public — see the exposure audit in
+`docs/BASELINE-3.0.md`. No hashes, tokens, or emails are ever stored
+in public nodes. Private rooms are unlisted, not secret. Clock skew
+between clients can shift the *displayed* timer bar slightly; the
+server enforces the real deadline.
 
 ## Run locally
 
@@ -144,8 +176,17 @@ the real deadline.
 npm start          # python3 -m http.server 8765
 # open http://127.0.0.1:8765 — vs-computer works fully offline.
 # Online play needs the deployed /api functions + Firebase config.
-npm test           # rules + bot games + local flow + api cheating + v2 features
+npm test           # rules + bot games + local flow + cheating + features + stabilisation
+npm run test:unit  # rules + bot games + local flow
+npm run test:security # api cheating + features + stabilisation
+npm run validate   # deployment config validation (rules/rewrites/secrets scan)
+npm run test:all   # validate + full test suite
 ```
+
+Programme docs: `docs/BASELINE-3.0.md` (Milestone 0 baseline) and
+`docs/ROADMAP-3.0.md` (Milestones 0–10 to v3.0). CI
+(`.github/workflows/ci.yml`) runs syntax checks, validate, and the
+unit/security suites on Node 20; live suites stay out of CI.
 
 ## Deploy
 
@@ -177,9 +218,10 @@ npm test           # rules + bot games + local flow + api cheating + v2 features
 | `tests/bot-games.test.js` | 36 full bot games (2/3/4 players), winner every time, invariants held |
 | `tests/net-flow.test.js` | local session flow: 3 clients + spectator, host migration, takeover, rejoin |
 | `tests/api-cheating.test.js` | 10,131 checks: out-of-turn/illegal/spoofed/stale intents rejected, 10,000 server dice in 1..6, winner only via server transition, tick housekeeping |
-| `tests/features.test.js` | 103 checks: room options, chat/filter/mute, rejoin token+code+rotation+rate limit, profile/friends/invites/DMs/block, lobby chat slow mode, reports, rating/XP/achievements, bot difficulty, i18n completeness, PWA manifest, rules privacy |
-| `tests/live-http.test.js` | production end-to-end over HTTPS (56 checks): 3 players + bot + spectator play real turns on the deployed site; direct RTDB writes to `rooms` denied. Run with `LUDO_LIVE_HTTP=1` + public Firebase config (see file header) |
+| `tests/features.test.js` | 119 checks: room options, chat/filter/mute, rejoin token+code+rotation+rate limit, profile/friends/invites/DMs/block, lobby chat slow mode, reports, rating/XP/achievements, bot difficulty, i18n completeness, PWA manifest, rules privacy |
+| `tests/live-http.test.js` | production end-to-end over HTTPS (59 checks): 3 players + bot + spectator play real turns on the deployed site; direct RTDB writes to `rooms` denied. Run with `LUDO_LIVE_HTTP=1` + public Firebase config (see file header) |
 | `tests/live-v2.test.js` | production checks for the v2 pack: profiles, friends, DMs, lobby chat, room options, room chat, phone-death rejoin by code with rotation and old-owner lockout; secrets/dms nodes locked. Same gating as `live-http` |
+| `tests/stabilisation.test.js` | 67 checks: fail-closed client (static), idempotent roll/move/start/reclaim, structured errors, persistent reclaim throttling across instances, per-IP buckets, DB backoff, deployment validation |
 | `tests/live-api.test.js` | in-process variant of the live flow; needs the server password in env, so prefer `live-http` against the deployment |
 
 ## Phase 2 design (not shipped)

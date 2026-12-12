@@ -27,10 +27,34 @@ function encodePath(path) {
  * Build a DB client. getToken is an async () => string so tests and the
  * real server-token cache share one code path.
  */
-function makeDb({ dbUrl, getToken }) {
+const TRANSIENT_STATUSES = new Set([429, 500, 502, 503, 504]);
+
+/**
+ * Bounded exponential backoff with full jitter:
+ * delay = min(cap, base * 2^attempt) + random(0, base).
+ * Exported for deterministic tests.
+ */
+function backoffDelay(attempt, baseMs, capMs, random) {
+  const base = baseMs === undefined ? 50 : baseMs;
+  const cap = capMs === undefined ? 1000 : capMs;
+  const rand = typeof random === 'function' ? random : Math.random;
+  return Math.min(cap, base * Math.pow(2, attempt)) +
+    Math.floor(rand() * base);
+}
+
+function makeDb(opts) {
+  const { dbUrl, getToken } = opts || {};
   if (!dbUrl || typeof getToken !== 'function') {
     throw new Error('makeDb requires { dbUrl, getToken }');
   }
+  const sleep = typeof opts.sleep === 'function'
+    ? opts.sleep
+    : (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const random = typeof opts.random === 'function' ? opts.random : Math.random;
+  const maxTransientRetries =
+    opts.maxTransientRetries === undefined ? 3 : opts.maxTransientRetries;
+  const maxConflictRetries =
+    opts.maxConflictRetries === undefined ? 7 : opts.maxConflictRetries;
   const base = String(dbUrl).replace(/\/+$/, '');
 
   async function request(method, path, options) {
@@ -44,17 +68,38 @@ function makeDb({ dbUrl, getToken }) {
       headers['Content-Type'] = 'application/json';
       body = JSON.stringify(opts.body === undefined ? null : opts.body);
     }
-    const res = await fetch(url, { method, headers, body });
-    let data = null;
-    const text = await res.text();
-    if (text) {
+    // Bounded retries on transient failures (network throw, 429/5xx).
+    // Every RTDB REST call here is safe to repeat: GET/DELETE are
+    // idempotent, PUT/PATCH resend the identical body, and transact's
+    // conditional write is guarded by If-Match.
+    let lastErr = null;
+    for (let attempt = 0; attempt <= maxTransientRetries; attempt++) {
+      let res;
       try {
-        data = JSON.parse(text);
-      } catch (parseErr) {
-        data = null;
+        res = await fetch(url, { method, headers, body });
+      } catch (networkErr) {
+        lastErr = networkErr;
+        if (attempt === maxTransientRetries) throw lastErr;
+        await sleep(backoffDelay(attempt, 50, 1000, random));
+        continue;
       }
+      let data = null;
+      const text = await res.text();
+      if (text) {
+        try {
+          data = JSON.parse(text);
+        } catch (parseErr) {
+          data = null;
+        }
+      }
+      if (TRANSIENT_STATUSES.has(res.status) &&
+          attempt < maxTransientRetries) {
+        await sleep(backoffDelay(attempt, 50, 1000, random));
+        continue;
+      }
+      return { res, data };
     }
-    return { res, data };
+    throw lastErr || new Error('RTDB ' + method + ' ' + path + ' failed');
   }
 
   function fail(method, path, status) {
@@ -96,8 +141,7 @@ function makeDb({ dbUrl, getToken }) {
    * Resolves { committed, value }.
    */
   async function transact(path, fn) {
-    const maxRetries = 5;
-    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    for (let attempt = 0; attempt <= maxConflictRetries; attempt++) {
       const read = await request('GET', path, {
         headers: { 'X-Firebase-ETag': 'true' }
       });
@@ -118,7 +162,14 @@ function makeDb({ dbUrl, getToken }) {
         body: next === undefined ? null : next,
         headers: { 'if-match': etag }
       });
-      if (write.res.status === 412) continue; // someone else wrote; retry
+      if (write.res.status === 412) {
+        // Someone else wrote first: bounded exponential backoff with
+        // jitter, then re-read and re-validate against fresh state.
+        if (attempt < maxConflictRetries) {
+          await sleep(backoffDelay(attempt, 25, 500, random));
+        }
+        continue;
+      }
       if (!write.res.ok) fail('PUT', path, write.res.status);
       return { committed: true, value: next };
     }
@@ -143,4 +194,4 @@ function serverDb() {
   return cachedServerDb;
 }
 
-module.exports = { makeDb, serverDb };
+module.exports = { makeDb, serverDb, backoffDelay };

@@ -7,7 +7,15 @@
  * hammer roll/move/tick. It is not a security boundary by itself — the
  * game service re-validates every intent regardless — and it resets when
  * the instance recycles, which is acceptable for this purpose.
+ *
+ * Milestone 1: sensitive buckets (create/quick/chat/reclaim) are ALSO
+ * keyed by a hash of the client IP (first x-forwarded-for hop), so
+ * rotating anonymous uids from one address still hits a limit. IPs are
+ * never stored raw. A distributed store (Redis) remains deferred: no
+ * account exists (see docs/ROADMAP-3.0.md).
  */
+
+const crypto = require('crypto');
 
 const windows = new Map(); // uid -> number[] of accepted timestamps (ms)
 const MAX_TRACKED_UIDS = 5000;
@@ -54,9 +62,43 @@ function prune(now, span) {
   if (windows.size >= MAX_TRACKED_UIDS) windows.clear();
 }
 
+/**
+ * First hop of x-forwarded-for (the original client as seen by the
+ * platform proxy), or x-real-ip, or null. Bounded length; the value is
+ * only ever hashed before use as a bucket key.
+ */
+function clientIpFromHeaders(headers) {
+  if (!headers || typeof headers !== 'object') return null;
+  const forwarded = headers['x-forwarded-for'];
+  if (typeof forwarded === 'string' && forwarded.trim()) {
+    const first = forwarded.split(',')[0].trim();
+    if (first && first.length <= 64) return first;
+  }
+  const real = headers['x-real-ip'];
+  if (typeof real === 'string' && real.trim() && real.trim().length <= 64) {
+    return real.trim();
+  }
+  return null;
+}
+
+function hashIp(ip) {
+  return crypto.createHash('sha256').update('ip|' + ip, 'utf8').digest('hex');
+}
+
+/**
+ * Per-IP bucket check for sensitive actions. Missing IP (local tests,
+ * direct calls) is allowed: per-uid limiting still applies, and the
+ * platform always sets x-forwarded-for in production.
+ */
+function allowIp(headers, limit, windowMs, nowMs, bucket) {
+  const ip = clientIpFromHeaders(headers);
+  if (!ip) return true;
+  return allow('ip:' + hashIp(ip), limit, windowMs, nowMs, bucket);
+}
+
 /** Test helper: forget all windows. */
 function _reset() {
   windows.clear();
 }
 
-module.exports = { allow, _reset };
+module.exports = { allow, allowIp, clientIpFromHeaders, hashIp, _reset };

@@ -364,18 +364,54 @@ function processStateSync(room) {
 
 /* ---------------- turn computation / HUD ---------------- */
 
+/*
+ * Fail closed (Milestone 1): if the shared rules engine is missing or
+ * throws, NO piece is selectable and the dice stays disabled. The old
+ * permissive fallback (all pieces selectable) could send illegal moves
+ * and confuse the player; the server would reject them anyway. Instead
+ * we log, toast a recoverable error, and request fresh authoritative
+ * state via the session resync path.
+ */
+let rulesFailed = false;
+let rulesFailureKey = null;
+function reportRulesFailure(err) {
+  rulesFailed = true;
+  const room = currentRoom;
+  const key = (currentRoomId || '') + ':' +
+    (room && room.state ? room.state.moveSeq : '') + ':' +
+    (room && room.state && room.state.dice ? room.state.dice.value : '');
+  if (rulesFailureKey === key) return;
+  rulesFailureKey = key;
+  console.error('[ludo] legal-move calculation failed; failing closed', err);
+  UI.toast('Something went wrong calculating moves — resyncing…', 'error');
+  boardCall('clearHighlights');
+  currentLegal = [];
+  if (activeSession && typeof activeSession.resync === 'function') {
+    Promise.resolve(activeSession.resync())
+      .catch(() => { /* banner/timer paths still recover */ })
+      .then(() => { updateTurnUi(); });
+  }
+}
 function legalMovesNow() {
   const room = currentRoom;
   const seat = mySeat();
   if (!room || room.status !== 'playing' || !room.state || seat == null) return [];
   if (room.state.turn !== seat || !room.state.dice) return [];
   const dice = room.state.dice.value;
-  if (window.LudoRules && typeof window.LudoRules.legalMoves === 'function') {
-    try {
-      return window.LudoRules.legalMoves(room.state.pieces, seat, dice, room.options) || [];
-    } catch (e) { /* fall through to permissive fallback */ }
+  if (!window.LudoRules || typeof window.LudoRules.legalMoves !== 'function') {
+    reportRulesFailure(new Error('LudoRules engine unavailable'));
+    return [];
   }
-  return [0, 1, 2, 3].map((piece) => ({ piece }));
+  try {
+    const legal = window.LudoRules.legalMoves(
+      room.state.pieces, seat, dice, room.options) || [];
+    rulesFailed = false;
+    rulesFailureKey = null;
+    return legal;
+  } catch (e) {
+    reportRulesFailure(e);
+    return [];
+  }
 }
 
 function turnMsForRoom(room) {
@@ -400,8 +436,10 @@ function computeTurn() {
   const playing = !!room && room.status === 'playing' && !!state;
   const isMyTurn = playing && seat != null && state.turn === seat;
   const legal = animBacklog === 0 ? legalMovesNow() : [];
-  const canRoll = isMyTurn && !state.dice && animBacklog === 0 && Date.now() >= rollLockUntil;
-  const canMove = isMyTurn && !!state.dice && legal.length > 0 && animBacklog === 0;
+  const canRoll = isMyTurn && !state.dice && !rulesFailed &&
+    animBacklog === 0 && Date.now() >= rollLockUntil;
+  const canMove = isMyTurn && !!state.dice && !rulesFailed &&
+    legal.length > 0 && animBacklog === 0;
 
   let banner;
   if (!room || !state) {
@@ -410,7 +448,8 @@ function computeTurn() {
     banner = state.winner != null
       ? t('wins', { name: UI.seatName(state.winner) }) : 'Game over';
   } else if (isMyTurn) {
-    if (!state.dice) banner = t('yourTurn');
+    if (rulesFailed) banner = 'Resyncing…';
+    else if (!state.dice) banner = t('yourTurn');
     else if (animBacklog > 0) banner = t('youRolled', { n: state.dice.value });
     else if (legal.length > 0) banner = t('tapPiece');
     else banner = t('noMoves');
@@ -1178,20 +1217,32 @@ function createOnlineSession() {
       const n = typeof count === 'number' ? count : count && count.count;
       UI.renderOnline(typeof n === 'number' ? n : null);
     });
-    if (typeof onlineSession.onConnection === 'function') {
-      onlineSession.onConnection((connected) => {
+    if (typeof onlineSession.onConnectionState === 'function') {
+      // Lifecycle states: connecting / reconnecting / recovering /
+      // failed / connected — surfaced on the existing banner + pill.
+      const stateText = {
+        connecting: 'Connecting… online play needs a connection.',
+        reconnecting: 'Reconnecting… online play needs a connection.',
+        recovering: 'Back online — resyncing your game…',
+        failed: 'Online sign-in failed — check your connection. Vs Computer still works.'
+      };
+      onlineSession.onConnectionState((state) => {
         const pill = document.getElementById('online-pill');
         const label = document.getElementById('online-count');
-        if (!pill || !label) return;
         const banner = document.getElementById('reconnect-banner');
-        if (banner) banner.hidden = connected;
-        if (!connected) {
-          pill.classList.add('is-offline');
-          pill.setAttribute('aria-label', 'Connection lost, reconnecting');
-          label.textContent = t('connecting');
-        } else {
+        if (banner) {
+          banner.hidden = state === 'connected';
+          if (stateText[state]) banner.textContent = stateText[state];
+        }
+        if (!pill || !label) return;
+        if (state === 'connected') {
+          pill.classList.remove('is-offline');
           pill.removeAttribute('aria-label');
           UI.renderOnline(onlineSession.onlineCount());
+        } else {
+          pill.classList.add('is-offline');
+          pill.setAttribute('aria-label', stateText[state] || 'Connecting');
+          label.textContent = t('connecting');
         }
       });
     }

@@ -4,6 +4,51 @@ All notable changes to Ludo Arena 3D are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.1.0] - 2026-12-12
+
+Milestone 1 (core stabilisation) of the 3.0 programme; Milestone 0
+baseline + roadmap in `docs/BASELINE-3.0.md` / `docs/ROADMAP-3.0.md`.
+No gameplay or feature changes; online flow unchanged.
+
+### Added
+- Idempotency keys for roll/move/start/rematch/reclaim: bounded,
+  expiring server records (hashed key + fingerprint + original
+  result); duplicates replay the original result without re-applying.
+  Client generates one key per attempt and reuses it on bounded
+  retries (network/429/5xx, exponential backoff with jitter).
+- Persistent reclaim throttling in the server-only
+  `secrets/reclaimAttempts` node (hashed uids, 10-minute window):
+  5 failures/uid+room, global soft limit throttles wrong codes while
+  the correct code still works, extreme-flood hard limit. Holds
+  across serverless instances and rotating anonymous identities.
+- Per-IP rate-limit buckets (hashed first `x-forwarded-for` hop) for
+  create/quick/chat/lobby-chat/reclaim, alongside per-uid buckets.
+  Distributed limiting (Redis) deferred: no account exists.
+- Structured error bodies everywhere: `{ ok:false, error, code }`.
+- RTDB client: bounded exponential backoff with jitter on transaction
+  conflicts (412) and transient failures (network/429/5xx).
+- Client connection lifecycle states (connecting / reconnecting /
+  recovering / failed / connected) surfaced on the existing banner,
+  with presence + room resync on recovery.
+- `scripts/validate-deploy.js` (`npm run validate`): rules shape,
+  rewrite coverage for all 28 actions, package scripts, manifest/
+  icons, secret-pattern scan with public-config allowlist.
+  `test:unit` / `test:security` / `test:all` scripts.
+- CI workflow (Node 20): syntax-check all JS, validate, unit +
+  security suites. No secrets, no live tests in CI.
+- `tests/stabilisation.test.js` (67 checks).
+
+### Fixed
+- Client legal-move computation now fails closed: the permissive
+  all-pieces-selectable fallback is removed. On rules-engine failure
+  the dice/pieces disable, a recoverable error is shown and logged,
+  and fresh authoritative state is requested via session resync.
+- Public-data minimisation: idempotency keys and reclaim uids stored
+  only as hashes; room result summary bounded to seat-indexed numeric
+  fields on read; chat retention caps (room 30 / lobby 50 / DM 50)
+  verified enforced. Remaining exposure documented in
+  `docs/BASELINE-3.0.md`.
+
 ## [2.0.1] - 2026-12-12
 
 ### Fixed (phone + PC responsive hardening)

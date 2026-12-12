@@ -10,9 +10,11 @@
  *
  * Security model is identical to the former per-action wrappers: the
  * caller's Firebase ID token is verified, requests are rate-limited by
- * uid (tick gets a higher budget), and every state decision is delegated
- * to the game service. The request body can only express an intent; it
- * can never write state. Unknown actions are rejected before any work.
+ * uid (tick gets a higher budget) and, for sensitive buckets, by hashed
+ * client IP as well; every state decision is delegated to the game
+ * service. The request body can only express an intent; it can never
+ * write state. Unknown actions are rejected before any work. Every
+ * error body is structured: { ok:false, error, code }.
  */
 const auth = require('./_lib/auth');
 const ratelimit = require('./_lib/ratelimit');
@@ -22,10 +24,10 @@ const MAX_BODY_CHARS = 8192;
 
 // action name (public URL) -> game-service method + per-uid rate budget.
 const ACTIONS = {
-  'create-room': { method: 'createRoom', rate: 6, bucket: 'create' },
+  'create-room': { method: 'createRoom', rate: 6, bucket: 'create', ipRate: 18 },
   'join-room': { method: 'joinRoom', rate: 40 },
   'leave-room': { method: 'leaveRoom', rate: 40 },
-  'quick-match': { method: 'quickMatch', rate: 10, bucket: 'quick' },
+  'quick-match': { method: 'quickMatch', rate: 10, bucket: 'quick', ipRate: 30 },
   'set-ready': { method: 'setReady', rate: 40 },
   'add-bot': { method: 'addBot', rate: 40 },
   'remove-bot': { method: 'removeBot', rate: 40 },
@@ -36,9 +38,9 @@ const ACTIONS = {
   'rematch': { method: 'rematch', rate: 40 },
   'spectate-join': { method: 'spectateJoin', rate: 40 },
   'spectate-leave': { method: 'spectateLeave', rate: 40 },
-  'chat': { method: 'chat', rate: 20, bucket: 'chat' },
+  'chat': { method: 'chat', rate: 20, bucket: 'chat', ipRate: 60 },
   'host-mute': { method: 'hostMute', rate: 20, bucket: 'mute' },
-  'reclaim-seat': { method: 'reclaimSeat', rate: 10, bucket: 'reclaim' },
+  'reclaim-seat': { method: 'reclaimSeat', rate: 10, bucket: 'reclaim', ipRate: 30 },
   'claim-profile': { method: 'claimProfile', rate: 10, bucket: 'profile' },
   'friend-add': { method: 'friendAdd', rate: 20, bucket: 'friend' },
   'friend-remove': { method: 'friendRemove', rate: 20, bucket: 'friend' },
@@ -46,7 +48,7 @@ const ACTIONS = {
   'invite-friend': { method: 'inviteFriend', rate: 20, bucket: 'invite' },
   'list-invites': { method: 'listInvites', rate: 40, bucket: 'invite' },
   'invite-respond': { method: 'inviteRespond', rate: 20, bucket: 'invite' },
-  'lobby-chat': { method: 'lobbyChat', rate: 20, bucket: 'lobbychat' },
+  'lobby-chat': { method: 'lobbyChat', rate: 20, bucket: 'lobbychat', ipRate: 60 },
   'send-dm': { method: 'sendDm', rate: 30, bucket: 'dm' },
   'get-dms': { method: 'getDms', rate: 60, bucket: 'dm' },
   'report-player': { method: 'reportPlayer', rate: 10, bucket: 'report' }
@@ -68,49 +70,55 @@ function actionFromRequest(req) {
   return null;
 }
 
-module.exports = async (req, res) => {
+async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
-    return res.status(405).json({ ok: false, error: 'Method not allowed' });
+    return res.status(405).json({ ok: false, error: 'Method not allowed', code: 'method_not_allowed' });
   }
   const actionName = actionFromRequest(req);
   const action = actionName ? ACTIONS[actionName] : undefined;
   if (!action) {
-    return res.status(404).json({ ok: false, error: 'Unknown action' });
+    return res.status(404).json({ ok: false, error: 'Unknown action', code: 'unknown_action' });
   }
   const maxBody = action.maxBody || MAX_BODY_CHARS;
   let body = req.body;
   if (Buffer.isBuffer(body)) body = body.toString('utf8');
   if (typeof body === 'string') {
     if (body.length > maxBody) {
-      return res.status(413).json({ ok: false, error: 'Body too large' });
+      return res.status(413).json({ ok: false, error: 'Body too large', code: 'payload_too_large' });
     }
     try {
       body = body ? JSON.parse(body) : {};
     } catch (parseErr) {
-      return res.status(400).json({ ok: false, error: 'Invalid JSON body' });
+      return res.status(400).json({ ok: false, error: 'Invalid JSON body', code: 'invalid_json' });
     }
   }
   if (body === undefined || body === null) body = {};
   if (typeof body !== 'object' || Array.isArray(body)) {
-    return res.status(400).json({ ok: false, error: 'Invalid JSON body' });
+    return res.status(400).json({ ok: false, error: 'Invalid JSON body', code: 'invalid_json' });
   }
   if (JSON.stringify(body).length > maxBody) {
-    return res.status(413).json({ ok: false, error: 'Body too large' });
+    return res.status(413).json({ ok: false, error: 'Body too large', code: 'payload_too_large' });
   }
   try {
     const uid = await auth.verifyPlayer(req);
-    if (!ratelimit.allow(uid, action.rate, 10000, undefined, action.bucket)) {
-      return res.status(429).json({ ok: false, error: 'Too many requests' });
+    if (!ratelimit.allow(uid, action.rate, 10000, undefined, action.bucket) ||
+        (action.ipRate &&
+          !ratelimit.allowIp(req.headers, action.ipRate, 10000, undefined,
+            action.bucket))) {
+      return res.status(429).json({ ok: false, error: 'Too many requests', code: 'rate_limited' });
     }
     const result = await getDefaultService()[action.method](uid, body);
     return res.status(result.status).json(result.body);
   } catch (err) {
     if (err && err.status === 401) {
-      return res.status(401).json({ ok: false, error: 'Unauthorized' });
+      return res.status(401).json({ ok: false, error: 'Unauthorized', code: 'unauthorized' });
     }
     console.error('api/' + actionName + ' failed:', err && err.message);
-    return res.status(500).json({ ok: false, error: 'Server error' });
+    return res.status(500).json({ ok: false, error: 'Server error', code: 'server_error' });
   }
-};
+}
+
+module.exports = handler;
+module.exports.ACTIONS = ACTIONS;

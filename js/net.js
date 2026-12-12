@@ -66,6 +66,26 @@
     return [];
   }
 
+  // Idempotency keys: one per intent attempt; retries of that attempt
+  // reuse the same key so the server can replay the original result
+  // instead of applying roll/move/start/rematch/reclaim twice.
+  function newIdempotencyKey() {
+    try {
+      var c = typeof crypto !== "undefined" ? crypto : null;
+      if (c && typeof c.randomUUID === "function") return c.randomUUID();
+      if (c && typeof c.getRandomValues === "function") {
+        var bytes = new Uint8Array(16);
+        c.getRandomValues(bytes);
+        return Array.prototype.map.call(bytes, function (b) {
+          return ("0" + b.toString(16)).slice(-2);
+        }).join("");
+      }
+    } catch (e) { /* fall through */ }
+    return "k" + Date.now().toString(36) +
+      Math.random().toString(36).slice(2, 14) +
+      Math.random().toString(36).slice(2, 14);
+  }
+
   function parsePath(path) {
     if (!path) return [];
     return String(path).split("/").filter(function (s) { return s.length > 0; });
@@ -521,6 +541,12 @@
     var roomCbs = [];
     var onlineCbs = [];
     var connectionCbs = [];
+    var connectionStateCbs = [];
+    // Lifecycle: connecting -> connected; drop -> reconnecting;
+    // back -> recovering (presence/room resync) -> connected;
+    // auth failure -> failed.
+    var connectionState = "connecting";
+    var wasConnected = false;
     var listSubs = []; // {cb, raw, ref, handler}
     var pendingBotKey = null;
     var pendingBotTimer = null;
@@ -606,9 +632,40 @@
       }).catch(function (err) {
         authPromise = null; // allow a later retry (e.g. back online)
         session.lastError = "Could not sign in — check your connection";
+        setConnectionState("failed");
         throw err;
       });
       return authPromise;
+    }
+
+    function setConnectionState(state) {
+      if (connectionState === state) return;
+      connectionState = state;
+      session.connectionState = state;
+      connectionStateCbs.slice().forEach(function (cb) { cb(state); });
+    }
+
+    // Fresh authoritative state on demand: one-shot room read through
+    // the existing listener path + a server tick. Used after local
+    // computation failures and on reconnect recovery.
+    function resync() {
+      var jobs = [];
+      if (roomId) jobs.push(intent("tick", { roomId: roomId }));
+      if (db && roomId) {
+        var id = roomId;
+        jobs.push(ensureAuth().then(function () {
+          return db.ref("rooms/" + id).once("value");
+        }).then(function (snap) {
+          if (roomId !== id) return;
+          var value = snap.val();
+          if (!isObj(value)) { exitLocalRoom(true); return; }
+          room = normalizeRoom(value, id, now());
+          role = computeRole();
+          emitRoom();
+          evaluateBot();
+        }).catch(function () { /* listener will deliver */ }));
+      }
+      return Promise.all(jobs).then(function () { return true; });
     }
 
     // .info/connected: surface reconnects and re-register presence +
@@ -618,14 +675,28 @@
       connectionRef = db.ref(".info/connected");
       connectionHandler = function (snap) {
         var isConnected = snap.val() === true;
-        if (isConnected === connected && presenceJoined) {
+        if (isConnected === connected && presenceJoined && wasConnected) {
           if (isConnected) writePresence();
           return;
         }
         connected = isConnected;
         session.connected = connected;
         connectionCbs.slice().forEach(function (cb) { cb(connected); });
-        if (connected && presenceJoined) writePresence();
+        if (!connected) {
+          setConnectionState(wasConnected ? "reconnecting" : "connecting");
+          return;
+        }
+        var recovering = wasConnected;
+        wasConnected = true;
+        if (presenceJoined) writePresence();
+        if (recovering) {
+          setConnectionState("recovering");
+          resync().then(function () {
+            if (connected) setConnectionState("connected");
+          });
+        } else {
+          setConnectionState("connected");
+        }
       };
       connectionRef.on("value", connectionHandler);
     }
@@ -658,8 +729,13 @@
         });
       }).then(function (result) {
         var data = result.data;
+        session.lastErrorStatus = result.status;
+        session.lastErrorCode = data && typeof data.code === "string"
+          ? data.code : null;
         if (data && data.ok === true) {
           session.lastError = null;
+          session.lastErrorStatus = 200;
+          session.lastErrorCode = null;
           return data;
         }
         session.lastError = data && typeof data.error === "string" && data.error
@@ -667,6 +743,8 @@
           : "Online server unavailable — try again in a moment";
         return null;
       }).catch(function () {
+        session.lastErrorStatus = 0; // network-level failure
+        session.lastErrorCode = "network_error";
         session.lastError = "Connection lost — check your internet and try again";
         return null;
       });
@@ -674,6 +752,37 @@
 
     function intentBool(action, body) {
       return intent(action, body).then(function (data) { return !!data; });
+    }
+
+    // Idempotent intent with bounded retry: one key per attempt, reused
+    // verbatim on every retry. Only transient failures retry (network,
+    // 429, 5xx); definitive 4xx answers return immediately. Backoff is
+    // exponential with jitter, capped well under the turn timer.
+    function intentIdempotent(action, body) {
+      var payload = {};
+      Object.keys(body || {}).forEach(function (k) { payload[k] = body[k]; });
+      if (!payload.idempotencyKey) payload.idempotencyKey = newIdempotencyKey();
+      var attempt = 0;
+      function tryOnce() {
+        return intent(action, payload).then(function (data) {
+          if (data) return data;
+          var status = session.lastErrorStatus;
+          var transient = status === 0 || status === 429 || status >= 500;
+          if (!transient || attempt >= 2 || destroyed) return null;
+          attempt += 1;
+          var delay = Math.min(1500, 250 * Math.pow(2, attempt - 1)) +
+            Math.floor(Math.random() * 250);
+          return new Promise(function (resolve) {
+            scheduler.setTimeout(resolve, delay);
+          }).then(tryOnce);
+        });
+      }
+      return tryOnce();
+    }
+    function intentIdempotentBool(action, body) {
+      return intentIdempotent(action, body).then(function (data) {
+        return !!data;
+      });
     }
 
     // -------------------------------------------------------------- presence
@@ -834,7 +943,9 @@
         ? leaveRoom()
         : Promise.resolve();
       return leaveFirst.then(function () {
-        return intent(action, body);
+        return body && body.idempotencyKey
+          ? intentIdempotent(action, body)
+          : intent(action, body);
       }).then(function (data) {
         if (!data) throw new Error(session.lastError || "Online action failed");
         if (data.rejoinToken && data.rejoinCode) {
@@ -887,7 +998,7 @@
           if (pendingBotKey === key) pendingBotKey = null;
         };
         if (!cur.dice) {
-          intent("roll", { roomId: roomId, seat: turnSeat }).then(done, done);
+          intentIdempotent("roll", { roomId: roomId, seat: turnSeat }).then(done, done);
           return;
         }
         var legal;
@@ -900,7 +1011,7 @@
         if (!legal.length) { done(); return; } // server tick resolves the pass
         var mv = botChoose(cur.pieces, turnSeat, cur.dice.value, legal);
         if (!mv) { done(); return; }
-        intent("move", {
+        intentIdempotent("move", {
           roomId: roomId, seat: turnSeat, piece: mv.piece, moveSeq: cur.moveSeq
         }).then(done, done);
       }, botDelay());
@@ -912,7 +1023,10 @@
       uid: null,
       name: name,
       lastError: null,
+      lastErrorStatus: null,
+      lastErrorCode: null,
       connected: true,
+      connectionState: "connecting",
 
       setName: function (newName) {
         name = String(newName);
@@ -944,6 +1058,16 @@
           if (i !== -1) connectionCbs.splice(i, 1);
         };
       },
+
+      onConnectionState: function (cb) {
+        connectionStateCbs.push(cb);
+        cb(connectionState);
+        return function () {
+          var i = connectionStateCbs.indexOf(cb);
+          if (i !== -1) connectionStateCbs.splice(i, 1);
+        };
+      },
+      resync: resync,
 
       listRooms: function (cb) {
         var sub = { cb: cb, raw: null, ref: null, handler: null };
@@ -1003,6 +1127,7 @@
         var body = { roomId: String(id) };
         if (secret && secret.token) body.token = secret.token;
         if (secret && secret.code) body.code = secret.code;
+        body.idempotencyKey = newIdempotencyKey();
         return enterFromIntent("reclaim-seat", body, false);
       },
       setProfile: function (p) {
@@ -1051,11 +1176,11 @@
       },
       startGame: function () {
         if (!roomId) return Promise.resolve(false);
-        return intentBool("start-game", { roomId: roomId });
+        return intentIdempotentBool("start-game", { roomId: roomId });
       },
       rematch: function () {
         if (!roomId) return Promise.resolve(false);
-        return intentBool("rematch", { roomId: roomId });
+        return intentIdempotentBool("rematch", { roomId: roomId });
       },
 
       roll: function () {
@@ -1068,7 +1193,7 @@
           return Promise.resolve(false);
         }
         rollInFlight = true;
-        return intent("roll", { roomId: roomId }).then(function (data) {
+        return intentIdempotent("roll", { roomId: roomId }).then(function (data) {
           rollInFlight = false;
           return !!data;
         });
@@ -1085,7 +1210,7 @@
         }
         var seq = room.state.moveSeq;
         moveInFlightSeq = seq;
-        return intent("move", {
+        return intentIdempotent("move", {
           roomId: roomId, piece: pieceIndex, moveSeq: seq
         }).then(function (data) {
           if (moveInFlightSeq === seq) moveInFlightSeq = -1;
@@ -1116,6 +1241,7 @@
           roomCbs = [];
           onlineCbs = [];
           connectionCbs = [];
+          connectionStateCbs = [];
         });
       }
     };

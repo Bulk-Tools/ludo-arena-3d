@@ -43,6 +43,14 @@ const EMOTES = ['wave', 'laugh', 'wow', 'cry', 'fire', 'clap', 'think', 'gg'];
 const AVATARS = ['star', 'moon', 'sun', 'bolt', 'gem', 'crown', 'leaf', 'wave'];
 const REPORT_REASONS = ['abuse', 'cheating', 'spam', 'other'];
 const PLAYER_ID_RE = /^[A-HJ-NP-Z2-9]{8}$/;
+// Milestone 1 (v2.1.0): idempotency + persistent reclaim throttling.
+const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9_-]{8,64}$/;
+const IDEMPOTENCY_TTL_MS = 10 * 60 * 1000;
+const IDEMPOTENCY_MAX_RECORDS = 32; // per room, oldest pruned first
+const RECLAIM_WINDOW_MS = 10 * 60 * 1000;
+const RECLAIM_PER_UID_LIMIT = 5; // failures per uid+room per window
+const RECLAIM_GLOBAL_SOFT_LIMIT = 20; // wrong codes throttled (429) beyond this
+const RECLAIM_GLOBAL_HARD_LIMIT = 100; // extreme flood: even correct code waits
 // Basic profanity filter (server-side, word-boundary, case-insensitive).
 const PROFANITY_RE = /\b(fuck|shit|bitch|bastard|asshole|dick|pussy|whore|slut|nigger|faggot|chutiya|madarchod|behenchod|bhosdi|gandu|harami)\b/gi;
 function filterProfanity(text) {
@@ -160,8 +168,26 @@ function _rollDice() {
 function ok(extra) {
   return { status: 200, body: Object.assign({ ok: true }, extra || {}) };
 }
-function fail(status, error) {
-  return { status, body: { ok: false, error } };
+/**
+ * Structured errors: every failure body is { ok:false, error, code }.
+ * `error` stays human-readable for existing clients; `code` is the stable
+ * machine-readable reason new clients branch on.
+ */
+const ERROR_CODES = {
+  400: 'invalid_request',
+  401: 'unauthorized',
+  403: 'forbidden',
+  404: 'not_found',
+  409: 'conflict',
+  413: 'payload_too_large',
+  429: 'rate_limited',
+  500: 'server_error'
+};
+function fail(status, error, code) {
+  return {
+    status,
+    body: { ok: false, error, code: code || ERROR_CODES[status] || 'error' }
+  };
 }
 
 // --------------------------------------------------------------- validation
@@ -199,6 +225,80 @@ function validSeat(value) {
 }
 function validPiece(value) {
   return Number.isInteger(value) && value >= 0 && value <= 3;
+}
+/**
+ * Idempotency key from the client: undefined/null -> null (not supplied,
+ * legacy behaviour), a bounded token string -> the key, anything else ->
+ * false (invalid). Keys are random client strings; only their hash is
+ * ever stored, so the public room payload leaks nothing reusable.
+ */
+function cleanIdempotencyKey(value) {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string' || !IDEMPOTENCY_KEY_RE.test(value)) return false;
+  return value;
+}
+function idempotencyRecordId(uid, action, key) {
+  return sha256Hex(uid + '|' + action + '|' + key);
+}
+/** Bounded, expiring idempotency records stored on the room. */
+function normalizeIdempotency(raw) {
+  const out = {};
+  if (!isObj(raw)) return out;
+  for (const id of Object.keys(raw)) {
+    const rec = raw[id];
+    if (!/^[a-f0-9]{64}$/.test(id) || !isObj(rec)) continue;
+    if (!isObj(rec.result) || typeof rec.fingerprint !== 'string') continue;
+    out[id] = {
+      fingerprint: rec.fingerprint.slice(0, 128),
+      result: clone(rec.result),
+      expiresAt: toInt(rec.expiresAt, 0)
+    };
+  }
+  return out;
+}
+function pruneIdempotency(room, t) {
+  if (!isObj(room.idem)) room.idem = {};
+  for (const id of Object.keys(room.idem)) {
+    if (room.idem[id].expiresAt <= t) delete room.idem[id];
+  }
+  const ids = Object.keys(room.idem);
+  if (ids.length > IDEMPOTENCY_MAX_RECORDS) {
+    ids
+      .sort((a, b) => room.idem[a].expiresAt - room.idem[b].expiresAt)
+      .slice(0, ids.length - IDEMPOTENCY_MAX_RECORDS)
+      .forEach((id) => { delete room.idem[id]; });
+  }
+}
+/**
+ * Inside a room transaction: if this (uid, action, key) already
+ * committed, return the stored outcome (original result, no re-apply).
+ * Same key with a different request fingerprint is a client bug: 409.
+ * Returns null when there is nothing to replay.
+ */
+function idempotentReplay(room, uid, action, key, fingerprint, t) {
+  if (!key) return null;
+  pruneIdempotency(room, t);
+  const rec = room.idem[idempotencyRecordId(uid, action, key)];
+  if (!rec) return null;
+  if (rec.fingerprint !== fingerprint) {
+    return {
+      error: fail(409, 'Idempotency key reused for a different request',
+        'idempotency_conflict')
+    };
+  }
+  const body = clone(rec.result);
+  body.idempotentReplay = true;
+  return { result: { status: 200, body }, noop: true };
+}
+function storeIdempotent(room, uid, action, key, fingerprint, resultBody, t) {
+  if (!key) return;
+  pruneIdempotency(room, t);
+  room.idem[idempotencyRecordId(uid, action, key)] = {
+    fingerprint,
+    result: clone(resultBody),
+    expiresAt: t + IDEMPOTENCY_TTL_MS
+  };
+  pruneIdempotency(room, t);
 }
 
 // ------------------------------------------------------------ normalization
@@ -362,7 +462,21 @@ function normalizeRoom(raw) {
     chat,
     muted,
     resultRecorded: !!raw.resultRecorded,
-    resultSummary: isObj(raw.resultSummary) ? clone(raw.resultSummary) : null,
+    // Bounded copy: only seat-indexed numeric summaries are ever stored.
+    resultSummary: isObj(raw.resultSummary)
+      ? clone(Object.fromEntries(
+          Object.entries(raw.resultSummary)
+            .filter(([k, v]) => /^[0-3]$/.test(k) && isObj(v))
+            .map(([k, v]) => [k, {
+              xpGain: toInt(v.xpGain, 0),
+              ratingDelta: toInt(v.ratingDelta, 0),
+              achievements: toArray(v.achievements)
+                .filter((a) => typeof a === 'string')
+                .slice(0, 16)
+            }])
+        ))
+      : null,
+    idem: normalizeIdempotency(raw.idem),
     status:
       raw.status === 'playing' || raw.status === 'finished'
         ? raw.status
@@ -389,6 +503,7 @@ function serializeRoom(room) {
     muted: clone(room.muted || {}),
     resultRecorded: !!room.resultRecorded,
     resultSummary: room.resultSummary ? clone(room.resultSummary) : null,
+    idem: clone(room.idem || {}),
     status: room.status,
     createdAt: room.createdAt,
     startedAt: room.startedAt,
@@ -961,6 +1076,8 @@ function createService(opts) {
     });
     if (left.body && left.body.deleted) {
       try { await db.remove('secrets/rooms/' + roomId); } catch (err) { /* best effort */ }
+      try { await db.remove('secrets/reclaimAttempts/' + roomId); } catch (err) { /* best effort */ }
+      try { await db.remove('secrets/idempotency/' + roomId); } catch (err) { /* best effort */ }
     }
     return left;
   }
@@ -1111,10 +1228,14 @@ function createService(opts) {
     const body = payloadOf(input);
     const badRoom = guardRoomId(body);
     if (badRoom) return badRoom;
+    const idemKey = cleanIdempotencyKey(body.idempotencyKey);
+    if (idemKey === false) return fail(400, 'Invalid idempotency key');
     const t = now();
 
     return transactRoom(body.roomId, (room) => {
       if (!room) return { error: fail(404, 'Room not found') };
+      const replay = idempotentReplay(room, uid, 'start-game', idemKey, '', t);
+      if (replay) return replay;
       if (room.host !== uid) return { error: fail(403, 'Host only') };
       if (room.status !== 'waiting') {
         return { error: fail(409, 'Game already started') };
@@ -1123,7 +1244,9 @@ function createService(opts) {
         return { error: fail(409, 'Need at least 2 players') };
       }
       freshGame(room, t, 'Game started');
-      return { result: ok({ roomId: body.roomId, status: 'playing' }), room };
+      const result = ok({ roomId: body.roomId, status: 'playing' });
+      storeIdempotent(room, uid, 'start-game', idemKey, '', result.body, t);
+      return { result, room };
     });
   }
 
@@ -1133,10 +1256,14 @@ function createService(opts) {
     const body = payloadOf(input);
     const badRoom = guardRoomId(body);
     if (badRoom) return badRoom;
+    const idemKey = cleanIdempotencyKey(body.idempotencyKey);
+    if (idemKey === false) return fail(400, 'Invalid idempotency key');
     const t = now();
 
     return transactRoom(body.roomId, (room) => {
       if (!room) return { error: fail(404, 'Room not found') };
+      const replay = idempotentReplay(room, uid, 'rematch', idemKey, '', t);
+      if (replay) return replay;
       if (room.host !== uid) return { error: fail(403, 'Host only') };
       if (room.status !== 'finished') {
         return { error: fail(409, 'Game is not finished') };
@@ -1145,7 +1272,9 @@ function createService(opts) {
         return { error: fail(409, 'Need at least 2 players') };
       }
       freshGame(room, t, 'Rematch');
-      return { result: ok({ roomId: body.roomId, status: 'playing' }), room };
+      const result = ok({ roomId: body.roomId, status: 'playing' });
+      storeIdempotent(room, uid, 'rematch', idemKey, '', result.body, t);
+      return { result, room };
     });
   }
 
@@ -1202,6 +1331,9 @@ function createService(opts) {
     if (badRoom) return badRoom;
     const seatParam = seatParamOf(body);
     if (seatParam === null) return fail(400, 'Invalid seat');
+    const idemKey = cleanIdempotencyKey(body.idempotencyKey);
+    if (idemKey === false) return fail(400, 'Invalid idempotency key');
+    const idemFingerprint = 'seat:' + (seatParam === undefined ? 'own' : seatParam);
     const t = now();
     const presence =
       seatParam === undefined
@@ -1210,6 +1342,8 @@ function createService(opts) {
 
     return transactRoom(body.roomId, (room) => {
       if (!room) return { error: fail(404, 'Room not found') };
+      const replay = idempotentReplay(room, uid, 'roll', idemKey, idemFingerprint, t);
+      if (replay) return replay;
       if (room.status !== 'playing' || !room.state) {
         return { error: fail(409, 'Game is not playing') };
       }
@@ -1232,15 +1366,14 @@ function createService(opts) {
       pushLog(room, rules.COLORS[authz.seat] + ' rolled ' + value);
       // Pass/forfeit resolution is deliberately left to tick(), after
       // clients have had a moment to see the roll.
-      return {
-        result: ok({
-          roomId: body.roomId,
-          seat: authz.seat,
-          value,
-          moveSeq: room.state.moveSeq
-        }),
-        room
-      };
+      const result = ok({
+        roomId: body.roomId,
+        seat: authz.seat,
+        value,
+        moveSeq: room.state.moveSeq
+      });
+      storeIdempotent(room, uid, 'roll', idemKey, idemFingerprint, result.body, t);
+      return { result, room };
     });
   }
 
@@ -1256,6 +1389,10 @@ function createService(opts) {
     }
     const seatParam = seatParamOf(body);
     if (seatParam === null) return fail(400, 'Invalid seat');
+    const idemKey = cleanIdempotencyKey(body.idempotencyKey);
+    if (idemKey === false) return fail(400, 'Invalid idempotency key');
+    const idemFingerprint = 'seat:' + (seatParam === undefined ? 'own' : seatParam) +
+      '|piece:' + body.piece + '|moveSeq:' + body.moveSeq;
     const t = now();
     const presence =
       seatParam === undefined
@@ -1264,6 +1401,8 @@ function createService(opts) {
 
     const moved = await transactRoom(body.roomId, (room) => {
       if (!room) return { error: fail(404, 'Room not found') };
+      const replay = idempotentReplay(room, uid, 'move', idemKey, idemFingerprint, t);
+      if (replay) return replay;
       if (room.status !== 'playing' || !room.state) {
         return { error: fail(409, 'Game is not playing') };
       }
@@ -1293,20 +1432,19 @@ function createService(opts) {
       if (!chosen) return { error: fail(400, 'Illegal move') };
       const diceValue = state.dice.value;
       const winner = applyMoveToRoom(room, authz.seat, chosen, diceValue, t, false);
-      return {
-        result: ok({
-          roomId: body.roomId,
-          seat: authz.seat,
-          piece: chosen.piece,
-          from: chosen.from,
-          to: chosen.to,
-          captured: clone(chosen.captures || []),
-          moveSeq: room.state.moveSeq,
-          turn: room.state.turn,
-          winner
-        }),
-        room
-      };
+      const result = ok({
+        roomId: body.roomId,
+        seat: authz.seat,
+        piece: chosen.piece,
+        from: chosen.from,
+        to: chosen.to,
+        captured: clone(chosen.captures || []),
+        moveSeq: room.state.moveSeq,
+        turn: room.state.turn,
+        winner
+      });
+      storeIdempotent(room, uid, 'move', idemKey, idemFingerprint, result.body, t);
+      return { result, room };
     });
     if (moved.body && moved.body.winner !== null && moved.body.winner !== undefined) {
       await recordGameResult(body.roomId);
@@ -1494,6 +1632,8 @@ function createService(opts) {
     });
     if (ticked.body && ticked.body.deleted) {
       try { await db.remove('secrets/rooms/' + roomId); } catch (err) { /* best effort */ }
+      try { await db.remove('secrets/reclaimAttempts/' + roomId); } catch (err) { /* best effort */ }
+      try { await db.remove('secrets/idempotency/' + roomId); } catch (err) { /* best effort */ }
     } else if (ticked.body && ticked.body.acted) {
       await recordGameResult(roomId);
     }
@@ -1569,7 +1709,69 @@ function createService(opts) {
   }
 
   // ------------------------------------------------------------- rejoin seat
-  const reclaimAttempts = new Map(); // uid|roomId -> [timestamps]
+  /**
+   * Persistent reclaim throttling (Milestone 1). Failure records live in
+   * the server-only secrets node (secrets/reclaimAttempts/{roomId}), so
+   * limits hold across serverless instances and rotating anonymous
+   * identities. Only a hash of the uid is stored. Records expire after
+   * RECLAIM_WINDOW_MS and are pruned on every read/write; an empty node
+   * is deleted.
+   *
+   * Design (owner must not be locked out by an attacker):
+   *  - Per uid+room: 5 failures / 10 min blocks that uid (existing rule).
+   *    The owner returning on a new phone has a new uid, so an attacker
+   *    cannot spend the owner's allowance.
+   *  - Per room global: after 20 failures / 10 min, further WRONG codes
+   *    get 429 instead of 403, but the correct code still works.
+   *  - Extreme flood: after 100 failures / 10 min in one room, even the
+   *    correct code waits for the window to drain. This bounds online
+   *    guessing to ~100 tries / 10 min / room across all identities
+   *    (code space is 32^8), at the cost of a temporary owner delay only
+   *    under a sustained flood.
+   */
+  function reclaimUidHash(uid) {
+    return sha256Hex('reclaim-uid|' + uid);
+  }
+  function pruneReclaimFailures(raw, t) {
+    const list = isObj(raw) ? toArray(raw.failures) : [];
+    return list
+      .filter((f) => isObj(f) && typeof f.u === 'string' &&
+        /^[a-f0-9]{64}$/.test(f.u) && Number.isFinite(f.ts) &&
+        t - f.ts < RECLAIM_WINDOW_MS)
+      .map((f) => ({ u: f.u, ts: Math.floor(f.ts) }))
+      .slice(-RECLAIM_GLOBAL_HARD_LIMIT);
+  }
+  async function loadReclaimFailures(roomId, t) {
+    try {
+      return pruneReclaimFailures(
+        await db.get('secrets/reclaimAttempts/' + roomId), t);
+    } catch (err) {
+      // Rules not yet published for secrets/: fall back to no history
+      // rather than breaking rejoin (per-uid endpoint rate limit still
+      // applies). Once rules are published this path is not taken.
+      return [];
+    }
+  }
+  async function recordReclaimFailure(roomId, uid, t) {
+    const u = reclaimUidHash(uid);
+    try {
+      await db.transact('secrets/reclaimAttempts/' + roomId, (raw) => {
+        const failures = pruneReclaimFailures(raw, t);
+        failures.push({ u, ts: t });
+        return { failures: failures.slice(-RECLAIM_GLOBAL_HARD_LIMIT), updatedAt: t };
+      });
+    } catch (err) { /* best effort; see loadReclaimFailures */ }
+  }
+  async function clearReclaimFailures(roomId, uid, t) {
+    const u = reclaimUidHash(uid);
+    try {
+      await db.transact('secrets/reclaimAttempts/' + roomId, (raw) => {
+        const failures = pruneReclaimFailures(raw, t).filter((f) => f.u !== u);
+        return failures.length ? { failures, updatedAt: t } : null;
+      });
+    } catch (err) { /* best effort */ }
+  }
+
   async function reclaimSeat(uid, input) {
     const bad = guardUid(uid);
     if (bad) return bad;
@@ -1581,14 +1783,45 @@ function createService(opts) {
     if (!token && !code) return fail(400, 'Rejoin code needed');
     if (token && (token.length < 16 || token.length > 128)) return fail(400, 'Invalid rejoin code');
     if (code && !/^[A-HJ-NP-Z2-9]{8}$/.test(code)) return fail(400, 'Invalid rejoin code');
+    const idemKey = cleanIdempotencyKey(body.idempotencyKey);
+    if (idemKey === false) return fail(400, 'Invalid idempotency key');
     const roomId = body.roomId;
     const t = now();
-    const key = uid + '|' + roomId;
-    const recent = (reclaimAttempts.get(key) || []).filter((ts) => t - ts < 10 * 60 * 1000);
-    if (recent.length >= 5) {
-      return fail(429, 'Too many tries. Wait 10 minutes and try again.');
-    }
     const generic = fail(403, 'That rejoin code does not match this room');
+
+    // Idempotent replay: the result carries fresh rejoin secrets, so the
+    // record lives in the server-only secrets node, scoped to
+    // uid + key + hash of the presented secret. A retry of the exact
+    // same request returns the original result even though the code has
+    // since rotated; anyone else learns nothing.
+    let idemPath = null;
+    if (idemKey) {
+      const presentedHash = sha256Hex(token || code);
+      idemPath = 'secrets/idempotency/' + roomId + '/' +
+        sha256Hex(uid + '|reclaim-seat|' + idemKey + '|' + presentedHash);
+      try {
+        const prior = await db.get(idemPath);
+        if (isObj(prior) && isObj(prior.result) &&
+            toInt(prior.expiresAt, 0) > t) {
+          const replayBody = clone(prior.result);
+          replayBody.idempotentReplay = true;
+          return { status: 200, body: replayBody };
+        }
+      } catch (err) { /* secrets unavailable: proceed without replay */ }
+    }
+
+    const failures = await loadReclaimFailures(roomId, t);
+    const uidHash = reclaimUidHash(uid);
+    const ownFailures = failures.filter((f) => f.u === uidHash).length;
+    if (ownFailures >= RECLAIM_PER_UID_LIMIT) {
+      return fail(429, 'Too many tries. Wait 10 minutes and try again.',
+        'reclaim_rate_limited');
+    }
+    if (failures.length >= RECLAIM_GLOBAL_HARD_LIMIT) {
+      return fail(429, 'Too many tries for this room. Wait a few minutes and try again.',
+        'reclaim_rate_limited');
+    }
+
     const secrets = await db.get('secrets/rooms/' + roomId);
     let matchedSeat = -1;
     let matchedUid = null;
@@ -1609,8 +1842,11 @@ function createService(opts) {
       }
     }
     if (matchedSeat === -1) {
-      recent.push(t);
-      reclaimAttempts.set(key, recent);
+      await recordReclaimFailure(roomId, uid, t);
+      if (failures.length + 1 > RECLAIM_GLOBAL_SOFT_LIMIT) {
+        return fail(429, 'Too many tries for this room. Wait a few minutes and try again.',
+          'reclaim_rate_limited');
+      }
       return generic;
     }
     const result = await transactRoom(roomId, (room) => {
@@ -1628,13 +1864,21 @@ function createService(opts) {
       return { result: ok(roleBody(roomId, room, uid)), room };
     });
     if (result.status !== 200) {
-      recent.push(t);
-      reclaimAttempts.set(key, recent);
+      await recordReclaimFailure(roomId, uid, t);
       return result;
     }
-    reclaimAttempts.delete(key);
+    await clearReclaimFailures(roomId, uid, t);
     // Rotate: old token/code die here.
-    return attachRejoin(result, roomId, uid);
+    const issued = await attachRejoin(result, roomId, uid);
+    if (idemPath && issued.status === 200) {
+      try {
+        await db.put(idemPath, {
+          result: clone(issued.body),
+          expiresAt: t + IDEMPOTENCY_TTL_MS
+        });
+      } catch (err) { /* replay is best-effort */ }
+    }
+    return issued;
   }
 
   // ---------------------------------------------------------------- profile
@@ -2066,5 +2310,7 @@ module.exports = {
   levelForXp,
   ACHIEVEMENTS,
   EMOTES,
-  filterProfanity
+  filterProfanity,
+  cleanIdempotencyKey,
+  _fail: fail
 };
