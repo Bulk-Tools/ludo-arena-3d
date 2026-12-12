@@ -174,8 +174,14 @@ type GameState = {
   stats: { captures:number[4], sixes:number[4], forfeits:number[4] };
   moveSeq: number;                            // increments per applied move
   winner: Seat|null;                          // absent in RTDB until set
+  winningTeam: 0|1|null;                      // 2v2 only (options.teamMode);
+                                              // winner = final mover's seat
   lastMove: { seat, piece, from, to, captured:[{seat,piece}], ts,
-              forfeit?, pass?, auto? }|null;
+              controllerSeat?, forfeit?, pass?, auto? }|null;
+                                              // seat = piece owner (effective
+                                              // seat); controllerSeat = turn
+                                              // seat when it differs (2v2
+                                              // finished-seat control)
   sixStreak: number;
 };
 type ChatMsg = {
@@ -184,6 +190,7 @@ type ChatMsg = {
   seat: Seat|null;
   role: 'player'|'spectator';   // server-derived at send time
   host: boolean;                // server-derived at send time
+  team?: 0|1;                   // 2v2 only, server-derived from seat
   text?: string; emote?: string;  // exactly one
   ts: number;
 };

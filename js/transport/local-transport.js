@@ -113,9 +113,18 @@
         if (room.status === 'playing' &&
             setup.seats[room.state.turn].type === 'human') {
           seat = room.state.turn;
-        } else if (room.status === 'finished' && room.state.winner != null &&
-            setup.seats[room.state.winner].type === 'human') {
-          seat = room.state.winner;
+        } else if (room.status === 'finished' && room.state.winner != null) {
+          // 2v2: either winning teammate represents the finished game.
+          var winSeats = room.state.winningTeam === 0 ||
+              room.state.winningTeam === 1
+            ? [room.state.winningTeam, room.state.winningTeam + 2]
+            : [room.state.winner];
+          for (var w = 0; w < winSeats.length; w++) {
+            if (setup.seats[winSeats[w]].type === 'human') {
+              seat = winSeats[w];
+              break;
+            }
+          }
         }
       }
       return { seat: seat, spectator: false, host: true };

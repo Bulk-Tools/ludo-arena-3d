@@ -15,6 +15,15 @@
  *     56      = finished
  *   Safe absolute squares: [0, 8, 13, 21, 26, 34, 39, 47]
  *   (the 4 start squares + 4 star squares). No capture on safe squares.
+ *
+ * 2v2 team mode (options.teamMode, v2.7.0): opposite seats are teammates
+ * (Red+Yellow = team 0, Green+Blue = team 1). Teammates can never capture
+ * each other and never block each other: two or more pieces of one TEAM on
+ * a square form a blockade against the opposing team (cannot be passed,
+ * landed on, or captured), while teammates may pass and land freely.
+ * A team wins only when BOTH teammates have finished every piece. Once a
+ * seat has finished all its pieces, that seat's turns roll for and move
+ * the teammate's pieces (see effectiveSeat) until the team wins.
  */
 (function (root, factory) {
   'use strict';
@@ -56,6 +65,7 @@
    *                false — overshoot bounces back from 56.
    *   captureBonus: true (default) — capture earns another roll.
    *   sixBonus: true (default) — rolling 6 earns another roll.
+   *   teamMode: false (default) — 2v2 teams (see header).
    * Pieces rows may hold 2, 3 or 4 pieces (quick games).
    */
   function normalizeOptions(options) {
@@ -63,19 +73,35 @@
     return {
       exactFinish: o.exactFinish !== false,
       captureBonus: o.captureBonus !== false,
-      sixBonus: o.sixBonus !== false
+      sixBonus: o.sixBonus !== false,
+      teamMode: o.teamMode === true
     };
+  }
+
+  var TEAMS = [[0, 2], [1, 3]];
+  function teamOfSeat(seat) { return seat % 2; }
+  function teammateSeat(seat) { return (seat + 2) % 4; }
+  function isTeamMode(options) { return normalizeOptions(options).teamMode; }
+  /* Enemy seats for `seat`: in team mode the opposing team only (the
+   * teammate is never an opponent); otherwise every other seat. */
+  function enemySeats(seat, options) {
+    if (isTeamMode(options)) return TEAMS[1 - teamOfSeat(seat)].slice();
+    return [0, 1, 2, 3].filter(function (x) { return x !== seat; });
+  }
+  function isTeammate(a, b, options) {
+    return isTeamMode(options) && a !== b && teamOfSeat(a) === teamOfSeat(b);
   }
 
   function rowLength(pieces, seat) {
     return pieces && pieces[seat] ? pieces[seat].length : 0;
   }
 
-  function opponentsOnAbs(pieces, seat, abs) {
+  function opponentsOnAbs(pieces, seat, abs, options) {
+    var enemies = enemySeats(seat, options);
     var result = [];
     for (var s = 0; s < 4; s++) {
       result.push({ count: 0, pieceIndices: [] });
-      if (s === seat) continue;
+      if (enemies.indexOf(s) === -1) continue;
       for (var i = 0; i < rowLength(pieces, s); i++) {
         if (absSquare(s, pieces[s][i]) === abs) {
           result[s].count++;
@@ -86,13 +112,39 @@
     return result;
   }
 
-  /* True if some opponent color has a blockade (2+ pieces) on `abs`. */
-  function opponentBlockadeOnAbs(pieces, seat, abs) {
-    var onSquare = opponentsOnAbs(pieces, seat, abs);
+  /*
+   * True if a blockade bars `seat` from `abs`. Solo: 2+ pieces of one
+   * opponent color. Team mode: 2+ pieces of the opposing TEAM in total
+   * (one from each enemy colour already blockades); the teammate's
+   * pieces never block.
+   */
+  function opponentBlockadeOnAbs(pieces, seat, abs, options) {
+    var onSquare = opponentsOnAbs(pieces, seat, abs, options);
+    if (isTeamMode(options)) {
+      var total = 0;
+      enemySeats(seat, options).forEach(function (s) {
+        total += onSquare[s].count;
+      });
+      return total >= 2;
+    }
     for (var s = 0; s < 4; s++) {
       if (onSquare[s].count >= 2) return true;
     }
     return false;
+  }
+
+  /* Pieces of `seat`'s side (own + teammate in team mode) on `abs`,
+   * excluding one piece of `seat` itself. */
+  function sideCountOnAbs(pieces, seat, abs, options, excludePiece) {
+    var n = 0;
+    var side = isTeamMode(options) ? TEAMS[teamOfSeat(seat)] : [seat];
+    side.forEach(function (s) {
+      for (var i = 0; i < rowLength(pieces, s); i++) {
+        if (s === seat && i === excludePiece) continue;
+        if (absSquare(s, pieces[s][i]) === abs) n++;
+      }
+    });
+    return n;
   }
 
   /* How many of the mover's own pieces (excluding `excludePiece`) are at
@@ -128,15 +180,16 @@
         // An opponent blockade on the start square bars entry. A single
         // opponent piece there is fine: start squares are safe, so the
         // pieces coexist and nothing is captured.
-        if (opponentBlockadeOnAbs(pieces, seat, startAbs)) continue;
+        if (opponentBlockadeOnAbs(pieces, seat, startAbs, opts)) continue;
         moves.push({
+          seat: seat,
           piece: piece,
           from: -1,
           to: 0,
           captures: [],
           leavesBase: true,
           reachesHome: false,
-          formsBlockade: ownCountAt(pieces, seat, 0, piece) + 1 >= 2
+          formsBlockade: sideCountOnAbs(pieces, seat, startAbs, opts, piece) + 1 >= 2
         });
         continue;
       }
@@ -160,7 +213,7 @@
       var blocked = false;
       var forwardTo = bounced ? 56 : to;
       for (var step = from + 1; step <= forwardTo && step <= 50; step++) {
-        if (opponentBlockadeOnAbs(pieces, seat, absSquare(seat, step))) {
+        if (opponentBlockadeOnAbs(pieces, seat, absSquare(seat, step), opts)) {
           blocked = true;
           break;
         }
@@ -176,23 +229,42 @@
       if (to <= 50) {
         var landingAbs = absSquare(seat, to);
         if (!isSafeAbs(landingAbs)) {
-          var onSquare = opponentsOnAbs(pieces, seat, landingAbs);
-          for (var s = 0; s < 4; s++) {
-            if (onSquare[s].count === 1) {
-              captures.push({ seat: s, piece: onSquare[s].pieceIndices[0] });
+          var onSquare = opponentsOnAbs(pieces, seat, landingAbs, opts);
+          if (opts.teamMode) {
+            // Enemy team total >= 2 is a blockade (already illegal), so
+            // a capture is possible only against a lone enemy piece.
+            // The teammate is never in onSquare (enemySeats excludes it).
+            var enemyTotal = 0;
+            enemySeats(seat, opts).forEach(function (s) {
+              enemyTotal += onSquare[s].count;
+            });
+            if (enemyTotal === 1) {
+              enemySeats(seat, opts).forEach(function (s) {
+                if (onSquare[s].count === 1) {
+                  captures.push({ seat: s, piece: onSquare[s].pieceIndices[0] });
+                }
+              });
+            }
+          } else {
+            for (var s = 0; s < 4; s++) {
+              if (onSquare[s].count === 1) {
+                captures.push({ seat: s, piece: onSquare[s].pieceIndices[0] });
+              }
             }
           }
         }
       }
 
       moves.push({
+        seat: seat,
         piece: piece,
         from: from,
         to: to,
         captures: captures,
         leavesBase: false,
         reachesHome: to === 56,
-        formsBlockade: to <= 50 && ownCountAt(pieces, seat, to, piece) + 1 >= 2
+        formsBlockade: to <= 50 &&
+          sideCountOnAbs(pieces, seat, absSquare(seat, to), opts, piece) + 1 >= 2
       });
     }
     return moves;
@@ -241,6 +313,39 @@
     var total = rowLength(pieces, seat);
     return total > 0 && finishedCount(pieces, seat) === total;
   }
+  /* A seat that has brought every piece home (team mode: the team
+   * still needs the teammate home too). */
+  function seatFinished(pieces, seat) { return isWinner(pieces, seat); }
+  function teamFinished(pieces, team) {
+    return TEAMS[team].every(function (s) { return isWinner(pieces, s); });
+  }
+  /* Winning team 0|1 in team mode, else null. Solo games: null. */
+  function winningTeam(pieces, options) {
+    if (!isTeamMode(options)) return null;
+    if (teamFinished(pieces, 0)) return 0;
+    if (teamFinished(pieces, 1)) return 1;
+    return null;
+  }
+  /*
+   * Whose pieces move on `turnSeat`'s turn. Solo: the turn seat.
+   * Team mode: once the turn seat has finished every piece, its turns
+   * roll for and move the teammate's pieces (the controller is still
+   * the turn seat's player/bot). If the teammate has also finished the
+   * team has already won, so this never has to choose further.
+   */
+  function effectiveSeat(pieces, turnSeat, options) {
+    if (!isTeamMode(options)) return turnSeat;
+    if (seatFinished(pieces, turnSeat) &&
+        !seatFinished(pieces, teammateSeat(turnSeat))) {
+      return teammateSeat(turnSeat);
+    }
+    return turnSeat;
+  }
+  /* Legal moves for a turn slot, honouring finished-seat control. */
+  function legalMovesForTurn(pieces, turnSeat, dice, options) {
+    return legalMoves(pieces, effectiveSeat(pieces, turnSeat, options),
+      dice, options);
+  }
 
   /*
    * Positions stepped onto while moving from `from` to `to`, for
@@ -268,6 +373,17 @@
     normalizeOptions: normalizeOptions,
     isWinner: isWinner,
     finishedCount: finishedCount,
+    TEAMS: TEAMS,
+    teamOfSeat: teamOfSeat,
+    teammateSeat: teammateSeat,
+    isTeamMode: isTeamMode,
+    enemySeats: enemySeats,
+    isTeammate: isTeammate,
+    seatFinished: seatFinished,
+    teamFinished: teamFinished,
+    winningTeam: winningTeam,
+    effectiveSeat: effectiveSeat,
+    legalMovesForTurn: legalMovesForTurn,
     pathPositions: pathPositions
   };
 });

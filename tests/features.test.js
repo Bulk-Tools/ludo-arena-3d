@@ -685,7 +685,7 @@ function makeWorld() {
       path.join(__dirname, '..', 'vercel.json'), 'utf8');
 
     // 1: visible version, one synced constant (footer + Settings).
-    check(pkg.version === '2.6.0' &&
+    check(pkg.version === '2.7.0' &&
       require('../js/core/version.js') === pkg.version &&
       versionJs.includes("return '" + pkg.version + "';") &&
       html.includes('id="app-version"') && html.includes('>v' + pkg.version + '<') &&
@@ -845,8 +845,8 @@ function makeWorld() {
         .every((w) => urText.includes(w)),
       'V9: Urdu uses پاسا/گوٹی/باری/کاٹنا/گھر/جیت/کمرہ/کھلاڑی only');
     check(Object.keys(I3.STRINGS).every((code) =>
-      Object.keys(I3.STRINGS[code]).length === 419),
-      'V9: 419 keys in all 9 languages (M3 + cycle 1 + M4 + M5 + M6)');
+      Object.keys(I3.STRINGS[code]).length === 437),
+      'V9: 437 keys in all 9 languages (M3 + cycle 1 + M4 + M5 + M6 + 2v2)');
   }
 
   // ---- Milestone 3: menu-first UX + smoothness (v2.3.0) ----

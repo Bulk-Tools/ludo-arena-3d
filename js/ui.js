@@ -89,9 +89,14 @@
   function t(key, vars) {
     return window.I18N ? window.I18N.t(key, vars) : key;
   }
+  function teamLabel(team) {
+    return window.I18N && window.I18N.teamName
+      ? window.I18N.teamName(team) : (team === 1 ? 'Team B' : 'Team A');
+  }
   function optionsSummary(options) {
     if (!options) return '';
     var parts = [];
+    if (options.teamMode) parts.push(t('teamMode'));
     if (options.piecesPerPlayer && options.piecesPerPlayer !== 4) {
       parts.push(t('piecesSummary', { n: options.piecesPerPlayer }));
     }
@@ -454,7 +459,19 @@
     var rows = $('#seat-rows');
     clear(rows);
     var filled = 0;
-    (room.seats || []).forEach(function (seatData, seat) {
+    var teamMode = !!(room.options && room.options.teamMode);
+    // 2v2 lobby: seats grouped by team (Red+Yellow, then Green+Blue)
+    // with a labelled header per team — colour + symbol + team label.
+    var seatOrder = teamMode ? [0, 2, 1, 3] : [0, 1, 2, 3];
+    seatOrder.forEach(function (seat) {
+      var seatData = (room.seats || [])[seat];
+      if (teamMode && (seat === 0 || seat === 1)) {
+        var team = seat % 2;
+        rows.appendChild(el('div', {
+          class: 'team-group-head team-' + team,
+          text: (team === 0 ? '★▲ ' : '●◆ ') + teamLabel(team)
+        }));
+      }
       if (seatData) filled++;
       var isMe = !!seatData && seatData.uid === myUid;
       var tags = el('div', { class: 'seat-tags' });
@@ -463,6 +480,11 @@
           tags.appendChild(el('span', { class: 'tag tag-host', text: t('host') }));
         }
         if (seatData.bot) tags.appendChild(el('span', { class: 'tag tag-bot', text: t('bot') }));
+        if (teamMode) {
+          tags.appendChild(el('span', {
+            class: 'tag tag-team team-' + (seat % 2), text: teamLabel(seat % 2)
+          }));
+        }
         if (isMe) tags.appendChild(el('span', { class: 'tag tag-you', text: t('you') }));
         // Bots are always ready to start; humans show their real state.
         if (seatData.bot || seatData.ready) {
@@ -534,6 +556,8 @@
     if (hint) {
       if (role.spectator) {
         hint.textContent = t('hintSpectating');
+      } else if (role.host && teamMode && filled < 4) {
+        hint.textContent = t('needFourPlayers');
       } else if (role.host && filled < 2) {
         hint.textContent = t('hintNeedPlayer');
       } else if (role.host) {
@@ -559,8 +583,11 @@
     var startBtn = $('#btn-start');
     if (startBtn) {
       startBtn.hidden = !role.host;
-      startBtn.disabled = filled < 2;
-      startBtn.title = filled < 2 ? t('needTwoPlayers') : t('startGame');
+      var needSeats = teamMode ? 4 : 2;
+      startBtn.disabled = filled < needSeats;
+      startBtn.title = filled < needSeats
+        ? t(teamMode ? 'needFourPlayers' : 'needTwoPlayers')
+        : t('startGame');
       startBtn.onclick = function () {
         if (handlers.onStart) handlers.onStart();
       };
@@ -681,6 +708,11 @@
         subChildren.push(el('span', { class: 'tag tag-level', text: t('levelShort', { n: seatData.level }) }));
       }
       if (seatData && seatData.bot) subChildren.push(el('span', { class: 'tag tag-bot', text: t('bot') }));
+      if (room.options && room.options.teamMode) {
+        subChildren.push(el('span', {
+          class: 'tag tag-team team-' + (seat % 2), text: teamLabel(seat % 2)
+        }));
+      }
       if (isMe) subChildren.push(el('span', { class: 'tag tag-you', text: t('you') }));
       var connDot = connectionDot(seatData, uiState.presence,
         uiState.nowMs, uiState.myUid);
@@ -691,8 +723,13 @@
         ]));
       }
 
+      var isEffective = playing && uiState.effectiveSeat === seat &&
+        uiState.effectiveSeat !== turn;
       var card = el('div', {
-        class: 'player-card' + (isTurn ? ' is-turn' : '') + (!seatData ? ' is-empty' : '')
+        class: 'player-card' + (isTurn ? ' is-turn' : '') +
+          (isEffective ? ' is-effective' : '') +
+          (room.options && room.options.teamMode ? ' team-' + (seat % 2) : '') +
+          (!seatData ? ' is-empty' : '')
       }, [
         el('span', {
           class: 'seat-chip seat-' + seat, text: seatSymbol(seat),
@@ -739,9 +776,11 @@
       specBanner.setAttribute('aria-label', t('spectatorsCount', { n: specN }));
       var specText = $('#spectator-banner-text');
       if (specText) {
-        specText.textContent = role.spectator
+        var teamPrefix = room.options && room.options.teamMode
+          ? t('teamMode') + ' · ' : '';
+        specText.textContent = teamPrefix + (role.spectator
           ? t('spectating') + ' · 👁 ' + specN
-          : '👁 ' + specN;
+          : '👁 ' + specN);
       }
     }
 
@@ -776,6 +815,11 @@
     }
     var seatData = room.seats && room.seats[room.state.turn];
     var who = seatData && seatData.name ? seatData.name : seatName(room.state.turn);
+    if (room.options && room.options.teamMode) {
+      return t('teamTurnBanner', {
+        team: teamLabel(room.state.turn % 2), name: who
+      });
+    }
     return t('isPlaying', { name: who });
   }
 
@@ -810,15 +854,24 @@
     var overlay = $('#winner-overlay');
     if (!overlay) return;
     var title = $('#winner-title');
+    var isTeamWin = info.team === 0 || info.team === 1;
     if (title) {
-      title.textContent = t('redWins', { color: seatName(info.seat) }).toUpperCase();
+      title.textContent = isTeamWin
+        ? t('teamWins', { team: teamLabel(info.team) }).toUpperCase()
+        : t('redWins', { color: seatName(info.seat) }).toUpperCase();
       title.style.color = seatColor(info.seat);
     }
     var name = $('#winner-name');
     if (name) {
-      name.textContent = info.isMe
-        ? t('congratulations', { name: info.name || t('champion') })
-        : (info.name || seatName(info.seat));
+      if (isTeamWin) {
+        var both = (info.teamNames || []).filter(Boolean).join(' + ');
+        name.textContent = (info.isMe ? t('yourTeamWon') + ' ' : '') +
+          (both || teamLabel(info.team));
+      } else {
+        name.textContent = info.isMe
+          ? t('congratulations', { name: info.name || t('champion') })
+          : (info.name || seatName(info.seat));
+      }
     }
     var stats = $('#winner-stats');
     if (stats) {
@@ -980,6 +1033,7 @@
     seatSymbol: seatSymbol,
     flagEmoji: flagEmoji,
     optionsSummary: optionsSummary,
+    teamLabel: teamLabel,
     toast: toast,
     clearToasts: clearToasts,
     showScreen: showScreen,

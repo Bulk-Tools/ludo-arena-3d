@@ -151,6 +151,7 @@
           <span data-i18n="quickMatch">Quick Match</span>
         </button>
         <p class="action-hint" data-i18n="quickHint">Jump straight into a game with players waiting now.</p>
+        <label class="check-label quick-team-toggle"><input type="checkbox" id="quick-team"> <span data-i18n="teamQuick">2v2 team match</span> <span class="team-pairs" data-i18n="teamPairs">Red + Yellow vs Green + Blue</span></label>
 
         <button id="btn-open-create" class="btn btn-ghost btn-big menu-choice online-action" type="button" data-primary-choice aria-expanded="false" aria-controls="create-sheet">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
@@ -184,6 +185,8 @@
             <label class="check-label"><input type="checkbox" id="opt-six" checked> <span data-i18n="sixBonus">Roll-6 bonus turn</span></label>
             <label class="check-label"><input type="checkbox" id="opt-exact" checked> <span data-i18n="exactFinish">Exact finish</span></label>
             <label class="check-label"><input type="checkbox" id="opt-private"> <span data-i18n="privateRoom">Private room (invite only)</span></label>
+            <label class="check-label"><input type="checkbox" id="opt-team"> <span data-i18n="teamMode">2v2 Team Mode</span></label>
+            <p class="action-hint team-hint" data-i18n="teamModeHint">Red + Yellow vs Green + Blue. All 4 seats must be filled — bots can fill empty seats.</p>
           </div>
         </details>
         </div>
@@ -230,6 +233,8 @@
           <label class="check-label"><input type="checkbox" id="vs-capture" checked> <span data-i18n="captureBonus">Capture bonus turn</span></label>
           <label class="check-label"><input type="checkbox" id="vs-six" checked> <span data-i18n="sixBonus">Roll-6 bonus turn</span></label>
           <label class="check-label"><input type="checkbox" id="vs-exact" checked> <span data-i18n="exactFinish">Exact finish</span></label>
+          <label class="check-label"><input type="checkbox" id="vs-team"> <span data-i18n="teamMode">2v2 Team Mode</span></label>
+          <p class="action-hint team-hint" data-i18n="teamModeHint">Red + Yellow vs Green + Blue. All 4 seats must be filled — bots can fill empty seats.</p>
         </div>
         <button id="btn-vs-computer" class="btn btn-primary btn-big" type="button">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -269,6 +274,8 @@
             <label class="check-label"><input type="checkbox" id="pass-capture" checked> <span data-i18n="captureBonus">Capture bonus turn</span></label>
             <label class="check-label"><input type="checkbox" id="pass-six" checked> <span data-i18n="sixBonus">Roll-6 bonus turn</span></label>
             <label class="check-label"><input type="checkbox" id="pass-exact" checked> <span data-i18n="exactFinish">Exact finish</span></label>
+            <label class="check-label"><input type="checkbox" id="pass-team"> <span data-i18n="teamMode">2v2 Team Mode</span></label>
+            <p class="action-hint team-hint" data-i18n="teamModeHint">Red + Yellow vs Green + Blue. All 4 seats must be filled — bots can fill empty seats.</p>
           </div>
           <button id="btn-pass-play" class="btn btn-primary btn-big" type="button"><span data-i18n="startPass">Start Pass and Play</span></button>
         </div><!-- /pass-mode-panel -->
@@ -356,7 +363,7 @@
     </div>
     </div><!-- /me panel -->
 
-    <p class="lobby-footer"><span data-i18n="noSignIn">No sign-in. Free to play.</span> · <span id="app-version" class="app-version">v2.6.0</span></p>
+    <p class="lobby-footer"><span data-i18n="noSignIn">No sign-in. Free to play.</span> · <span id="app-version" class="app-version">v2.7.0</span></p>
     <p class="lobby-footer lobby-links">
       <button id="btn-privacy" class="link-btn" type="button" data-i18n="privacy">Privacy</button> ·
       <button id="btn-fairplay" class="link-btn" type="button" data-i18n="fairPlay">Fair Play</button>

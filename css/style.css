@@ -1960,3 +1960,16 @@ body.large-text .main-nav-btn, body.large-text .menu-choice { min-height: 52px; 
 /* Codes/numbers stay LTR-readable inside RTL UI; names isolate. */
 .room-code, .profile-code-line { direction: ltr; unicode-bidi: isolate; }
 [dir="rtl"] .room-code-line { unicode-bidi: plaintext; }
+
+/* 2v2 team mode (v2.7.0): team identity = colour + symbol + label. */
+.quick-team-toggle { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0 8px; }
+.quick-team-toggle .team-pairs { opacity: 0.75; font-size: 0.9em; }
+.team-hint { grid-column: 1 / -1; margin: 0; }
+.team-group-head { font-weight: 700; letter-spacing: 0.02em; padding: 10px 4px 4px; }
+.team-group-head.team-0, .tag-team.team-0 { color: #f2b8a0; }
+.team-group-head.team-1, .tag-team.team-1 { color: #a8d8b9; }
+.tag-team { border: 1px solid currentColor; border-radius: 999px; padding: 0 8px; }
+.player-card.team-0 { box-shadow: inset 3px 0 0 rgba(242, 184, 160, 0.55); }
+.player-card.team-1 { box-shadow: inset 3px 0 0 rgba(168, 216, 185, 0.55); }
+[dir="rtl"] .player-card.team-0, [dir="rtl"] .player-card.team-1 { box-shadow: inset -3px 0 0 rgba(242, 184, 160, 0.55); }
+.player-card.is-effective { outline: 2px dashed var(--accent, #d9a441); outline-offset: -2px; }

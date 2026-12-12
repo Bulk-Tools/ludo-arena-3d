@@ -317,8 +317,14 @@ Mobile · Performance · Process/Loop · Deferred/Cancelled
 
 - **Voice chat/messages** — cancelled by Saud (#10). Text only.
 - **BLACK RAIN** — closed (#1); realism example only, never raise.
-- **2v2 team mode, host-approve recovery** — deferred to Milestone 8
-  re-evaluation with full tests before shipping either.
+- **2v2 team mode** — BUILT as v2.7.0 (12 Dec, cycle-2 order: 2v2
+  before advanced AI): create/quick/offline vs+pass, opposite-seat
+  teams, four seats (bots fill), no teammate capture/block, team
+  blockades, both-teammates-home win, finished player moves teammate
+  pieces, team-aware bots, team scoring, grouped lobby/team banners/
+  chat tags, structured team events, 9 languages. Awaiting the one
+  push + browser play-test (#11/#19). **Host-approve recovery** stays
+  deferred to Milestone 8 re-evaluation.
 - **Tournaments/clubs** — Phase 2 / post-3.0 (moderation +
   scheduling design needed).
 - **Distributed rate limiting (Redis)** — no account exists;

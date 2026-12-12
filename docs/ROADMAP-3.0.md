@@ -293,15 +293,20 @@ retention policy, profile privacy controls (friends/blocked visibility).
 Acceptance: abuse-case tests (spam, block evasion, invite flooding)
 green; moderation runbook documented.
 
-## Milestone 8 — Progression & competition `[ ]`
+## Milestone 8 — Progression & competition `[~]`
 
-Rating/season design, achievements expansion, leaderboards integrity
-(anti-farming), ranked matchmaking quality, optional team mode 2v2 and
-host-approve recovery re-evaluated with full test coverage before
-shipping either. **Order (ChatGPT cycle 2, adopted): 2v2 team mode
-before advanced AI** — 2v2 reuses the existing rules/transport core
-and is a visible player feature, while advanced AI is invisible
-polish that should be tuned against final modes (incl. team play).
+**2v2 team mode shipped as v2.7.0** (built + tested locally, awaiting
+the one push + browser play-test): Red+Yellow vs Green+Blue in create
+room, Quick Match preference and offline vs/pass; four seats required
+(bots fill); teammates never capture/block each other, team blockades
+bar the other team, safe squares unchanged; team wins only when both
+teammates finish, and a finished player's turns move the teammate's
+pieces; team-aware bots; team result/XP/rating per player; grouped
+lobby, team banners/chat tags, structured team events, 9 languages.
+**Order (ChatGPT cycle 2, adopted): 2v2 before advanced AI** — done.
+Remaining in this milestone: rating/season design, achievements
+expansion, leaderboards integrity (anti-farming), ranked matchmaking
+quality, host-approve recovery re-evaluation.
 Android nearby play stays a later native milestone (needs a native
 shell/Bluetooth/Wi-Fi Direct; not a web milestone).
 

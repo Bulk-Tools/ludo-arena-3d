@@ -256,7 +256,8 @@ const ERROR_MESSAGE_KEYS = {
   dice_already_rolled: 'errDiceRolled', roll_first: 'errRollFirst',
   game_not_playing: 'errGameNotPlaying', game_finished: 'errGameFinished',
   host_only: 'errHostOnly', seat_taken: 'errSeatTaken',
-  invalid_rejoin_code: 'errRejoinCode', server_error: 'errServer'
+  invalid_rejoin_code: 'errRejoinCode', server_error: 'errServer',
+  need_four_players: 'needFourPlayers', need_two_players: 'needTwoPlayers'
 };
 function friendlyError(session, fallback) {
   const code = session && session.lastErrorCode;
@@ -477,18 +478,34 @@ function reportRulesFailure(err) {
       .then(() => { updateTurnUi(); });
   }
 }
+function isTeamRoom(room) {
+  return !!(room && room.options && room.options.teamMode);
+}
+/* Whose pieces move on the current turn slot (2v2: a finished seat
+ * controls its teammate's pieces). Display/input only — the server
+ * re-derives this from stored pieces for every intent. */
+function effectiveSeatNow() {
+  const room = currentRoom;
+  if (!room || !room.state) return null;
+  if (!isTeamRoom(room) || !window.LudoRules ||
+      typeof window.LudoRules.effectiveSeat !== 'function') {
+    return room.state.turn;
+  }
+  return window.LudoRules.effectiveSeat(
+    room.state.pieces, room.state.turn, room.options);
+}
 function legalMovesNow() {
   const room = currentRoom;
   const seat = mySeat();
   if (!room || room.status !== 'playing' || !room.state || seat == null) return [];
   if (room.state.turn !== seat || !room.state.dice) return [];
   const dice = room.state.dice.value;
-  if (!window.LudoRules || typeof window.LudoRules.legalMoves !== 'function') {
+  if (!window.LudoRules || typeof window.LudoRules.legalMovesForTurn !== 'function') {
     reportRulesFailure(new Error('LudoRules engine unavailable'));
     return [];
   }
   try {
-    const legal = window.LudoRules.legalMoves(
+    const legal = window.LudoRules.legalMovesForTurn(
       room.state.pieces, seat, dice, room.options) || [];
     rulesFailed = false;
     rulesFailureKey = null;
@@ -535,8 +552,10 @@ function computeTurn() {
   if (!room || !state) {
     banner = t('waiting') + '…';
   } else if (room.status === 'finished') {
-    banner = state.winner != null
-      ? t('wins', { name: UI.seatName(state.winner) }) : t('gameOver');
+    banner = state.winningTeam != null
+      ? t('teamWins', { team: I18N ? I18N.teamName(state.winningTeam) : '' })
+      : state.winner != null
+        ? t('wins', { name: UI.seatName(state.winner) }) : t('gameOver');
   } else if (isMyTurn) {
     // Pass-and-play: several humans share this device, so "your turn"
     // is ambiguous — name the current human in every banner state.
@@ -544,6 +563,9 @@ function computeTurn() {
       currentOfflineSetup.mode === 'pass';
     const myNameNow = room.seats && room.seats[seat] && room.seats[seat].name
       ? (I18N ? I18N.bidi(room.seats[seat].name) : room.seats[seat].name) : UI.seatName(seat);
+    const effSeat = effectiveSeatNow();
+    const controlling = isTeamRoom(room) && effSeat !== seat
+      ? ' — ' + t('teamControlling', { name: myNameNow }) : '';
     if (rulesFailed) banner = t('resyncing');
     else if (!state.dice) {
       banner = passMode ? t('passYourTurn', { name: myNameNow }) : t('yourTurn');
@@ -558,13 +580,24 @@ function computeTurn() {
         ? t('passRolledNoMoves', { name: myNameNow, n: state.dice.value })
         : t('youRolled', { n: state.dice.value }) + ' — ' + t('noMoves');
     }
+    if (controlling && !rulesFailed) banner += controlling;
   } else if (playing) {
     const seatData = room.seats && room.seats[state.turn];
     const who = seatData && seatData.name
       ? (I18N ? I18N.bidi(seatData.name) : seatData.name) : UI.seatName(state.turn);
-    banner = state.dice
-      ? t('nameRolled', { name: who, n: state.dice.value })
-      : t('isPlaying', { name: who });
+    if (isTeamRoom(room) && !state.dice) {
+      banner = t('teamTurnBanner', {
+        team: I18N ? I18N.teamName(state.turn % 2) : '', name: who
+      });
+    } else {
+      banner = state.dice
+        ? t('nameRolled', { name: who, n: state.dice.value })
+        : t('isPlaying', { name: who });
+    }
+    const effOther = effectiveSeatNow();
+    if (isTeamRoom(room) && effOther !== state.turn) {
+      banner += ' — ' + t('teamControlling', { name: who });
+    }
   } else {
     banner = t('waiting') + '…';
   }
@@ -607,6 +640,7 @@ function computeTurn() {
     presence: presenceMapNow(),
     myUid: activeUid(),
     mySeat: seat,
+    effectiveSeat: effectiveSeatNow(),
     canPause: activeKind === 'local' && playing
   };
 }
@@ -639,7 +673,11 @@ function updateTurnUi() {
   const turn = computeTurn();
   currentLegal = turn.legal;
   if (turn.canMovePieces && mySeat() != null) {
-    boardCall('setHighlights', mySeat(), turn.legal.map((m) => m.piece));
+    // Highlight the EFFECTIVE seat's pieces (teammate's in 2v2 when
+    // the finished turn seat is controlling them).
+    boardCall('setHighlights',
+      turn.legal.length ? turn.legal[0].seat : mySeat(),
+      turn.legal.map((m) => m.piece));
   } else {
     boardCall('clearHighlights');
   }
@@ -711,7 +749,16 @@ function maybeShowWinner() {
   if (winnerShownKey === key) return;
   winnerShownKey = key;
   const seatData = room.seats && room.seats[winner];
-  const isMe = winner === mySeat();
+  const winTeam = room.state.winningTeam;
+  const isTeamWin = winTeam === 0 || winTeam === 1;
+  const isMe = isTeamWin
+    ? (mySeat() != null && mySeat() % 2 === winTeam)
+    : winner === mySeat();
+  const teamNames = isTeamWin
+    ? [winTeam, winTeam + 2].map((s2) =>
+        room.seats && room.seats[s2] && room.seats[s2].name
+          ? room.seats[s2].name : UI.seatName(s2))
+    : null;
   const canRematch = activeKind === 'local' || !!currentRole.host;
   const moves = room.state.moveSeq || 0;
   boardCall('clearHighlights');
@@ -732,13 +779,19 @@ function maybeShowWinner() {
     UI.showWinner(
       {
         seat: winner,
+        team: isTeamWin ? winTeam : null,
+        teamNames,
         name: seatData && seatData.name ? seatData.name : UI.seatName(winner),
         isMe,
         moves,
         canRematch,
         durationSec,
-        captures: stats.captures ? stats.captures[winner] : null,
-        sixes: stats.sixes ? stats.sixes[winner] : null,
+        captures: stats.captures
+          ? stats.captures[isTeamWin && mySeat() != null ? mySeat() : winner]
+          : null,
+        sixes: stats.sixes
+          ? stats.sixes[isTeamWin && mySeat() != null ? mySeat() : winner]
+          : null,
         xpGain: mySummary ? mySummary.xpGain : null,
         ratingDelta: mySummary ? mySummary.ratingDelta : null,
         achievements: mySummary ? mySummary.achievements : null
@@ -861,6 +914,10 @@ async function startOnlineGame() {
 
 async function startOnlineGameInner() {
   const filled = (currentRoom.seats || []).filter(Boolean).length;
+  if (isTeamRoom(currentRoom) && filled < 4) {
+    UI.toast(t('needFourPlayers'));
+    return;
+  }
   if (filled < 2) {
     UI.toast(t('needTwoInvite'));
     return;
@@ -907,7 +964,14 @@ function boardSummaryText() {
   const who = seatData && seatData.name
     ? (I18N ? I18N.bidi(seatData.name) : seatData.name)
     : UI.seatName(state.turn);
-  const parts = [t('summaryTurn', { name: who })];
+  const parts = [isTeamRoom(room)
+    ? t('teamTurnBanner', {
+        team: I18N ? I18N.teamName(state.turn % 2) : '', name: who })
+    : t('summaryTurn', { name: who })];
+  const effSummary = effectiveSeatNow();
+  if (isTeamRoom(room) && effSummary !== state.turn) {
+    parts.push(t('teamControlling', { name: who }));
+  }
   if (state.dice) parts.push(t('summaryDice', { n: state.dice.value }));
   const legal = legalMovesNow();
   if (legal.length) {
@@ -948,8 +1012,9 @@ function renderSemanticBoard() {
     const name = I18N ? I18N.bidi(seat.name || UI.seatName(i)) : seat.name;
     const pieces = (room.state.pieces[i] || [])
       .map((pos, pi) => (pi + 1) + ': ' + pieceDesc(pos)).join('; ');
-    li.textContent = symbols[i] + ' ' + UI.seatName(i) + ' ' + name +
-      ' — ' + pieces;
+    li.textContent = symbols[i] + ' ' + UI.seatName(i) +
+      (isTeamRoom(room) && I18N ? ' (' + I18N.teamName(i % 2) + ')' : '') +
+      ' ' + name + ' — ' + pieces;
     list.appendChild(li);
   });
   const seat = mySeat();
@@ -959,7 +1024,7 @@ function renderSemanticBoard() {
       btn.type = 'button';
       btn.className = 'btn btn-ghost btn-small';
       btn.textContent = t('movePieceBtn', { piece: m.piece + 1 });
-      btn.addEventListener('click', () => onPieceTap(seat, m.piece));
+      btn.addEventListener('click', () => onPieceTap(m.seat, m.piece));
       movesEl.appendChild(btn);
     });
   }
@@ -1026,7 +1091,9 @@ function handleRoom(room, role, kind) {
       lastAnnouncedSeq = st2.moveSeq;
       const lm = st2.lastMove;
       if (st2.winner != null && I18N) {
-        text = I18N.renderEvent({ e: 'won', s: st2.winner });
+        text = st2.winningTeam != null
+          ? I18N.renderEvent({ e: 'teamWon', s: st2.winner, team: st2.winningTeam })
+          : I18N.renderEvent({ e: 'won', s: st2.winner });
       } else if (lm && lm.captured && lm.captured.length && I18N) {
         text = I18N.renderEvent({
           e: 'captured', s: lm.seat,
@@ -1200,7 +1267,12 @@ async function doRoll() {
 }
 
 async function onPieceTap(seat, piece) {
-  if (!activeSession || seat !== mySeat()) return;
+  // Board taps name the piece-owning seat; in 2v2 that can be the
+  // teammate's seat while my turn slot controls them. The session
+  // intent itself carries only the piece index — server/local engine
+  // re-derives the effective seat, so a forged tap gains nothing.
+  const effTap = currentLegal.length ? currentLegal[0].seat : mySeat();
+  if (!activeSession || seat !== effTap) return;
   if (Date.now() < moveLockUntil) return;
   const legal = currentLegal.slice();
   if (!legal.some((m) => m.piece === piece)) return;
@@ -1355,7 +1427,9 @@ async function enterOnlineRoom(action, failureMessage) {
 
 function quickMatch() {
   if (!ensureName(quickMatch)) return;
-  enterOnlineRoom((s) => s.quickMatch(), t('quickMatchFailed'));
+  const teamNode = document.getElementById('quick-team');
+  const wantTeam = !!(teamNode && teamNode.checked);
+  enterOnlineRoom((s) => s.quickMatch(wantTeam), t('quickMatchFailed'));
 }
 
 function readRoomOptions() {
@@ -1374,7 +1448,8 @@ function readRoomOptions() {
     captureBonus: checked('opt-capture'),
     sixBonus: checked('opt-six'),
     exactFinish: checked('opt-exact'),
-    private: checked('opt-private')
+    private: checked('opt-private'),
+    teamMode: checked('opt-team')
   };
 }
 
@@ -1424,7 +1499,11 @@ function readOfflineOptions(prefix) {
     captureBonus: checked('-capture'),
     sixBonus: checked('-six'),
     exactFinish: checked('-exact'),
-    private: false
+    private: false,
+    teamMode: (() => {
+      const node = document.getElementById(prefix + '-team');
+      return !!(node && node.checked);
+    })()
   };
 }
 
@@ -1448,7 +1527,17 @@ function buildPassSetup() {
     if (!name && type === 'bot') name = t('computerName');
     return { type, name };
   });
-  return { mode: 'pass', seats, options: readOfflineOptions('pass') };
+  const options = readOfflineOptions('pass');
+  if (options.teamMode) {
+    // 2v2 needs four filled seats: bots fill the empty ones.
+    seats.forEach((seat) => {
+      if (seat.type === 'empty') {
+        seat.type = 'bot';
+        seat.name = t('computerName');
+      }
+    });
+  }
+  return { mode: 'pass', seats, options };
 }
 
 function renderResumeCard() {
@@ -1480,8 +1569,10 @@ async function startOfflineGame(setup, restoredRoom, ownerSeat) {
   }
   const cleanSetup = window.LudoOffline.normalizeSetup(setup);
   if (!cleanSetup) {
-    UI.toast(setup && setup.mode === 'pass'
-      ? t('needTwoHumans') : t('offlineStartFailed'), 'error');
+    UI.toast(setup && setup.options && setup.options.teamMode
+      ? t('needFourPlayers')
+      : setup && setup.mode === 'pass'
+        ? t('needTwoHumans') : t('offlineStartFailed'), 'error');
     return;
   }
   await withBusy(async () => {
@@ -1800,7 +1891,9 @@ function bindUi() {
       }
     } else if (['1', '2', '3', '4'].includes(event.key)) {
       const piece = parseInt(event.key, 10) - 1;
-      if (mySeat() != null) onPieceTap(mySeat(), piece);
+      if (mySeat() != null) {
+        onPieceTap(currentLegal.length ? currentLegal[0].seat : mySeat(), piece);
+      }
     }
   });
 

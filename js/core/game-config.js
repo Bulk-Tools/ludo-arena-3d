@@ -16,6 +16,8 @@
  *   exactFinish:     boolean          (default true; false = bounce-back)
  *   botDifficulty:   easy|normal|hard (default normal)
  *   private:         boolean          (default false; unlisted room)
+ *   teamMode:        boolean          (default false; 2v2 Red+Yellow
+ *                                      vs Green+Blue, 4 seats required)
  */
 (function (root, factory) {
   'use strict';
@@ -38,14 +40,15 @@
     sixBonus: true,
     exactFinish: true,
     botDifficulty: 'normal',
-    private: false
+    private: false,
+    teamMode: false
   };
 
   var PIECES_CHOICES = [2, 3, 4];
   var TURN_SECONDS_CHOICES = [15, 30, 60];
   var OFFLINE_TURN_SECONDS_CHOICES = [0, 15, 30, 60];
   var BOT_DIFFICULTIES = ['easy', 'normal', 'hard'];
-  var BOOLEAN_OPTION_KEYS = ['captureBonus', 'sixBonus', 'exactFinish', 'private'];
+  var BOOLEAN_OPTION_KEYS = ['captureBonus', 'sixBonus', 'exactFinish', 'private', 'teamMode'];
 
   /*
    * Strict validation of host-supplied room options (server create-room
@@ -151,8 +154,14 @@
     standard: {},
     quick: { piecesPerPlayer: 2, turnSeconds: 15 },
     relaxed: { turnSeconds: 60, exactFinish: false },
-    hardcore: { captureBonus: false, sixBonus: false, botDifficulty: 'hard' }
+    hardcore: { captureBonus: false, sixBonus: false, botDifficulty: 'hard' },
+    team: { teamMode: true }
   };
+
+  /* 2v2 teams: opposite seats. Team 0 = Red+Yellow, team 1 = Green+Blue. */
+  var TEAMS = [[0, 2], [1, 3]];
+  function teamOfSeat(seat) { return seat % 2; }
+  function teammateSeat(seat) { return (seat + 2) % 4; }
 
   var EMOTES = ['wave', 'laugh', 'wow', 'cry', 'fire', 'clap', 'think', 'gg'];
   var AVATARS = ['star', 'moon', 'sun', 'bolt', 'gem', 'crown', 'leaf', 'wave'];
@@ -170,6 +179,9 @@
     normalizeOptions: normalizeOptions,
     normalizeStoredOptions: normalizeStoredOptions,
     PRESETS: PRESETS,
+    TEAMS: TEAMS,
+    teamOfSeat: teamOfSeat,
+    teammateSeat: teammateSeat,
     EMOTES: EMOTES,
     AVATARS: AVATARS,
     REPORT_REASONS: REPORT_REASONS

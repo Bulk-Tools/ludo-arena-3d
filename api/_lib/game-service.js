@@ -166,6 +166,7 @@ const MESSAGE_CODES = {
   'Game already started': 'game_already_started',
   'Game is not finished': 'game_not_finished',
   'Need at least 2 players': 'need_two_players',
+  'Need 4 players for 2v2': 'need_four_players',
   'Seat is taken': 'seat_taken',
   'Turn seat is empty': 'turn_seat_empty',
   'Invalid rejoin code': 'invalid_rejoin_code',
@@ -334,6 +335,11 @@ function normalizeState(raw, options) {
         .map((c) => ({ seat: toInt(c.seat, -1), piece: toInt(c.piece, -1) })),
       ts: toInt(raw.lastMove.ts, 0)
     };
+    if (Number.isInteger(raw.lastMove.controllerSeat) &&
+        raw.lastMove.controllerSeat >= 0 && raw.lastMove.controllerSeat <= 3 &&
+        raw.lastMove.controllerSeat !== lastMove.seat) {
+      lastMove.controllerSeat = raw.lastMove.controllerSeat;
+    }
     if (raw.lastMove.forfeit) lastMove.forfeit = true;
     if (raw.lastMove.pass) lastMove.pass = true;
     if (raw.lastMove.auto) lastMove.auto = true;
@@ -358,6 +364,9 @@ function normalizeState(raw, options) {
       raw.winner === null || raw.winner === undefined
         ? null
         : toInt(raw.winner, null),
+    // 2v2: winning team 0|1 (winner stays the final mover's seat).
+    winningTeam: raw.winningTeam === 0 || raw.winningTeam === 1
+      ? raw.winningTeam : null,
     lastMove,
     sixStreak: Math.max(0, toInt(raw.sixStreak, 0))
   };
@@ -394,6 +403,9 @@ function normalizeRoom(raw) {
         host: m.host === true && seat !== null,
         ts: toInt(m.ts, 0)
       };
+      // 2v2 team tag derived from seat + room options, never trusted
+      // from storage: a forged team value is recomputed or dropped.
+      if (seat !== null && options.teamMode) entry.team = seat % 2;
       if (typeof m.id === 'string' && /^[0-9a-f]{16}$/.test(m.id)) {
         entry.id = m.id;
       }
@@ -499,6 +511,7 @@ function initialState(turn, options) {
     stats: { captures: [0, 0, 0, 0], sixes: [0, 0, 0, 0], forfeits: [0, 0, 0, 0] },
     moveSeq: 0,
     winner: null,
+    winningTeam: null,
     lastMove: null,
     sixStreak: 0
   };
@@ -695,43 +708,61 @@ function createService(opts) {
    * Shared by move() and tick auto-act so both compute winner, extra turn,
    * six streak, lastMove and log lines identically.
    */
-  function applyMoveToRoom(room, seat, move, diceValue, t, auto) {
+  function applyMoveToRoom(room, turnSeat, moveSeat, move, diceValue, t, auto) {
     const state = room.state;
-    state.pieces = rules.applyMove(clone(state.pieces), seat, move);
-    const winner = rules.isWinner(clone(state.pieces), seat) ? seat : null;
+    const teamMode = !!(room.options && room.options.teamMode);
+    state.pieces = rules.applyMove(clone(state.pieces), moveSeat, move);
+    // Solo: seat wins by finishing. 2v2: only the TEAM wins, when both
+    // teammates are home; `winner` keeps the final mover's seat for
+    // compatibility and `winningTeam` carries the team result.
+    const winTeam = teamMode
+      ? rules.winningTeam(clone(state.pieces), room.options) : null;
+    const winner = teamMode
+      ? (winTeam !== null ? moveSeat : null)
+      : (rules.isWinner(clone(state.pieces), moveSeat) ? moveSeat : null);
     const extra =
       winner === null && rules.extraTurnEarned(diceValue, move, room.options);
     if (move.captures && move.captures.length > 0) {
-      state.stats.captures[seat] += move.captures.length;
+      state.stats.captures[moveSeat] += move.captures.length;
     }
     state.winner = winner;
-    state.turn = winner !== null || extra ? seat : nextActiveSeat(room, seat);
+    state.winningTeam = winTeam;
+    state.turn = winner !== null || extra
+      ? turnSeat : nextActiveSeat(room, turnSeat);
     state.dice = null;
     state.moveSeq += 1;
     state.sixStreak = diceValue === 6 ? state.sixStreak + 1 : 0;
     state.lastMove = {
-      seat,
+      seat: moveSeat,
       piece: move.piece,
       from: move.from,
       to: move.to,
       captured: clone(move.captures || []),
       ts: t
     };
+    if (moveSeat !== turnSeat) state.lastMove.controllerSeat = turnSeat;
     if (auto) state.lastMove.auto = true;
     if (auto) {
-      pushLog(room, ev('timeoutAuto', { s: seat }));
+      pushLog(room, ev('timeoutAuto', { s: turnSeat }));
     }
     if (winner !== null) {
       room.status = 'finished';
-      pushLog(room, ev('won', { s: seat }));
+      if (teamMode) {
+        pushLog(room, ev('teamWon', { s: moveSeat, team: winTeam }));
+      } else {
+        pushLog(room, ev('won', { s: moveSeat }));
+      }
+    } else if (teamMode && rules.seatFinished(clone(state.pieces), moveSeat)) {
+      // One teammate home: their turns now move the teammate's pieces.
+      pushLog(room, ev('seatFinished', { s: moveSeat, team: moveSeat % 2 }));
     } else if (move.captures && move.captures.length > 0) {
-      pushLog(room, ev('captured', { s: seat, v: move.captures.map((c) => c.seat) }));
+      pushLog(room, ev('captured', { s: moveSeat, v: move.captures.map((c) => c.seat) }));
     } else if (move.reachesHome) {
-      pushLog(room, ev('reachedHome', { s: seat }));
+      pushLog(room, ev('reachedHome', { s: moveSeat }));
     } else if (move.leavesBase) {
-      pushLog(room, ev('enteredTrack', { s: seat }));
+      pushLog(room, ev('enteredTrack', { s: moveSeat }));
     } else {
-      pushLog(room, ev('moved', { s: seat }));
+      pushLog(room, ev('moved', { s: moveSeat }));
     }
     return winner;
   }
@@ -781,7 +812,7 @@ function createService(opts) {
     const sixBonus = !room.options || room.options.sixBonus !== false;
     if (sixBonus && state.dice.value === 6 && state.sixStreak >= 2) return true;
     return (
-      rules.legalMoves(clone(state.pieces), state.turn, state.dice.value, room.options)
+      rules.legalMovesForTurn(clone(state.pieces), state.turn, state.dice.value, room.options)
         .length === 0
     );
   }
@@ -1042,6 +1073,9 @@ function createService(opts) {
     if (!name) return fail(400, 'Invalid name');
     const prof = await profileForSeat(body);
     if (prof.error) return prof.error;
+    // 2v2 preference: only ever matched into the requested mode; a
+    // solo quick match never lands in a team room and vice versa.
+    const wantTeam = body.teamMode === true;
     const myRating = prof.profile ? prof.profile.rating : 1000;
 
     const rawRooms = await db.get('rooms');
@@ -1054,6 +1088,7 @@ function createService(opts) {
           room &&
           room.status === 'waiting' &&
           !(room.options && room.options.private) &&
+          !!(room.options && room.options.teamMode) === wantTeam &&
           room.seats.some((s) => !s)
         ) {
           candidates.push({ roomId, room });
@@ -1086,8 +1121,13 @@ function createService(opts) {
       }
     }
     const arenaName =
-      'Arena ' + String(1000 + Math.floor(Math.random() * 9000));
-    return createRoom(uid, { name, roomName: arenaName, playerId: body.playerId, profileToken: body.profileToken });
+      (wantTeam ? '2v2 Arena ' : 'Arena ') +
+      String(1000 + Math.floor(Math.random() * 9000));
+    return createRoom(uid, {
+      name, roomName: arenaName,
+      options: wantTeam ? { teamMode: true } : undefined,
+      playerId: body.playerId, profileToken: body.profileToken
+    });
   }
 
   // ----------------------------------------------------------- lobby control
@@ -1171,7 +1211,8 @@ function createService(opts) {
     room.resultRecorded = false;
     room.resultSummary = null;
     room.state = initialState(firstFilledSeat(room), room.options);
-    pushLog(room, logEvent);
+    pushLog(room, ev(room.options && room.options.teamMode
+      ? 'teamGameStarted' : logEvent.e));
   }
 
   async function startGame(uid, input) {
@@ -1192,7 +1233,12 @@ function createService(opts) {
       if (room.status !== 'waiting') {
         return { error: fail(409, 'Game already started') };
       }
-      if (filledCount(room) < 2) {
+      // 2v2 needs all four seats (bots fill); solo needs two.
+      if (room.options && room.options.teamMode) {
+        if (filledCount(room) < 4) {
+          return { error: fail(409, 'Need 4 players for 2v2') };
+        }
+      } else if (filledCount(room) < 2) {
         return { error: fail(409, 'Need at least 2 players') };
       }
       freshGame(room, t, ev('gameStarted'));
@@ -1220,7 +1266,12 @@ function createService(opts) {
       if (room.status !== 'finished') {
         return { error: fail(409, 'Game is not finished') };
       }
-      if (filledCount(room) < 2) {
+      // 2v2 needs all four seats (bots fill); solo needs two.
+      if (room.options && room.options.teamMode) {
+        if (filledCount(room) < 4) {
+          return { error: fail(409, 'Need 4 players for 2v2') };
+        }
+      } else if (filledCount(room) < 2) {
         return { error: fail(409, 'Need at least 2 players') };
       }
       freshGame(room, t, ev('rematch'));
@@ -1374,7 +1425,12 @@ function createService(opts) {
       if (sixBonus && state.dice.value === 6 && state.sixStreak >= 2) {
         return { error: fail(409, 'Three 6s — turn forfeited') };
       }
-      const legal = rules.legalMoves(
+      // Legal moves are computed for the EFFECTIVE seat: in 2v2 a
+      // finished turn seat moves its teammate's pieces. The server
+      // derives this from stored pieces — a client asking to move a
+      // teammate piece early, or capture a teammate, simply finds no
+      // such legal move and is rejected as illegal.
+      const legal = rules.legalMovesForTurn(
         clone(state.pieces),
         authz.seat,
         state.dice.value,
@@ -1383,7 +1439,8 @@ function createService(opts) {
       const chosen = legal.find((m) => m.piece === body.piece);
       if (!chosen) return { error: fail(400, 'Illegal move') };
       const diceValue = state.dice.value;
-      const winner = applyMoveToRoom(room, authz.seat, chosen, diceValue, t, false);
+      const winner = applyMoveToRoom(
+        room, authz.seat, chosen.seat, chosen, diceValue, t, false);
       const result = ok({
         roomId: body.roomId,
         seat: authz.seat,
@@ -1393,7 +1450,8 @@ function createService(opts) {
         captured: clone(chosen.captures || []),
         moveSeq: room.state.moveSeq,
         turn: room.state.turn,
-        winner
+        winner,
+        winningTeam: room.state.winningTeam
       });
       storeIdempotent(room, uid, 'move', idemKey, idemFingerprint, result.body, t);
       return { result, room };
@@ -1569,19 +1627,22 @@ function createService(opts) {
           if (passIsDue(room)) {
             applyPassToRoom(room, t, isHumanSeat);
           } else {
-            const legal = rules.legalMoves(
+            const legal = rules.legalMovesForTurn(
               clone(state.pieces),
               seat,
               state.dice.value,
               room.options
             );
+            const moveSeat = legal.length ? legal[0].seat : seat;
             const chosen =
               bot.chooseMove(
-                clone(state.pieces), seat, state.dice.value, legal,
+                clone(state.pieces), moveSeat, state.dice.value, legal,
                 Math.random,
-                room.options && room.options.botDifficulty
+                room.options && room.options.botDifficulty,
+                Object.assign({}, room.options, { controllerSeat: seat })
               ) || legal[0];
-            applyMoveToRoom(room, seat, chosen, state.dice.value, t, isHumanSeat);
+            applyMoveToRoom(room, seat, chosen.seat, chosen,
+              state.dice.value, t, isHumanSeat);
           }
           acted = true;
         }
@@ -1666,6 +1727,11 @@ function createService(opts) {
         host: room.host === uid,
         ts: t
       };
+      // 2v2: team tag derived server-side from the actual seat; any
+      // client-supplied team in the payload is ignored.
+      if (seat !== -1 && room.options && room.options.teamMode) {
+        entry.team = seat % 2;
+      }
       if (text) entry.text = text;
       else entry.emote = body.emote;
       const existing = room.chat || [];
@@ -2197,28 +2263,36 @@ function createService(opts) {
     if (!snapshot) return;
     const t = now();
     const winnerSeat = snapshot.state.winner;
+    const teamMode = !!(snapshot.options && snapshot.options.teamMode);
+    const winTeam = teamMode ? snapshot.state.winningTeam : null;
     const seats = snapshot.seats
       .map((seat, i) => ({ seat, i }))
       .filter((x) => x.seat);
-    const ratings = seats.map((x) => (x.seat.bot ? 1000 : x.seat.rating || 1000));
-    const winnerRating = ratings[seats.findIndex((x) => x.i === winnerSeat)] || 1000;
-    const oppRatings = seats
-      .filter((x) => x.i !== winnerSeat)
-      .map((x) => (x.seat.bot ? 1000 : x.seat.rating || 1000));
-    const avgOpp = oppRatings.length
-      ? oppRatings.reduce((a, b) => a + b, 0) / oppRatings.length
-      : 1000;
-    const gain = ratingDelta(winnerRating, avgOpp);
-    const loserPids = seats.filter((x) => x.i !== winnerSeat && x.seat.pid);
-    const lossEach = loserPids.length ? Math.round(gain / loserPids.length) : 0;
+    const ratingOf = (x) => (x.seat.bot ? 1000 : x.seat.rating || 1000);
+    const isWinnerSeat = (i) => teamMode
+      ? (winTeam !== null && i % 2 === winTeam)
+      : i === winnerSeat;
+    // Rating: solo winner vs average opponent; 2v2 winning TEAM average
+    // vs losing team average, same delta magnitude for every player on
+    // a side (both teammates gain, both opponents lose).
+    const winners = seats.filter((x) => isWinnerSeat(x.i));
+    const losers = seats.filter((x) => !isWinnerSeat(x.i));
+    const avg = (list) => list.length
+      ? list.reduce((sum, x) => sum + ratingOf(x), 0) / list.length : 1000;
+    const gain = ratingDelta(avg(winners), avg(losers));
+    // Solo keeps the historical split (losers share the winner's gain);
+    // 2v2 applies the full team delta to every player on the side.
+    const loserPids = losers.filter((x) => x.seat.pid);
+    const soloLossEach = loserPids.length
+      ? Math.round(gain / loserPids.length) : 0;
     const summary = {};
     for (const { seat, i } of seats) {
       if (!seat.pid || isBotSeatUid(seat.uid)) continue;
-      const won = i === winnerSeat;
+      const won = isWinnerSeat(i);
       const captures = snapshot.state.stats.captures[i] || 0;
       const sixes = snapshot.state.stats.sixes[i] || 0;
       const xpGain = 20 + (won ? 50 : 0) + captures * 2 + sixes;
-      const delta = won ? gain : -lossEach;
+      const delta = won ? gain : (teamMode ? -gain : -soloLossEach);
       let unlocked = [];
       await updateOwnProfile(seat.pid, (p) => {
         p.stats.played += 1;

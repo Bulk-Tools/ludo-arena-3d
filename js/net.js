@@ -157,6 +157,11 @@
         }),
         ts: toInt(raw.lastMove.ts, 0)
       };
+      if (Number.isInteger(raw.lastMove.controllerSeat) &&
+          raw.lastMove.controllerSeat >= 0 && raw.lastMove.controllerSeat <= 3 &&
+          raw.lastMove.controllerSeat !== lastMove.seat) {
+        lastMove.controllerSeat = raw.lastMove.controllerSeat;
+      }
       if (raw.lastMove.forfeit) lastMove.forfeit = true;
       if (raw.lastMove.pass) lastMove.pass = true;
       if (raw.lastMove.auto) lastMove.auto = true;
@@ -177,6 +182,8 @@
       },
       moveSeq: toInt(raw.moveSeq, 0),
       winner: raw.winner === null || raw.winner === undefined ? null : toInt(raw.winner, null),
+      winningTeam: raw.winningTeam === 0 || raw.winningTeam === 1
+        ? raw.winningTeam : null,
       lastMove: lastMove,
       sixStreak: toInt(raw.sixStreak, 0)
     };
@@ -235,6 +242,7 @@
       stats: { captures: [0, 0, 0, 0], sixes: [0, 0, 0, 0], forfeits: [0, 0, 0, 0] },
       moveSeq: 0,
       winner: null,
+      winningTeam: null,
       lastMove: null,
       sixStreak: 0
     };
@@ -496,12 +504,15 @@
       if (!r) throw new Error("LudoRules not available");
       return r;
     }
-    function botChoose(pieces, seat, diceValue, legal) {
+    function botChoose(pieces, seat, diceValue, legal, controllerSeat) {
       var bot = opts.bot ||
         (typeof window !== "undefined" ? window.LudoBot : null);
       if (bot && typeof bot.chooseMove === "function") {
         var difficulty = room && room.options && room.options.botDifficulty;
-        var mv = bot.chooseMove(clone(pieces), seat, diceValue, legal, random, difficulty);
+        var botOpts = Object.assign({}, room && room.options,
+          { controllerSeat: controllerSeat });
+        var mv = bot.chooseMove(clone(pieces), seat, diceValue, legal,
+          random, difficulty, botOpts);
         if (mv) return mv;
       }
       return legal.length ? legal[0] : null; // never freeze the room
@@ -1024,13 +1035,13 @@
         }
         var legal;
         try {
-          legal = rules().legalMoves(clone(cur.pieces), turnSeat, cur.dice.value, room.options);
+          legal = rules().legalMovesForTurn(clone(cur.pieces), turnSeat, cur.dice.value, room.options);
         } catch (e) {
           done();
           return;
         }
         if (!legal.length) { done(); return; } // server tick resolves the pass
-        var mv = botChoose(cur.pieces, turnSeat, cur.dice.value, legal);
+        var mv = botChoose(cur.pieces, legal[0].seat, cur.dice.value, legal, turnSeat);
         if (!mv) { done(); return; }
         intentIdempotent("move", {
           roomId: roomId, seat: turnSeat, piece: mv.piece, moveSeq: cur.moveSeq
@@ -1130,8 +1141,8 @@
         }
         return enterFromIntent("create-room", body, true);
       },
-      quickMatch: function () {
-        var body = { name: name };
+      quickMatch: function (teamMode) {
+        var body = { name: name, teamMode: teamMode === true };
         if (profile) {
           body.playerId = profile.playerId;
           body.profileToken = profile.profileToken;
@@ -1299,12 +1310,15 @@
       if (!r) throw new Error("LudoRules not available");
       return r;
     }
-    function botChoose(pieces, seat, diceValue, legal) {
+    function botChoose(pieces, seat, diceValue, legal, controllerSeat) {
       var bot = opts.bot ||
         (typeof window !== "undefined" ? window.LudoBot : null);
       if (bot && typeof bot.chooseMove === "function") {
         var difficulty = room && room.options && room.options.botDifficulty;
-        var mv = bot.chooseMove(clone(pieces), seat, diceValue, legal, random, difficulty);
+        var botOpts = Object.assign({}, room && room.options,
+          { controllerSeat: controllerSeat });
+        var mv = bot.chooseMove(clone(pieces), seat, diceValue, legal,
+          random, difficulty, botOpts);
         if (mv) return mv;
       }
       return legal.length ? legal[0] : null; // never freeze the room
@@ -1486,7 +1500,7 @@
       if (state.turn !== seat || !state.dice || state.winner !== null) {
         return Promise.resolve(false);
       }
-      var legal = rules().legalMoves(clone(state.pieces), seat, state.dice.value, roomOptions());
+      var legal = rules().legalMovesForTurn(clone(state.pieces), seat, state.dice.value, roomOptions());
       var chosen = null;
       legal.forEach(function (mv) { if (mv.piece === pieceIndex) chosen = mv; });
       if (!chosen) return Promise.resolve(false);
@@ -1502,19 +1516,26 @@
             !cur.dice || cur.dice.seq !== expectedSeq || cur.winner !== null) {
           return undefined;
         }
-        var moves = r.legalMoves(clone(cur.pieces), seat, cur.dice.value, roomOptions());
+        var moves = r.legalMovesForTurn(clone(cur.pieces), seat, cur.dice.value, roomOptions());
         var mv = null;
         moves.forEach(function (m) { if (m.piece === pieceIndex) mv = m; });
         if (!mv) return undefined;
-        var newPieces = r.applyMove(clone(cur.pieces), seat, mv);
-        var winner = r.isWinner(clone(newPieces), seat) ? seat : null;
+        var moveSeat = mv.seat;
+        var teamMode = !!roomOptions().teamMode;
+        var newPieces = r.applyMove(clone(cur.pieces), moveSeat, mv);
+        var winTeam = teamMode
+          ? r.winningTeam(clone(newPieces), roomOptions()) : null;
+        var winner = teamMode
+          ? (winTeam !== null ? moveSeat : null)
+          : (r.isWinner(clone(newPieces), moveSeat) ? moveSeat : null);
         var extra = winner === null && !!r.extraTurnEarned(cur.dice.value, mv, roomOptions());
         var stats = clone(cur.stats);
-        if (mv.captures && mv.captures.length) stats.captures[seat] += mv.captures.length;
+        if (mv.captures && mv.captures.length) stats.captures[moveSeat] += mv.captures.length;
         var lastMove = {
-          seat: seat, piece: mv.piece, from: mv.from, to: mv.to,
+          seat: moveSeat, piece: mv.piece, from: mv.from, to: mv.to,
           captured: clone(mv.captures || []), ts: ts
         };
+        if (moveSeat !== seat) lastMove.controllerSeat = seat;
         if (auto) lastMove.auto = true;
         return {
           turn: winner !== null || extra ? seat : nextActiveSeat(seat, seatsSnapshot),
@@ -1523,6 +1544,7 @@
           stats: stats,
           moveSeq: cur.moveSeq + 1,
           winner: winner,
+          winningTeam: winTeam,
           lastMove: lastMove,
           // Extra turn via capture/home with dice != 6 resets the streak.
           sixStreak: cur.dice.value === 6 ? cur.sixStreak + 1 : 0
@@ -1531,18 +1553,25 @@
         if (!res.committed) return false;
         var written = normalizeState(res.value);
         var lm = written ? written.lastMove : null;
+        var moveSeat = lm ? lm.seat : seat;
         if (auto) appendLog(id, gameEvents.make("timeoutAuto", { s: seat }));
         if (written && written.winner !== null) {
           transport.update("rooms/" + id, { status: "finished" });
-          appendLog(id, gameEvents.make("won", { s: seat }));
+          appendLog(id, written.winningTeam != null
+            ? gameEvents.make("teamWon", { s: moveSeat, team: written.winningTeam })
+            : gameEvents.make("won", { s: moveSeat }));
+        } else if (roomOptions().teamMode && written &&
+            rules().seatFinished(written.pieces, moveSeat)) {
+          appendLog(id, gameEvents.make("seatFinished",
+            { s: moveSeat, team: moveSeat % 2 }));
         } else if (lm && lm.captured.length) {
-          appendLog(id, gameEvents.make("captured", { s: seat, v: lm.captured.map(function (c) { return c.seat; }) }));
+          appendLog(id, gameEvents.make("captured", { s: moveSeat, v: lm.captured.map(function (c) { return c.seat; }) }));
         } else if (lm && lm.to === 56) {
-          appendLog(id, gameEvents.make("reachedHome", { s: seat }));
+          appendLog(id, gameEvents.make("reachedHome", { s: moveSeat }));
         } else if (lm && lm.from === -1) {
-          appendLog(id, gameEvents.make("enteredTrack", { s: seat }));
+          appendLog(id, gameEvents.make("enteredTrack", { s: moveSeat }));
         } else {
-          appendLog(id, gameEvents.make("moved", { s: seat }));
+          appendLog(id, gameEvents.make("moved", { s: moveSeat }));
         }
         return true;
       });
@@ -1562,7 +1591,7 @@
         room.seats[seat] && !room.seats[seat].bot &&
         now() > state.dice.ts + roomOptions().turnSeconds * 1000);
       if (!forfeit &&
-          rules().legalMoves(clone(state.pieces), seat, diceValue, roomOptions()).length > 0) {
+          rules().legalMovesForTurn(clone(state.pieces), seat, diceValue, roomOptions()).length > 0) {
         return Promise.resolve(false);
       }
       var id = roomId;
@@ -1578,7 +1607,7 @@
         }
         var isForfeit = sixBonusOn() && cur.dice.value === 6 && cur.sixStreak >= 2;
         if (!isForfeit &&
-            r.legalMoves(clone(cur.pieces), seat, cur.dice.value, roomOptions()).length > 0) {
+            r.legalMovesForTurn(clone(cur.pieces), seat, cur.dice.value, roomOptions()).length > 0) {
           return undefined;
         }
         var lastMove = {
@@ -1596,6 +1625,7 @@
           stats: stats,
           moveSeq: cur.moveSeq + 1,
           winner: null,
+          winningTeam: null,
           lastMove: lastMove,
           sixStreak: rollsAgain ? cur.sixStreak + 1 : 0
         };
@@ -1628,17 +1658,17 @@
           schedule("automove-" + seq, 350, function () {
             if (!room || !room.state || room.state.turn !== seat ||
                 !room.state.dice || room.state.dice.seq !== seq) return;
-            var legal = rules().legalMoves(
+            var legal = rules().legalMovesForTurn(
               clone(room.state.pieces), seat, room.state.dice.value, roomOptions());
             if (!legal.length) return; // resolution pass is already queued
-            var mv = botChoose(room.state.pieces, seat, room.state.dice.value, legal);
+            var mv = botChoose(room.state.pieces, legal[0].seat, room.state.dice.value, legal, seat);
             if (mv) moveFor(seat, mv.piece, true);
           });
         });
       } else {
-        var legal = rules().legalMoves(clone(state.pieces), seat, state.dice.value, roomOptions());
+        var legal = rules().legalMovesForTurn(clone(state.pieces), seat, state.dice.value, roomOptions());
         if (!legal.length) return;
-        var mv = botChoose(state.pieces, seat, state.dice.value, legal);
+        var mv = botChoose(state.pieces, legal[0].seat, state.dice.value, legal, seat);
         if (mv) moveFor(seat, mv.piece, true);
       }
     }
@@ -1678,7 +1708,7 @@
       }
 
       if (state.dice) {
-        var legal = rules().legalMoves(clone(state.pieces), turnSeat, state.dice.value, roomOptions());
+        var legal = rules().legalMovesForTurn(clone(state.pieces), turnSeat, state.dice.value, roomOptions());
         var forfeit = sixBonusOn() && state.dice.value === 6 && state.sixStreak >= 2;
         if (forfeit || legal.length === 0) {
           // Primary resolver: the turn seat's own client (or the driver for
@@ -1701,10 +1731,10 @@
           schedule("botmove-" + seq2, botDelay(), function () {
             if (!room || !room.state || room.state.turn !== turnSeat ||
                 !room.state.dice || room.state.dice.seq !== seq2) return;
-            var moves = rules().legalMoves(
+            var moves = rules().legalMovesForTurn(
               clone(room.state.pieces), turnSeat, room.state.dice.value, roomOptions());
             if (!moves.length) return;
-            var mv = botChoose(room.state.pieces, turnSeat, room.state.dice.value, moves);
+            var mv = botChoose(room.state.pieces, moves[0].seat, room.state.dice.value, moves, turnSeat);
             if (mv) moveFor(turnSeat, mv.piece);
           });
         }
@@ -2016,7 +2046,8 @@
       });
     }
 
-    function quickMatch() {
+    function quickMatch(teamMode) {
+      var wantTeam = teamMode === true;
       return joinPresence().then(function () {
         return transport.get("rooms");
       }).then(function (rawRooms) {
@@ -2025,6 +2056,7 @@
           .map(function (id) { return normalizeRoom(rawRooms[id], id, t); })
           .filter(function (rm) {
             return rm && rm.status === "waiting" &&
+              !!(rm.options && rm.options.teamMode) === wantTeam &&
               rm.seats.some(function (s) { return !s; });
           })
           .sort(function (a, b) {
@@ -2034,7 +2066,10 @@
             return b.createdAt - a.createdAt;
           });
         var tryNext = function (i) {
-          if (i >= candidates.length) return createRoom(name + "'s room");
+          if (i >= candidates.length) {
+            return createRoom(name + "'s room",
+              wantTeam ? { teamMode: true } : undefined);
+          }
           var id = candidates[i].id;
           if (roomId === id && role.seat !== null) return Promise.resolve(id);
           return joinRoom(id).then(function (r) {
@@ -2163,12 +2198,16 @@
         norm.seats.forEach(function (s, i) {
           if (s) { filled++; if (firstFilled === -1) firstFilled = i; }
         });
-        if (filled < 2) return false;
+        if (norm.options && norm.options.teamMode) {
+          if (filled < 4) return false; // 2v2 needs all four seats
+        } else if (filled < 2) return false;
         return transport.update("rooms/" + id, {
           status: "playing",
           startedAt: now(),
           state: initialState(firstFilled, norm.options),
-          log: norm.log.concat([gameEvents.make(isRematch ? "rematch" : "gameStarted")]).slice(-30)
+          log: norm.log.concat([gameEvents.make(
+            norm.options && norm.options.teamMode
+              ? "teamGameStarted" : (isRematch ? "rematch" : "gameStarted"))]).slice(-30)
         }).then(function () { return true; });
       });
     }
@@ -2253,6 +2292,9 @@
           host: room.host === uid,
           ts: now()
         };
+        if (seat !== null && room.options && room.options.teamMode) {
+          entry.team = seat % 2;
+        }
         if (payload && typeof payload.text === "string") {
           entry.text = payload.text.slice(0, 120);
         } else if (payload && typeof payload.emote === "string") {

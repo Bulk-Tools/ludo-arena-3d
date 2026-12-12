@@ -203,6 +203,8 @@
       para(body, t('howto5'));
       heading(body, t('keyboard'));
       para(body, t('howtoKeys'));
+      heading(body, t('teamRulesTitle'));
+      para(body, t('teamRulesBody'));
       heading(body, t('options'));
       para(body, t('howtoOptions'));
     }, showHowTo);
@@ -974,9 +976,16 @@
       var tag;
       if (isPlayer && m.seat != null) {
         var colorKeys = ['colorRed', 'colorGreen', 'colorYellow', 'colorBlue'];
+        // 2v2: server-derived team tag, shown only when it matches
+        // the seat's team in a team room (spoof-proof display).
+        var teamTag = room.options && room.options.teamMode &&
+            m.team === m.seat % 2 && window.I18N && window.I18N.teamName
+          ? ' · ' + t('teamChatTag', { team: window.I18N.teamName(m.team) })
+          : '';
         tag = el('span', 'chat-role-tag seat-' + m.seat,
           (window.UI ? window.UI.seatSymbol(m.seat) + ' ' : '') +
-          t(colorKeys[m.seat]) + (m.host ? ' · ' + t('host') : ''));
+          t(colorKeys[m.seat]) + teamTag +
+          (m.host ? ' · ' + t('host') : ''));
       } else {
         tag = el('span', 'chat-role-tag is-spectator',
           '👁 ' + t('spectatorTag'));
@@ -1011,7 +1020,10 @@
         var rolePrefix = '';
         if (window.UI && last.seat != null &&
             (last.role ? last.role === 'player' : true)) {
-          rolePrefix = window.UI.seatSymbol(last.seat) + ' ';
+          rolePrefix = window.UI.seatSymbol(last.seat) + ' ' +
+            (room.options && room.options.teamMode &&
+             last.team === last.seat % 2 && window.I18N.teamName
+              ? window.I18N.teamName(last.team) + ' · ' : '');
         } else if (last.role === 'spectator' || last.seat == null) {
           rolePrefix = '👁 ';
         }
@@ -1172,6 +1184,7 @@
     playing.forEach(function (room) {
       var row = el('div', 'friend-row');
       row.appendChild(el('span', 'friend-name',
+        (room.options && room.options.teamMode ? t('teamMode') + ' · ' : '') +
         room.name + ' · ' + t('spectatorsCount', { n: room.spectatorCount || 0 })));
       var watch = el('button', 'btn btn-ghost btn-small', t('watch'));
       watch.type = 'button';

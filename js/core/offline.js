@@ -38,7 +38,7 @@
     return {
       piecesPerPlayer: 4, turnSeconds: 0, captureBonus: true,
       sixBonus: true, exactFinish: true, botDifficulty: 'normal',
-      private: false
+      private: false, teamMode: false
     };
   }
 
@@ -46,10 +46,14 @@
    * Setup contract:
    * { mode:'computer'|'pass',
    *   seats:[{type:'human'|'bot'|'empty', name} x4],
-   *   options:{...offline options, turnSeconds may be 0=off} }
+   *   options:{...offline options, turnSeconds may be 0=off,
+   *            teamMode:true for 2v2} }
    * Returns a fresh normalised setup or null. Computer mode is exactly
    * one human plus at least one bot; pass-and-play is 2-4 humans with
    * optional bot fill / empty seats. At least two seats must be filled.
+   * 2v2 (options.teamMode) requires ALL four seats filled (bots fill):
+   * vs-computer is you + bot teammate vs two bots; pass-and-play is
+   * 2-4 humans with bot fill to four.
    */
   function normalizeSetup(raw) {
     if (!isObj(raw) || MODES.indexOf(raw.mode) === -1 ||
@@ -77,6 +81,7 @@
       : normalizeOptions(raw.options);
     if (!options) return null;
     options.private = false;
+    if (options.teamMode && filled !== 4) return null;
     return { mode: raw.mode, seats: seats, options: options };
   }
 
@@ -124,6 +129,8 @@
         (!isObj(st.dice) || !(st.dice.value >= 1 && st.dice.value <= 6))) {
       return false;
     }
+    if (st.winningTeam != null &&
+        st.winningTeam !== 0 && st.winningTeam !== 1) return false;
     return true;
   }
 
@@ -266,6 +273,7 @@
    * Record one finished OFFLINE game. `winnerSeat` is compared with the
    * device owner's seat for the headline won count; every human profile
    * gets a played game and the winning human (if any) gets the win.
+   * 2v2: BOTH teammates get the win (state.winningTeam decides).
    * This never touches online profile/rating/leaderboard data.
    */
   function recordResult(rawStats, setup, room, ownerSeat) {
@@ -274,17 +282,24 @@
     if (!cleanSetup || !isObj(room) || room.status !== 'finished' ||
         !isObj(room.state) || room.state.winner == null) return stats;
     var winner = room.state.winner;
+    var teamMode = !!(cleanSetup.options && cleanSetup.options.teamMode);
+    var winTeam = teamMode ? room.state.winningTeam : null;
+    function seatWon(i) {
+      return teamMode
+        ? (winTeam === 0 || winTeam === 1) && i % 2 === winTeam
+        : winner === i;
+    }
     stats.played += 1;
-    if (winner === ownerSeat) stats.won += 1;
+    if (seatWon(ownerSeat)) stats.won += 1;
     stats.byMode[cleanSetup.mode].played += 1;
-    if (winner === ownerSeat) stats.byMode[cleanSetup.mode].won += 1;
+    if (seatWon(ownerSeat)) stats.byMode[cleanSetup.mode].won += 1;
     var captures = room.state.stats && room.state.stats.captures;
     cleanSetup.seats.forEach(function (seat, i) {
       if (seat.type !== 'human') return;
       var profile = stats.profiles[seat.name] ||
         { played: 0, won: 0, captures: 0 };
       profile.played += 1;
-      if (winner === i) profile.won += 1;
+      if (seatWon(i)) profile.won += 1;
       if (Array.isArray(captures)) {
         profile.captures += nonNegInt(captures[i]);
         if (i === ownerSeat) stats.captures += nonNegInt(captures[i]);

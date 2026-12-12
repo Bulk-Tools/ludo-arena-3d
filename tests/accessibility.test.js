@@ -83,7 +83,9 @@ const uiJs = read('js/ui.js');
     { e: 'won', s: 1 }, { e: 'timeoutAuto', s: 2 }, { e: 'timeout', s: 2 },
     { e: 'threeSixes', s: 0 }, { e: 'noMoveRollAgain', s: 1 },
     { e: 'noMove', s: 3 }, { e: 'muted', name: 'Ali' },
-    { e: 'unmuted', name: 'Ali' }
+    { e: 'unmuted', name: 'Ali' },
+    { e: 'teamGameStarted' }, { e: 'seatFinished', s: 2, team: 0 },
+    { e: 'teamWon', s: 0, team: 0 }
   ];
   check(samples.length === Events.TYPES.length,
     'every event type has a localisation sample');
@@ -141,7 +143,7 @@ const uiJs = read('js/ui.js');
     'semantic board labelled in viewer language');
   check(mainJs.includes('function renderSemanticBoard()') &&
     mainJs.includes("t('movePieceBtn'") &&
-    mainJs.includes('onPieceTap(seat, m.piece)'),
+    mainJs.includes('onPieceTap(m.seat, m.piece)'),
     'legal-move buttons execute moves without canvas');
   check(mainJs.includes('pieceDesc') && mainJs.includes("t('pieceBase')"),
     'piece positions described in text');

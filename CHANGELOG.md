@@ -4,6 +4,46 @@ All notable changes to Ludo Arena 3D are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.7.0] - 2026-12-12
+
+2v2 Team Mode (ChatGPT cycle-2 order: 2v2 before advanced AI), one
+batch per Saud's order (register #19). Built and tested locally; not
+live until pushed and browser play-tested. Security model unchanged:
+server-authoritative, intents only, no new client writes.
+
+### Added
+- 2v2 team mode everywhere: create-room option, Quick Match team
+  preference (solo and team quick match never mix), offline
+  vs-computer (you + bot teammate vs two bots) and pass-and-play
+  (2-4 humans, bots fill). Red+Yellow vs Green+Blue (opposite seats);
+  all four seats required, bots fill; start/rematch below four seats
+  rejected with `need_four_players`.
+- Team rules in the shared rules engine: teammates can never capture
+  or block each other; two pieces of one team form a blockade the
+  other team cannot pass, land on or capture; safe squares unchanged.
+  A team wins only when BOTH teammates finish every piece; a finished
+  player's turns keep rolling and move the teammate's pieces
+  (effective-seat control, documented in How to Play in 9 languages).
+- Team-aware bots: enemy-team threats only, team blockades protect,
+  protecting/helping the teammate scores higher, finished-seat control
+  of teammate pieces handled at every difficulty.
+- Scoring: both teammates record the team win/loss (XP, weekly wins,
+  streaks); rating delta from team-average vs team-average, equal per
+  side; leaderboard structure unchanged; winner overlay and match
+  summary show the team result and both teammates.
+- UI: team indicators (colour + symbol + Team A/B label), lobby seats
+  grouped by team, banner names the team turn and finished-seat
+  control, chat tags show the server-derived team, spectator/featured
+  surfaces label 2v2. Menu access stays within two taps.
+- Structured team events (`teamGameStarted`, `seatFinished`,
+  `teamWon` with validated `team` field) rendered in all 9 languages
+  (437 keys x9; Urdu natural, Nastaliq) — replay/history-ready.
+- Tests: `tests/team.test.js` (rules matrix, full 2v2 bot games,
+  server cheating incl. teammate-capture and early-control rejection,
+  quick-match separation, chat-tag spoof resistance, team result
+  recording, offline 2v2, fuzz variant), wired into `npm test`,
+  `test:unit` and `test:security`.
+
 ## [2.6.0] - 2026-12-12
 
 Milestone 6 — UX, accessibility, localisation + ChatGPT cycle-2

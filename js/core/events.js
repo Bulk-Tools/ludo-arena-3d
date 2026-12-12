@@ -4,7 +4,8 @@
  * them in the viewer's language (js/i18n.js renderEvent). Legacy string
  * log lines (pre-2.6.0 rooms) pass through normalize unchanged and are
  * pattern-translated client-side for back-compat.
- * Event shape: {e:type, s:seat?, n:number?, name?, v:[victimSeats]}
+ * Event shape: {e:type, s:seat?, n:number?, name?, v:[victimSeats],
+ *               team:0|1? (2v2 events: teamWon)}
  * Whitelisted + bounded: a forged/oversized entry can never inject text
  * beyond a short display name, which clients render via textContent.
  */
@@ -19,7 +20,9 @@
     'disconnectedBot', 'reconnected', 'rejoined', 'hostChanged',
     'botAdded', 'rolled', 'moved', 'captured', 'reachedHome',
     'enteredTrack', 'won', 'timeoutAuto', 'timeout', 'threeSixes',
-    'noMoveRollAgain', 'noMove', 'muted', 'unmuted'
+    'noMoveRollAgain', 'noMove', 'muted', 'unmuted',
+    // 2v2 team mode (v2.7.0), replay/history-ready structured types:
+    'teamGameStarted', 'seatFinished', 'teamWon'
   ];
   function isObj(x) { return !!x && typeof x === 'object' && !Array.isArray(x); }
   function seatOk(s) { return Number.isInteger(s) && s >= 0 && s <= 3; }
@@ -32,6 +35,7 @@
     if (typeof fields.name === 'string' && fields.name) {
       ev.name = fields.name.slice(0, 32);
     }
+    if (fields.team === 0 || fields.team === 1) ev.team = fields.team;
     if (Array.isArray(fields.v)) {
       var v = fields.v.filter(seatOk).slice(0, 12);
       if (v.length) ev.v = v;

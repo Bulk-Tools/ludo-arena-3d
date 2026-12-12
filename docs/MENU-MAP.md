@@ -12,7 +12,7 @@ Four categories, one panel visible at a time, every feature ≤2 taps:
 
 | Menu | Contents (≤2 taps) |
 |---|---|
-| **Play** (کھیلیں) | Quick Match (the one primary action), Create Room → sheet (room name, game options, create), Play Offline → sheet (vs Computer tab: colour + full options + start; Pass and Play tab: seat names/types + options + start; Resume saved game when present), Rejoin a game, Live rooms (Join / Watch spectate), your name |
+| **Play** (کھیلیں) | Quick Match (the one primary action) + 2v2 team-match toggle under it, Create Room → sheet (room name, game options incl. 2v2 Team Mode, create), Play Offline → sheet (vs Computer tab: colour + full options incl. 2v2 + start; Pass and Play tab: seat names/types + options incl. 2v2 (bots fill empty seats) + start; Resume saved game when present), Rejoin a game, Live rooms (Join / Watch spectate), your name |
 | **Social** (دوست) | Friends (list, add by code, invites, DMs, block), Lobby chat |
 | **Compete** (مقابلہ) | Leaderboard (all-time / weekly / rating), local Stats |
 | **Me** (میں) | Profile (avatar, flag, level/XP, rating, achievements, streak, friend code), Settings, How to Play, Privacy, Fair Play |

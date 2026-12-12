@@ -2,8 +2,8 @@
 
 Online multiplayer 3D Ludo in the browser. No sign-in: pick a name and
 play. Live online-player count, rooms with invite links, quick match,
-spectate live games, bots fill empty seats, and an instant
-vs-computer mode. The board is a real 3D scene (Three.js): wooden
+spectate live games, bots fill empty seats, an instant vs-computer
+mode, and 2v2 team mode (Red+Yellow vs Green+Blue) online and offline. The board is a real 3D scene (Three.js): wooden
 table, glossy pieces, tumbling dice, synthesized sound — no audio
 files, no image assets.
 

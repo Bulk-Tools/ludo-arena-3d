@@ -53,7 +53,8 @@ below is catalogued here.
 | 409 | `game_finished` | Game is finished | Yes (`errGameFinished`) |
 | 409 | `game_already_started` | Game already started | Server text |
 | 409 | `game_not_finished` | Game is not finished | Server text |
-| 409 | `need_two_players` | Need at least 2 players | Server text |
+| 409 | `need_two_players` | Need at least 2 players | Yes (`needTwoPlayers`) |
+| 409 | `need_four_players` | Need 4 players for 2v2 | Yes (`needFourPlayers`) |
 | 409 | `seat_taken` | Seat is taken | Yes (`errSeatTaken`) |
 | 409 | `turn_seat_empty` | Turn seat is empty | Server text |
 | 400/403 | `invalid_rejoin_code` | Invalid rejoin code / Rejoin code needed / That rejoin code does not match this room | Yes (`errRejoinCode`). Deliberately generic: wrong code, expired seat and deleted room are indistinguishable |
