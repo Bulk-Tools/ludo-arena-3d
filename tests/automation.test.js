@@ -197,8 +197,8 @@ check(Automation.chooseAutoMove([
     community.includes('lastRoomChatKey'),
     'community: automation toggles + chat diff guard');
   const codes = Object.keys(I18N.STRINGS);
-  check(codes.every((c) => Object.keys(I18N.STRINGS[c]).length === 527),
-    '527 i18n keys x9');
+  check(codes.every((c) => Object.keys(I18N.STRINGS[c]).length === 528),
+    '528 i18n keys x9');
   for (const key of ['automation', 'autoMove', 'autoRollOffline',
     'autoRollOnline', 'haptics', 'leaveGameConfirm', 'howto6', 'fair6']) {
     check(codes.every((c) => typeof I18N.STRINGS[c][key] === 'string' &&

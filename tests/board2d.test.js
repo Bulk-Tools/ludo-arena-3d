@@ -115,8 +115,8 @@ check(G.clampPos(99) === 56 && G.clampPos(-9) === -1 &&
 {
   const codes = Object.keys(I18N.STRINGS);
   check(codes.length === 9, '9 languages');
-  check(codes.every((c) => Object.keys(I18N.STRINGS[c]).length === 527),
-    '527 keys x9');
+  check(codes.every((c) => Object.keys(I18N.STRINGS[c]).length === 528),
+    '528 keys x9');
   for (const key of ['boardStyle', 'boardFast2d', 'board3dStyle',
     'boardStyleHint']) {
     check(codes.every((c) => typeof I18N.STRINGS[c][key] === 'string' &&
@@ -177,7 +177,7 @@ check(G.clampPos(99) === 56 && G.clampPos(-9) === -1 &&
   check(index.includes('js/core/board-geometry.js'),
     'index loads board geometry');
   check(index.includes('home-profile-strip'), 'home profile strip in index');
-  check(index.includes('>v3.1.4<'), 'footer v3.1.4');
+  check(index.includes('>v3.1.5<'), 'footer v3.1.5');
 
   const community = read('js/community.js');
   check(community.includes("t('boardFast2d')") &&

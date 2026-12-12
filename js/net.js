@@ -494,6 +494,16 @@
     // heartbeat, so presence must refresh well inside that window.
     var heartbeatMs = opts.heartbeatMs != null ? opts.heartbeatMs : 5000;
     var tickMs = opts.tickMs != null ? opts.tickMs : 1500;
+    // v3.1.5 connection hardening: NOTHING in the online path may hang
+    // forever. Auth, intents and REST reads all time out; if the RTDB
+    // socket (.info/connected) never comes up but HTTPS works, the
+    // session falls back to REST polling (proven path: anonymous auth,
+    // presence PUT, rooms GET and /api intents are all plain HTTPS).
+    var connectTimeoutMs = opts.connectTimeoutMs != null ? opts.connectTimeoutMs : 8000;
+    var authTimeoutMs = opts.authTimeoutMs != null ? opts.authTimeoutMs : 10000;
+    var intentTimeoutMs = opts.intentTimeoutMs != null ? opts.intentTimeoutMs : 15000;
+    var restPollMs = opts.restPollMs != null ? opts.restPollMs : 5000;
+    var roomPollMs = opts.roomPollMs != null ? opts.roomPollMs : 1500;
     var botDelayMs = opts.botDelayMs != null ? opts.botDelayMs : [700, 1200];
     var scheduler = opts.scheduler || {
       setTimeout: function (fn, ms) { return setTimeout(fn, ms); },
@@ -574,6 +584,13 @@
     var lastTickAt = 0;
     var rollInFlight = false;
     var moveInFlightSeq = -1;
+    var socketConnected = false; // .info/connected === true
+    var restFallback = false;    // HTTPS polling instead of socket
+    var connectWatchdog = null;
+    var restPollTimer = null;
+    var roomPollTimer = null;
+    var restProbeInFlight = false;
+    var restPollInFlight = false;
 
     function isPresent(u) {
       if (!u) return false;
@@ -639,6 +656,91 @@
     }
     function emitAllLists() { listSubs.slice().forEach(emitListSub); }
 
+    function withTimeout(promise, ms, label) {
+      return new Promise(function (resolve, reject) {
+        var done = false;
+        var timer = scheduler.setTimeout(function () {
+          if (done) return;
+          done = true;
+          var err = new Error(label || "Timed out");
+          err.code = "timeout";
+          reject(err);
+        }, ms);
+        Promise.resolve(promise).then(function (v) {
+          if (done) return;
+          done = true;
+          scheduler.clearTimeout(timer);
+          resolve(v);
+        }, function (e) {
+          if (done) return;
+          done = true;
+          scheduler.clearTimeout(timer);
+          reject(e);
+        });
+      });
+    }
+    function fetchWithTimeout(url, fetchOpts, ms) {
+      if (!fetchImpl) return Promise.reject(new Error("fetch unavailable"));
+      var controller = null;
+      var finalOpts = fetchOpts || {};
+      if (typeof AbortController !== "undefined" && !finalOpts.signal) {
+        controller = new AbortController();
+        finalOpts = Object.assign({}, finalOpts, { signal: controller.signal });
+      }
+      var timer = null;
+      var timeout = new Promise(function (resolve, reject) {
+        timer = scheduler.setTimeout(function () {
+          if (controller) { try { controller.abort(); } catch (e) {} }
+          var err = new Error("Request timed out");
+          err.code = "timeout";
+          reject(err);
+        }, ms);
+      });
+      return Promise.race([fetchImpl(url, finalOpts), timeout]).then(
+        function (v) { scheduler.clearTimeout(timer); return v; },
+        function (e) { scheduler.clearTimeout(timer); throw e; });
+    }
+    function databaseBase() {
+      return String((config && config.databaseURL) || "").replace(/\/+$/, "");
+    }
+    // Public RTDB reads over HTTPS (rooms/presence are world-readable
+    // by rules; writes still go through server intents / own presence).
+    function restGet(path) {
+      return fetchWithTimeout(databaseBase() + "/" + path + ".json",
+        { method: "GET" }, intentTimeoutMs).then(function (res) {
+        if (!res.ok) throw new Error("REST read failed (" + res.status + ")");
+        return res.json();
+      });
+    }
+    function applyPresenceValue(value) {
+      presenceMap = isObj(value) ? value : {};
+      presenceLoaded = true;
+      emitOnline();
+      emitAllLists();
+      evaluateBot();
+    }
+    function applyRoomsValue(value) {
+      var raw = isObj(value) ? value : {};
+      listSubs.slice().forEach(function (sub) {
+        sub.raw = raw;
+        emitListSub(sub);
+      });
+    }
+    function applyRoomValue(id, value) {
+      if (roomId !== id) return false;
+      if (!isObj(value)) { exitLocalRoom(true); return false; }
+      room = normalizeRoom(value, id, now());
+      role = computeRole();
+      emitRoom();
+      evaluateBot();
+      return true;
+    }
+    function fetchRoomSnapshot(id) {
+      return restGet("rooms/" + encodeURIComponent(id)).then(function (value) {
+        return applyRoomValue(id, value);
+      });
+    }
+
     // ------------------------------------------------------------------ auth
 
     function ensureAuth() {
@@ -652,15 +754,32 @@
         }
         db = typeof app.database === "function" ? app.database() : fb.database(app);
         auth = typeof app.auth === "function" ? app.auth() : fb.auth(app);
-        if (auth.currentUser) return auth.currentUser;
-        return auth.signInAnonymously().then(function (cred) {
-          return cred && cred.user ? cred.user : auth.currentUser;
-        });
+        function signInFresh() {
+          return withTimeout(auth.signInAnonymously(), authTimeoutMs,
+            "Sign-in timed out").then(function (cred) {
+            return cred && cred.user ? cred.user : auth.currentUser;
+          });
+        }
+        if (auth.currentUser) {
+          // A persisted anonymous user can be stale (deleted/expired):
+          // prove its token works, else replace it with a fresh one
+          // instead of failing every intent forever.
+          var existing = auth.currentUser;
+          return withTimeout(existing.getIdToken(), authTimeoutMs,
+            "Sign-in timed out").then(function () {
+            return existing;
+          }).catch(function () {
+            return Promise.resolve(auth.signOut()).catch(function () {})
+              .then(signInFresh);
+          });
+        }
+        return signInFresh();
       }).then(function (user) {
         if (!user || !user.uid) throw new Error("Sign-in failed");
         uid = String(user.uid);
         session.uid = uid;
         watchConnection();
+        armConnectWatchdog();
         return user;
       }).catch(function (err) {
         authPromise = null; // allow a later retry (e.g. back online)
@@ -684,21 +803,118 @@
     function resync() {
       var jobs = [];
       if (roomId) jobs.push(intent("tick", { roomId: roomId }));
-      if (db && roomId) {
+      if (roomId) {
         var id = roomId;
-        jobs.push(ensureAuth().then(function () {
-          return db.ref("rooms/" + id).once("value");
-        }).then(function (snap) {
-          if (roomId !== id) return;
-          var value = snap.val();
-          if (!isObj(value)) { exitLocalRoom(true); return; }
-          room = normalizeRoom(value, id, now());
-          role = computeRole();
-          emitRoom();
-          evaluateBot();
-        }).catch(function () { /* listener will deliver */ }));
+        jobs.push(fetchRoomSnapshot(id).catch(function () {
+          /* socket listener may still deliver */
+        }));
       }
       return Promise.all(jobs).then(function () { return true; });
+    }
+
+    // ---- REST fallback (v3.1.5) -------------------------------------
+    // Root cause of the 12 Dec outage: the RTDB socket never came up
+    // for Saud or the Muse browser (.info/connected stayed false), so
+    // Live rooms stayed empty and Create Room — which had actually
+    // succeeded server-side over HTTPS — silently returned to the
+    // form because room entry waited only for the socket listener.
+    // HTTPS (auth, REST reads, /api intents) worked throughout, so
+    // after connectTimeoutMs without a socket we poll over HTTPS and
+    // report connected; if HTTPS also fails we report failed (banner
+    // + Retry) instead of Connecting forever.
+    function armConnectWatchdog() {
+      if (connectWatchdog !== null || destroyed) return;
+      connectWatchdog = scheduler.setTimeout(function () {
+        connectWatchdog = null;
+        if (destroyed || socketConnected || restFallback) return;
+        probeRestFallback();
+      }, connectTimeoutMs);
+    }
+    function probeRestFallback() {
+      if (restProbeInFlight || destroyed) return Promise.resolve(restFallback);
+      restProbeInFlight = true;
+      return fetchWithTimeout(databaseBase() + "/rooms.json?shallow=true",
+        { method: "GET" }, intentTimeoutMs).then(function (res) {
+        restProbeInFlight = false;
+        if (!res.ok) throw new Error("probe " + res.status);
+        startRestFallback();
+        return true;
+      }).catch(function () {
+        restProbeInFlight = false;
+        if (destroyed || socketConnected) return socketConnected;
+        session.lastError =
+          "Could not connect — check your internet and tap Retry";
+        setConnectionState("failed");
+        // Keep probing quietly so recovery is automatic; the banner
+        // Retry button forces an immediate attempt.
+        if (connectWatchdog === null) {
+          connectWatchdog = scheduler.setTimeout(function () {
+            connectWatchdog = null;
+            if (!destroyed && !socketConnected && !restFallback) {
+              probeRestFallback();
+            }
+          }, 15000);
+        }
+        return false;
+      });
+    }
+    function pollRest() {
+      if (!restFallback || restPollInFlight || destroyed) return;
+      restPollInFlight = true;
+      var jobs = [
+        restGet("presence").then(applyPresenceValue).catch(function () {}),
+        listSubs.length
+          ? restGet("rooms").then(applyRoomsValue).catch(function () {})
+          : Promise.resolve(),
+        roomId
+          ? fetchRoomSnapshot(roomId).catch(function () {})
+          : Promise.resolve()
+      ];
+      Promise.all(jobs).then(function () { restPollInFlight = false; });
+    }
+    function startRestFallback() {
+      if (restFallback || destroyed) return;
+      restFallback = true;
+      session.transportMode = "rest";
+      connected = true;
+      session.connected = true;
+      wasConnected = true;
+      setConnectionState("connected");
+      if (presenceJoined) writePresence();
+      pollRest();
+      if (!restPollTimer) {
+        restPollTimer = scheduler.setInterval(pollRest, restPollMs);
+      }
+      if (!roomPollTimer) {
+        roomPollTimer = scheduler.setInterval(function () {
+          if (restFallback && roomId && !restPollInFlight) pollRest();
+        }, roomPollMs);
+      }
+    }
+    function stopRestFallback() {
+      if (!restFallback) return;
+      restFallback = false;
+      session.transportMode = "socket";
+      if (restPollTimer) { scheduler.clearInterval(restPollTimer); restPollTimer = null; }
+      if (roomPollTimer) { scheduler.clearInterval(roomPollTimer); roomPollTimer = null; }
+    }
+    function retryConnection() {
+      if (destroyed) return Promise.resolve(false);
+      if (!socketConnected && !restFallback) setConnectionState("connecting");
+      if (db && typeof db.goOnline === "function") {
+        try { db.goOnline(); } catch (e) { /* SDK may not support */ }
+      }
+      return ensureAuth().then(function () {
+        if (presenceJoined) writePresence();
+        if (socketConnected) {
+          setConnectionState("connected");
+          return true;
+        }
+        return probeRestFallback();
+      }).catch(function () {
+        setConnectionState("failed");
+        return false;
+      });
     }
 
     // .info/connected: surface reconnects and re-register presence +
@@ -708,8 +924,17 @@
       connectionRef = db.ref(".info/connected");
       connectionHandler = function (snap) {
         var isConnected = snap.val() === true;
-        if (isConnected === connected && presenceJoined && wasConnected) {
+        socketConnected = isConnected;
+        if (isConnected) stopRestFallback();
+        if (isConnected === connected && presenceJoined && wasConnected &&
+            !restFallback) {
           if (isConnected) writePresence();
+          return;
+        }
+        if (!isConnected && restFallback) {
+          // HTTPS polling is carrying us; stay connected.
+          connected = true;
+          session.connected = true;
           return;
         }
         connected = isConnected;
@@ -717,6 +942,7 @@
         connectionCbs.slice().forEach(function (cb) { cb(connected); });
         if (!connected) {
           setConnectionState(wasConnected ? "reconnecting" : "connecting");
+          armConnectWatchdog();
           return;
         }
         var recovering = wasConnected;
@@ -761,17 +987,18 @@
       }
       var fetchStartedAt = null;
       return ensureAuth().then(function (user) {
-        return user.getIdToken();
+        return withTimeout(user.getIdToken(), authTimeoutMs,
+          "Sign-in timed out");
       }).then(function (token) {
         fetchStartedAt = now();
-        return fetchImpl(apiBase + "/api/" + action, {
+        return fetchWithTimeout(apiBase + "/api/" + action, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
             "Authorization": "Bearer " + token
           },
           body: JSON.stringify(body || {})
-        });
+        }, intentTimeoutMs);
       }).then(function (res) {
         return res.json().then(function (data) {
           return { status: res.status, data: data };
@@ -803,7 +1030,7 @@
           ? data.error
           : "Online server unavailable — try again in a moment";
         return null;
-      }).catch(function () {
+      }).catch(function (err) {
         if (fetchStartedAt != null) {
           latencySamples.push({
             action: action, ms: Math.max(0, now() - fetchStartedAt),
@@ -816,7 +1043,9 @@
         }
         session.lastErrorStatus = 0; // network-level failure
         session.lastErrorCode = "network_error";
-        session.lastError = "Connection lost — check your internet and try again";
+        session.lastError = err && err.code === "timeout"
+          ? "Connection timed out — check your internet and tap Retry"
+          : "Connection lost — check your internet and try again";
         return null;
       });
     }
@@ -859,17 +1088,38 @@
     // -------------------------------------------------------------- presence
     // The ONLY client write in online mode: presence/{own uid}.
 
-    function writePresence() {
-      if (!db || !uid) return Promise.resolve();
-      var ref = db.ref("presence/" + uid);
-      ref.onDisconnect().remove();
+    function presenceEntry() {
       // Minimised presence (v2.9.0): timestamp only, plus profile id
       // ONLY when the owner shows online status (privacy toggle).
       var entry = { ts: now() };
       if (profile && profile.playerId && profile.showOnline !== false) {
         entry.pid = profile.playerId;
       }
-      return ref.set(entry).catch(function () {
+      return entry;
+    }
+    function writePresence() {
+      if (!uid) return Promise.resolve();
+      if (!socketConnected) {
+        // Socket down (or not up yet): a queued SDK set() would never
+        // land, so write presence over HTTPS instead.
+        return ensureAuth().then(function (user) {
+          return withTimeout(user.getIdToken(), authTimeoutMs,
+            "Sign-in timed out");
+        }).then(function (token) {
+          return fetchWithTimeout(
+            databaseBase() + "/presence/" + encodeURIComponent(uid) +
+              ".json?auth=" + encodeURIComponent(token),
+            { method: "PUT", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(presenceEntry()) },
+            intentTimeoutMs);
+        }).then(function () {}).catch(function () {
+          // Heartbeat retries; presence is best-effort, never fatal.
+        });
+      }
+      if (!db) return Promise.resolve();
+      var ref = db.ref("presence/" + uid);
+      ref.onDisconnect().remove();
+      return ref.set(presenceEntry()).catch(function () {
         // Heartbeat retries; presence is best-effort, never fatal.
       });
     }
@@ -880,12 +1130,7 @@
         if (presenceRef) return;
         presenceRef = db.ref("presence");
         presenceHandler = function (snap) {
-          var value = snap.val();
-          presenceMap = isObj(value) ? value : {};
-          presenceLoaded = true;
-          emitOnline();
-          emitAllLists();
-          evaluateBot();
+          applyPresenceValue(snap.val());
         };
         presenceRef.on("value", presenceHandler);
       });
@@ -927,7 +1172,19 @@
         scheduler.clearInterval(heartbeatTimer);
         heartbeatTimer = null;
       }
-      if (!db || !uid) return Promise.resolve();
+      if (!uid) return Promise.resolve();
+      if (!socketConnected) {
+        return ensureAuth().then(function (user) {
+          return withTimeout(user.getIdToken(), authTimeoutMs,
+            "Sign-in timed out");
+        }).then(function (token) {
+          return fetchWithTimeout(
+            databaseBase() + "/presence/" + encodeURIComponent(uid) +
+              ".json?auth=" + encodeURIComponent(token),
+            { method: "DELETE" }, intentTimeoutMs);
+        }).then(function () {}).catch(function () {});
+      }
+      if (!db) return Promise.resolve();
       var ref = db.ref("presence/" + uid);
       ref.onDisconnect().cancel();
       return ref.remove().catch(function () { /* onDisconnect covers us */ });
@@ -1025,17 +1282,7 @@
         if (destroyed || roomId !== id || roomRef) return;
         roomRef = db.ref("rooms/" + id); // read-only listener
         roomHandler = function (snap) {
-          if (roomId !== id) return;
-          var value = snap.val();
-          if (!isObj(value)) {
-            // Room deleted server-side (everyone left / cleaned up).
-            exitLocalRoom(true);
-            return;
-          }
-          room = normalizeRoom(value, id, now());
-          role = computeRole();
-          emitRoom();
-          evaluateBot();
+          applyRoomValue(id, snap.val());
         };
         roomRef.on("value", roomHandler);
       }).catch(function () { /* lastError set; intents will surface it */ });
@@ -1081,7 +1328,29 @@
       var id = wantRoomId ? data.roomId : (body && body.roomId);
       if (!id) throw new Error("Online server returned no room");
       enterRoom(String(id), data.role);
-      return wantRoomId ? String(id) : clone(role);
+      // v3.1.5: never depend only on the socket listener to enter —
+      // pull the snapshot over HTTPS now. If neither path delivers,
+      // fail loudly with the room code instead of silently returning
+      // to the form (the room exists server-side).
+      return fetchRoomSnapshot(String(id)).then(function (found) {
+        if (!found && roomId === String(id) && !room && !socketConnected) {
+          session.lastError = "Room " + id +
+            " could not load — check your internet, " +
+            "tap Retry, then join with code " + id;
+          exitLocalRoom(true);
+          throw new Error(session.lastError);
+        }
+        return wantRoomId ? String(id) : clone(role);
+      }).catch(function (err) {
+        if (room || socketConnected) {
+          return wantRoomId ? String(id) : clone(role);
+        }
+        session.lastError = "Room " + id +
+          " could not load — check your internet, " +
+          "tap Retry, then join with code " + id;
+        exitLocalRoom(true);
+        throw new Error(session.lastError);
+      });
     }
     function enterFromIntent(action, body, wantRoomId) {
       var previous = roomId;
@@ -1160,6 +1429,9 @@
       lastErrorCode: null,
       connected: true,
       connectionState: "connecting",
+      transportMode: "socket",
+      roomId: function () { return roomId; },
+      retryConnection: retryConnection,
       latency: latencyStats([]),
       latencySamples: function () { return clone(latencySamples); },
 
@@ -1213,11 +1485,11 @@
           if (destroyed || listSubs.indexOf(sub) === -1) return;
           sub.ref = db.ref("rooms"); // read-only listener
           sub.handler = function (snap) {
-            var value = snap.val();
-            sub.raw = isObj(value) ? value : {};
+            sub.raw = isObj(snap.val()) ? snap.val() : {};
             emitListSub(sub);
           };
           sub.ref.on("value", sub.handler);
+          if (restFallback) pollRest();
         }).catch(function () {
           cb([]); // lobby shows its empty state; actions toast the error
         });
@@ -1407,6 +1679,11 @@
         destroyed = true;
         clearPendingBot();
         stopTick();
+        if (connectWatchdog !== null) {
+          scheduler.clearTimeout(connectWatchdog);
+          connectWatchdog = null;
+        }
+        stopRestFallback();
         listSubs.slice().forEach(function (sub) {
           if (sub.ref && sub.handler) sub.ref.off("value", sub.handler);
         });

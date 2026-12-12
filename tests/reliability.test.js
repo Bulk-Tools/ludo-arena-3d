@@ -599,6 +599,94 @@ async function craftRoom(w, roomId, overrides) {
       'errors: client maps codes to localised messages');
   }
 
+  /* ===== v3.1.5: dead RTDB socket, HTTPS fallback (12 Dec outage) ===== */
+  {
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const rawRoom = {
+      name: 'Diag', host: 'sock-uid', status: 'waiting',
+      createdAt: Date.now(),
+      seats: { 0: { uid: 'sock-uid', name: 'Diag', bot: false, ready: true } },
+      state: null, log: []
+    };
+    const user = { uid: 'sock-uid', getIdToken: async () => 'tok' };
+    // Socket listeners NEVER fire: .info/connected stays silent,
+    // exactly like Saud + Muse browser on 12 Dec.
+    const fakeDb = {
+      ref: () => ({
+        on: () => {}, off: () => {},
+        onDisconnect: () => ({ remove: async () => {}, cancel: async () => {} }),
+        set: async () => {}, remove: async () => {},
+        once: () => new Promise(() => {})
+      }),
+      goOnline: () => {}
+    };
+    const app = { database: () => fakeDb, auth: () => ({ currentUser: user }) };
+    global.window = { firebase: {
+      apps: [app], app: () => app, initializeApp: () => app,
+      database: () => fakeDb, auth: () => ({ currentUser: user })
+    } };
+    const calls = [];
+    const session = Net.createOnlineSession({
+      config: { apiKey: 'test-key', databaseURL: 'https://example.firebasedatabase.app' },
+      name: 'Diag', connectTimeoutMs: 30, restPollMs: 60000,
+      roomPollMs: 60000, heartbeatMs: 60000,
+      fetchImpl: async (url, opts) => {
+        calls.push((opts && opts.method || 'GET') + ' ' + url);
+        const json = async () => {
+          if (url.includes('/api/create-room')) {
+            return { ok: true, roomId: 'ROOM1', role: { seat: 0, host: true } };
+          }
+          if (url.includes('/rooms/ROOM1.json')) return rawRoom;
+          if (url.includes('/rooms.json')) return { ROOM1: rawRoom };
+          if (url.includes('/presence.json')) return { 'sock-uid': { ts: Date.now() } };
+          return {};
+        };
+        return { ok: true, status: 200, json };
+      }
+    });
+    const states = [];
+    session.onConnectionState((st) => states.push(st));
+    let listed = null;
+    session.listRooms((rooms) => { listed = rooms; });
+    await session.joinPresence();
+    await sleep(200);
+    check(session.connectionState === 'connected' &&
+      session.transportMode === 'rest',
+      'v3.1.5: dead socket + working HTTPS -> connected via REST fallback');
+    check(listed && listed.length === 1 && listed[0].id === 'ROOM1',
+      'v3.1.5: Live rooms populated by REST polling, not empty');
+    check(calls.some((c) => c.startsWith('PUT ') && c.includes('/presence/sock-uid.json')),
+      'v3.1.5: presence written over HTTPS when socket is down');
+    const roomId = await session.createRoom('Diag', {});
+    check(roomId === 'ROOM1' && session.room() && session.room().id === 'ROOM1',
+      'v3.1.5: create-room enters via REST snapshot, never silent return');
+    check(session.roomId() === 'ROOM1', 'v3.1.5: session exposes roomId');
+    await session.destroy();
+
+    // HTTPS dead too: must reach failed (banner + Retry), never
+    // sit on Connecting forever; retryConnection reports honestly.
+    const dead = Net.createOnlineSession({
+      config: { apiKey: 'test-key', databaseURL: 'https://example.firebasedatabase.app' },
+      name: 'Diag', connectTimeoutMs: 30, heartbeatMs: 60000,
+      fetchImpl: async () => { throw new Error('offline'); }
+    });
+    await dead.joinPresence().catch(() => {});
+    await sleep(200);
+    check(dead.connectionState === 'failed',
+      'v3.1.5: socket + HTTPS dead -> failed state, not infinite Connecting');
+    check(await dead.retryConnection() === false &&
+      dead.connectionState === 'failed',
+      'v3.1.5: Retry button path re-probes and reports failure');
+    await dead.destroy();
+    delete global.window;
+    const mainJs2 = read('js/main.js');
+    const indexHtml = read('index.html');
+    check(indexHtml.includes('btn-banner-retry') &&
+      mainJs2.includes('retryConnection') &&
+      mainJs2.includes('clearStaleActiveSession'),
+      'v3.1.5: banner Retry button + stale current-game flag cleared');
+  }
+
   /* ================= soak: many rooms/games, no stuck state ================= */
   {
     const w = makeWorld(); const s = w.service;

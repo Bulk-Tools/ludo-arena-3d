@@ -1906,8 +1906,21 @@ function requireOnline() {
   return false;
 }
 
+function clearStaleActiveSession() {
+  // v3.1.5: a failed/hung online action used to leave activeSession
+  // set with no room, so every later attempt said "Leave your
+  // current game first" with no game to leave. No room = no session.
+  if (activeSession && !currentRoom && !localStarting) {
+    activeSession = null;
+    activeKind = null;
+    return true;
+  }
+  return false;
+}
+
 async function enterOnlineRoom(action, failureMessage, activeId) {
   if (!requireOnline()) return;
+  clearStaleActiveSession();
   if (activeSession) {
     UI.toast(t('leaveCurrentFirst'));
     return;
@@ -1922,6 +1935,14 @@ async function enterOnlineRoom(action, failureMessage, activeId) {
       if (!currentRoom && typeof onlineSession.room === 'function') {
         const room = onlineSession.room();
         if (room) handleRoom(room, onlineSession.role(), 'online');
+      }
+      if (!currentRoom) {
+        // Action reported success but no room loaded: never fail
+        // silently — clear the stale flag and show the real error.
+        activeSession = null;
+        activeKind = null;
+        UI.showScreen('lobby');
+        UI.toast(friendlyError(onlineSession, failureMessage), 'error');
       }
     } catch (e) {
       console.warn('[ludo] online action failed', e);
@@ -2067,6 +2088,7 @@ function renderResumeCard() {
 }
 
 async function startOfflineGame(setup, restoredRoom, ownerSeat, activeId) {
+  clearStaleActiveSession();
   if (activeSession) {
     UI.toast(t('leaveCurrentFirst'));
     return;
@@ -2192,6 +2214,8 @@ function renderConnectionState(state) {
       offlineBtn.hidden = !(window.LudoOffline &&
         window.LudoOffline.shouldOfferOffline(state, activeKind));
     }
+    const retryBtn = document.getElementById('btn-banner-retry');
+    if (retryBtn) retryBtn.hidden = state !== 'failed';
   }
   if (!pill || !label) return;
   if (state === 'connected') {
@@ -2760,6 +2784,20 @@ function bindUi() {
   const bannerOfflineBtn = document.getElementById('btn-banner-offline');
   if (bannerOfflineBtn) {
     bannerOfflineBtn.addEventListener('click', openOfflineSheet);
+  }
+  const bannerRetryBtn = document.getElementById('btn-banner-retry');
+  if (bannerRetryBtn) {
+    bannerRetryBtn.addEventListener('click', async () => {
+      bannerRetryBtn.disabled = true;
+      try {
+        const ok = onlineSession &&
+          typeof onlineSession.retryConnection === 'function'
+          ? await onlineSession.retryConnection() : false;
+        if (!ok) UI.toast(t('connectionLostOffline'), 'error');
+      } finally {
+        bannerRetryBtn.disabled = false;
+      }
+    });
   }
   // Offline mode tabs: vs Computer / Pass and Play (choice in <=2 taps).
   const modeVs = document.getElementById('btn-mode-vs');

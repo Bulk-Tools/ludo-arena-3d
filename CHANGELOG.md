@@ -4,6 +4,33 @@ All notable changes to Ludo Arena 3D are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [3.1.5] - 2026-12-12
+
+URGENT connection fix (Saud + Muse browser both stuck on
+"Connecting…", Live rooms empty, Create Room silently failing).
+
+### Fixed
+- **Root cause**: the Firebase RTDB socket never came up for those
+  clients (.info/connected stayed false), so presence/rooms/room
+  listeners never fired. Create Room actually succeeded server-side
+  over HTTPS, but room entry waited only for the socket listener, so
+  it silently returned to the form and left a stale active-session
+  flag ("Leave your current game first" with no game). Verified
+  server-side healthy: anonymous auth, presence PUT, rooms GET,
+  create-room and leave-room all 200 over HTTPS; live suite 24/24.
+- **REST fallback**: if the socket is not up within 8 s but HTTPS
+  works, the session polls presence/rooms/current room over HTTPS
+  and reports connected; presence writes go over HTTPS while the
+  socket is down. Socket recovery switches back automatically.
+- **No infinite Connecting**: auth/intents/REST reads time out; if
+  HTTPS also fails the state becomes failed with a banner Retry
+  button (i18n ×9, 528 keys) plus quiet auto re-probing.
+- **Create/join never silent**: room entry pulls the snapshot over
+  HTTPS immediately; failure shows the real error with the room
+  code. Stale current-game flag is cleared when no room exists.
+- Stale persisted anonymous users are replaced with a fresh
+  sign-in instead of failing every intent.
+
 ## [3.1.4] - 2026-12-12
 
 Small fix batch after the v3.1.3 re-test (6/6 PASS), not pushed yet.

@@ -38,6 +38,7 @@
 <div id="invite-banner" class="invite-banner" hidden></div>
 <div id="reconnect-banner" class="reconnect-banner" hidden>
   <span id="reconnect-banner-text" data-i18n="connectingNote">Connecting… online play needs a connection.</span>
+  <button id="btn-banner-retry" class="btn btn-primary btn-small" type="button" hidden><span data-i18n="retryConnection">Retry connection</span></button>
   <button id="btn-banner-offline" class="btn btn-ghost btn-small" type="button" hidden><span data-i18n="playOffline">Play offline</span></button>
 </div>
 <div id="update-banner" class="update-banner" hidden role="status">
@@ -379,7 +380,7 @@
     </div>
     </div><!-- /me panel -->
 
-    <p class="lobby-footer"><span data-i18n="noSignIn">No sign-in. Free to play.</span> · <span id="app-version" class="app-version">v3.1.4</span></p>
+    <p class="lobby-footer"><span data-i18n="noSignIn">No sign-in. Free to play.</span> · <span id="app-version" class="app-version">v3.1.5</span></p>
     <p class="lobby-footer lobby-links">
       <button id="btn-privacy" class="link-btn" type="button" data-i18n="privacy">Privacy</button> ·
       <button id="btn-fairplay" class="link-btn" type="button" data-i18n="fairPlay">Fair Play</button>
@@ -511,7 +512,7 @@
       <span id="auto-roll-chip-label" data-i18n="autoRollOffline">Auto-roll offline</span>
     </button>
     <!-- Dice aria-label/label/disabled are owned solely by UI.renderDice
-       from the same canRoll fact (v3.1.4); no data-i18n attrs here,
+       from the same canRoll fact (v3.1.5); no data-i18n attrs here,
        so a language switch can only stamp the neutral "Dice" (never
        "Roll the dice") onto it, and setLanguage re-renders the HUD.
        Initial state: disabled + neutral "Dice". -->
