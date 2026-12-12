@@ -38,6 +38,8 @@ const FINISHED_CLEANUP_MS = 30 * 60 * 1000;
 const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
 const CHAT_CAP = 30;
 const LOBBY_CHAT_CAP = 50;
+const LOBBY_CHAT_DEDUPE_MS = 10 * 60 * 1000; // identical text, same player
+const LOBBY_CHAT_MAX_AGE_MS = 24 * 60 * 60 * 1000; // retention
 // Milestone 1 (v2.1.0): idempotency + persistent reclaim throttling.
 const IDEMPOTENCY_TTL_MS = 10 * 60 * 1000;
 const IDEMPOTENCY_MAX_RECORDS = 32; // per room, oldest pruned first
@@ -2014,13 +2016,18 @@ function createService(opts) {
       text: filterProfanity(text), ts: t
     };
     await db.transact('lobbyChat', (raw) => {
-      const messages = isObj(raw) ? toArray(raw.messages) : [];
-      // Retried intent / second serverless instance: same sender+text
-      // inside the slow-mode window is one message, never two.
+      const all = isObj(raw) ? toArray(raw.messages) : [];
+      // Retention: last 50 AND max age 24h, pruned on every write
+      // (existing duplicate rows age out within a day).
+      const messages = all.filter((m) =>
+        m && t - toInt(m.ts, 0) <= LOBBY_CHAT_MAX_AGE_MS);
+      // Identical text from the same player within 10 minutes is one
+      // message, never two (retries, double-taps, repeated test runs
+      // under one profile). Compared post-filter, as stored.
       const dupe = messages.some((m) => m && (m.id === entry.id ||
         (m.pid === entry.pid && m.text === entry.text &&
-         Math.abs(toInt(m.ts, 0) - t) < 3000)));
-      if (dupe) return { messages };
+         t - toInt(m.ts, 0) < LOBBY_CHAT_DEDUPE_MS)));
+      if (dupe) return { messages: messages.slice(-LOBBY_CHAT_CAP) };
       return { messages: messages.concat([entry]).slice(-LOBBY_CHAT_CAP) };
     });
     return ok({});

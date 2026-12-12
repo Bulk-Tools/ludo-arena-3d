@@ -496,6 +496,182 @@ function makeWorld() {
   check(/var chatOpen = false;/.test(communityJs),
     'room chat starts collapsed at every size (never covers dice)');
 
+
+  // ---------------- round-2 play-test regression pack (v2.2.1) --------
+  const mainJs = fs.readFileSync(
+    path.join(__dirname, '..', 'js', 'main.js'), 'utf8');
+  const uiJs = fs.readFileSync(
+    path.join(__dirname, '..', 'js', 'ui.js'), 'utf8');
+  const boardJs = fs.readFileSync(
+    path.join(__dirname, '..', 'js', 'board3d.js'), 'utf8');
+  const swJs = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8');
+
+  // Item 1: chat collapsed in markup itself + reset on room/game entry
+  // + geometry that can never cover dice/Roll/Leave.
+  check(/id="chat-toggle"[^>]*aria-expanded="false"/.test(html) &&
+    /id="chat-body"[^>]*hidden/.test(html),
+    'R1: chat markup ships collapsed (no expanded flash)');
+  check(communityJs.includes('function resetChat()') &&
+    (mainJs.match(/resetChat\(\)/g) || []).length >= 2,
+    'R1: chat reset on new room and on game start');
+  check(css.includes('top: calc(118px') &&
+    css.includes('.chat-panel:has(#chat-body[hidden]) { width: auto; }'),
+    'R1: desktop chat below Leave, compact pill when collapsed');
+
+  // Item 2 functional: server dedupe 10min + retention 24h/50.
+  {
+    const w2 = makeWorld();
+    const p = await w2.service.claimProfile('uidL', { name: 'Lobby' });
+    const creds = { playerId: p.body.playerId, profileToken: p.body.profileToken };
+    await w2.db.put('lobbyChat', { messages: [
+      { id: 'old1', pid: 'x', name: 'Old', text: 'ancient',
+        ts: w2.clock.t - 25 * 3600 * 1000 },
+      { id: 'fresh1', pid: 'y', name: 'Fresh', text: 'recent',
+        ts: w2.clock.t - 3600 * 1000 }
+    ] });
+    let r = await w2.service.lobbyChat('uidL',
+      Object.assign({}, creds, { text: 'hello lobby' }));
+    check(r.status === 200, 'R2: lobby chat accepted');
+    w2.clock.t += 4000; // past slow mode, inside dedupe window
+    r = await w2.service.lobbyChat('uidL',
+      Object.assign({}, creds, { text: 'hello lobby' }));
+    check(r.status === 200, 'R2: identical repeat accepted quietly');
+    let lobby = await w2.db.get('lobbyChat');
+    check(lobby.messages.filter((m) => m.text === 'hello lobby').length === 1,
+      'R2: identical text same player deduped within 10 min');
+    check(!lobby.messages.some((m) => m.text === 'ancient') &&
+      lobby.messages.some((m) => m.text === 'recent'),
+      'R2: retention prunes >24h, keeps fresh');
+    w2.clock.t += 11 * 60 * 1000; // dedupe window passed
+    await w2.service.lobbyChat('uidL',
+      Object.assign({}, creds, { text: 'hello lobby' }));
+    lobby = await w2.db.get('lobbyChat');
+    check(lobby.messages.filter((m) => m.text === 'hello lobby').length === 2,
+      'R2: same text allowed again after 10 min');
+  }
+
+  // Items 2a/3 functional via community.js loaded with stubs.
+  {
+    global.window = {
+      I18n: require('../js/i18n.js'),
+      addEventListener() {}, location: { origin: 'x', pathname: '/' },
+      localStorage: { getItem: () => null, setItem() {} }
+    };
+    global.document = {
+      getElementById: () => null, querySelectorAll: () => [],
+      addEventListener() {},
+      createElement: () => ({ style: {}, classList: { add() {}, toggle() {} },
+        setAttribute() {}, appendChild() {} })
+    };
+    global.localStorage = global.window.localStorage;
+    delete require.cache[require.resolve('../js/community.js')];
+    require('../js/community.js');
+    const C = global.window.Community;
+    const fixture = {
+      z1: { name: 'LiveTestA', stats: { played: 0, won: 0 }, rating: 1000 },
+      z2: { name: 'LiveTestB', stats: { played: 0, won: 0 }, rating: 1000 },
+      pro: { name: 'Pro', stats: { played: 5, won: 3 }, rating: 1200,
+        weekly: { wins: 2 } },
+      mid: { name: 'Mid', stats: { played: 2, won: 0 }, rating: 900 }
+    };
+    for (const mode of ['wins', 'weekly', 'rating']) {
+      const rows = C.leaderboardRows(fixture, mode);
+      check(rows.length === 2 && rows.every((r) => r.stats.played > 0),
+        'R3: zero-game hidden on ' + mode + ' tab');
+    }
+    check(C.leaderboardRows(fixture, 'wins')[0].name === 'Pro',
+      'R3: leaderboard sorted by wins');
+    const dupes = [
+      { pid: '1', name: 'LiveTestA', text: 'hi', ts: 1 },
+      { pid: '2', name: 'LiveTestA', text: 'hi', ts: 2 },
+      { pid: '3', name: 'LiveTestA', text: 'hi', ts: 3 },
+      { pid: '3', name: 'LiveTestA', text: 'yo', ts: 4 },
+      { pid: '4', name: 'Other', text: 'hi', ts: 5 }
+    ];
+    check(C.dedupeChat(dupes, true).length === 3,
+      'R2: client collapses consecutive identical sender+text');
+    check(C.dedupeChat(dupes, false).length === 5,
+      'R2: room chat keeps legit repeats');
+  }
+
+  // Item 4: hardened hardcoded-string scan (prose literals in render
+  // code) + index.html text nodes must carry data-i18n.
+  {
+    const allow = ['Ludo Arena 3D'];
+    function proseHits(file) {
+      let src = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+      src = src.replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/(^|[^:])\/\/.*$/gm, '$1');
+      const hits = [];
+      const re = /'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)"|`((?:[^`\\]|\\.)*)`/g;
+      let m;
+      while ((m = re.exec(src))) {
+        const s = m[1] !== undefined ? m[1] : (m[2] !== undefined ? m[2] : m[3]);
+        if (!s || !/\s/.test(s.trim())) continue;
+        const clean = s.replace(/\$\{[^}]*\}/g, 'X');
+        if (/^[a-z0-9\-_ ]+$/.test(clean)) continue; // class/id lists
+        if (/^[A-Za-z0-9\-_./:]+$/.test(clean)) continue; // paths/keys
+        if (/^[#([]/.test(clean)) continue; // selectors/media queries
+        if (allow.includes(clean)) continue;
+        const words = clean.split(/\s+/)
+          .filter((w) => /[A-Za-z]{2,}/.test(w));
+        if (words.length < 2) continue;
+        const lineStart = src.lastIndexOf('\n', m.index) + 1;
+        const line = src.slice(lineStart, src.indexOf('\n', m.index));
+        if (/console\.|new Error|throw/.test(line)) continue;
+        hits.push(file + ': ' + clean);
+      }
+      return hits;
+    }
+    const hits = ['js/ui.js', 'js/community.js', 'js/main.js']
+      .reduce((acc, f) => acc.concat(proseHits(f)), []);
+    if (hits.length) console.error('hardcoded prose: ' + hits.join(' | '));
+    check(hits.length === 0,
+      'R4: no hardcoded prose strings in ui/community/main');
+    const noScript = html.replace(/<script[\s\S]*?<\/script>/g, '');
+    const textRe = /<([^>]+)>([^<]+)</g;
+    let tm; const bare = [];
+    while ((tm = textRe.exec(noScript))) {
+      const text = tm[2].trim();
+      if (!/[A-Za-z]{2,}/.test(text)) continue;
+      if (tm[1].includes('data-i18n')) continue;
+      if (['Ludo Arena', 'WhatsApp'].includes(text)) continue;
+      bare.push(text);
+    }
+    if (bare.length) console.error('bare html text: ' + bare.join(' | '));
+    check(bare.length === 0, 'R4: every index.html text node is data-i18n');
+    check(mainJs.includes('window.Community.refreshLanguage') &&
+      mainJs.includes('UI.setColorPicker(selectedSeat)') &&
+      mainJs.includes('UI.renderOnline(undefined)'),
+      'R4: language change re-renders all panels');
+  }
+
+  // Item 5: constant highlight, no off phase.
+  check(boardJs.includes('emissiveIntensity = active ? 0.9 : 0') &&
+    boardJs.includes('depthTest: false') &&
+    boardJs.includes('0xffffff') && boardJs.includes('0x63e6ff') &&
+    !boardJs.includes('ring.material.opacity'),
+    'R5: constant white/cyan double ring + emissive floor');
+  // Item 6: footer stacking + banners click-through.
+  check(css.includes('.invite-banner, .reconnect-banner { pointer-events: none; }') &&
+    /\.lobby-links \.link-btn \{[^}]*z-index: 5/.test(css),
+    'R6: footer links above overlays, banners click-through');
+  // Item 7: toast clear on turn change.
+  check(uiJs.includes('function clearToasts()') &&
+    mainJs.includes('UI.clearToasts()'),
+    'R7: toasts cleared on turn change');
+  // Item 8: tap priority + forgiving window, cancel is not a tap.
+  check(boardJs.includes('const glowingHit') &&
+    boardJs.includes('bestDist = 0.16') &&
+    boardJs.includes('performance.now() - downInfo.t < 800') &&
+    boardJs.includes("addEventListener('pointercancel'"),
+    'R8: glowing piece wins raycast, nearest fallback, 800ms tap');
+  // Root cause guard: SW network-first so fixes take effect live.
+  check(swJs.includes("ludo-arena-v2.2.1") &&
+    swJs.indexOf('fetch(event.request)') <
+      swJs.indexOf('caches.match(event.request)'),
+    'R0: service worker network-first, cache v2.2.1');
+
   console.log('features: ' + (checks - failures) + '/' + checks + ' checks passed');
   if (failures > 0) process.exit(1);
 })().catch((err) => {

@@ -284,6 +284,8 @@ function processStateSync(room) {
 
   const diceIsNew = !!state.dice && state.dice.seq !== lastSeen.diceSeq;
   const moveAdvanced = moveSeq > lastSeen.moveSeq;
+  // A new turn begins: yesterday's toast (time-up etc.) dies now.
+  if (moveAdvanced && UI.clearToasts) UI.clearToasts();
   const moveJump = moveSeq - lastSeen.moveSeq;
   if (!diceIsNew && !moveAdvanced) return;
 
@@ -301,12 +303,12 @@ function processStateSync(room) {
     const seat = state.lastMove.seat;
     if (state.lastMove.forfeit) {
       UI.toast(seat === mySeat()
-        ? 'Three 6s — your turn is forfeited'
-        : UI.seatName(seat) + ' rolled three 6s — turn forfeited');
+        ? t('threeSixesYou')
+        : t('threeSixes', { color: UI.seatName(seat) }), undefined, 2200);
     } else {
       UI.toast(seat === mySeat()
         ? t('timeUpAutoYou')
-        : UI.seatName(seat) + ' ran out of time — auto-moved');
+        : t('ranOutAuto', { color: UI.seatName(seat) }), undefined, 2200);
     }
   }
 
@@ -459,7 +461,7 @@ function computeTurn() {
     banner = state.winner != null
       ? t('wins', { name: UI.seatName(state.winner) }) : t('gameOver');
   } else if (isMyTurn) {
-    if (rulesFailed) banner = 'Resyncing…';
+    if (rulesFailed) banner = t('resyncing');
     else if (!state.dice) banner = t('yourTurn');
     else if (animBacklog > 0 || legal.length > 0) {
       // Always state the next action, even mid-animation (play-test G).
@@ -628,9 +630,11 @@ function maybeShowWinner() {
         onRematch: () => { doRematch(canRematch); },
         onLobby: () => { leaveGame(); },
         onShare: () => {
-          const text = '🏆 ' + (seatData && seatData.name ? seatData.name : UI.seatName(winner)) +
-            ' won at Ludo Arena 3D in ' + moves + ' moves! Play free: ' +
-            window.location.origin + window.location.pathname;
+          const text = t('shareWinText', {
+            name: seatData && seatData.name ? seatData.name : UI.seatName(winner),
+            n: moves,
+            url: window.location.origin + window.location.pathname
+          });
           if (navigator.share) {
             navigator.share({ title: 'Ludo Arena 3D', text }).catch(() => {});
           } else {
@@ -653,7 +657,7 @@ async function doRematch(canRematch) {
   try {
     const ok = await activeSession.rematch();
     if (ok === false) {
-      UI.toast(friendlyError(activeSession, 'Rematch did not go through — try again'), 'error');
+      UI.toast(friendlyError(activeSession, t('rematchTryAgain')), 'error');
       return;
     }
     // Vs-computer rematches go straight back into a game.
@@ -745,7 +749,7 @@ async function startOnlineGameInner() {
   try {
     const ok = await activeSession.startGame();
     if (ok === false) {
-      UI.toast(friendlyError(activeSession, 'The game could not start yet'), 'error');
+      UI.toast(friendlyError(activeSession, t('gameStartTryAgain')), 'error');
     }
   } catch (e) {
     UI.toast(t('gameStartFailed'), 'error');
@@ -789,7 +793,12 @@ function handleRoom(room, role, kind) {
   }
 
   const isNewRoom = room.id !== currentRoomId;
-  if (isNewRoom) resetRoomTracking();
+  if (isNewRoom) {
+    resetRoomTracking();
+    if (window.Community && window.Community.resetChat) {
+      window.Community.resetChat();
+    }
+  }
   currentRoom = room;
   currentRoomId = room.id;
   currentRole = role ||
@@ -804,7 +813,7 @@ function handleRoom(room, role, kind) {
   const waShare = document.getElementById('btn-share-whatsapp');
   if (waShare) {
     waShare.href = 'https://wa.me/?text=' + encodeURIComponent(
-      'Join my Ludo Arena 3D room: ' + inviteUrl(room.id));
+      t('inviteShareText', { url: inviteUrl(room.id) }));
   }
   const announcer = document.getElementById('sr-announcer');
   if (announcer) {
@@ -839,7 +848,13 @@ function handleRoom(room, role, kind) {
   }
 
   // playing | finished
-  if (prevStatus === 'waiting') sound('start');
+  if (prevStatus === 'waiting') {
+    sound('start');
+    // Game start: chat collapsed so dice/Roll are never covered.
+    if (window.Community && window.Community.resetChat) {
+      window.Community.resetChat();
+    }
+  }
   prevStatus = room.status;
   UI.showScreen('hud');
   setAmbient(true);
@@ -908,7 +923,7 @@ async function doRoll() {
   try {
     const ok = await activeSession.roll();
     if (ok === false) {
-      UI.toast(friendlyError(activeSession, 'That roll did not go through — try again'));
+      UI.toast(friendlyError(activeSession, t('rollTryAgain')));
     }
   } catch (e) {
     UI.toast(t('rollFailed'), 'error');
@@ -930,7 +945,7 @@ async function onPieceTap(seat, piece) {
   try {
     const ok = await activeSession.move(piece);
     if (ok === false) {
-      UI.toast(friendlyError(activeSession, 'That move is not allowed'));
+      UI.toast(friendlyError(activeSession, t('moveNotAllowed')));
       updateTurnUi();
     }
   } catch (e) {
@@ -961,7 +976,7 @@ function ensureName(after) {
 
 function onNameSubmit(value) {
   if (!isValidName(value)) {
-    UI.setNameError('Please enter a name of 2–16 characters.');
+    UI.setNameError(t('nameLength'));
     return;
   }
   setNameEverywhere(value);
@@ -987,8 +1002,8 @@ const lobbyRoomHandlers = {
 
 const BUSY_BUTTONS = [
   ['btn-quick', t('findingGame')],
-  ['btn-create', 'Creating…'],
-  ['btn-vs-computer', 'Starting…']
+  ['btn-create', t('creating')],
+  ['btn-vs-computer', t('starting')]
 ];
 
 function setLobbyBusy(busy) {
@@ -1060,7 +1075,7 @@ async function enterOnlineRoom(action, failureMessage) {
 
 function quickMatch() {
   if (!ensureName(quickMatch)) return;
-  enterOnlineRoom((s) => s.quickMatch(), 'Quick Match could not find a game — try again');
+  enterOnlineRoom((s) => s.quickMatch(), t('quickMatchFailed'));
 }
 
 function readRoomOptions() {
@@ -1141,7 +1156,7 @@ async function playVsComputer() {
         botDifficulty: (document.getElementById('vs-bot-level') || {}).value || 'normal'
       };
       if (selectedSeat === 0) {
-        await localSession.createRoom('Vs Computer', vsOptions);
+        await localSession.createRoom(t('vsComputer'), vsOptions);
       } else {
         // createRoom always seats the host at Red (0). To honour the colour
         // picker, a throwaway setup host fills every seat except the chosen
@@ -1149,9 +1164,9 @@ async function playVsComputer() {
         // host migrates to us and Red becomes a bot like the rest.
         setupSession = window.LocalTransport.createLocalTransportOn(transport, {
           uid: myUid + '-setup',
-          name: 'Computer'
+          name: t('computerName')
         });
-        const roomId = await setupSession.createRoom('Vs Computer', vsOptions);
+        const roomId = await setupSession.createRoom(t('vsComputer'), vsOptions);
         for (let seat = 1; seat < 4; seat++) {
           if (seat !== selectedSeat) await setupSession.addBot(seat);
         }
@@ -1218,7 +1233,7 @@ function createOnlineSession() {
   try {
     onlineSession = window.OnlineTransport.createOnlineTransport({
       config: window.FIREBASE_CONFIG,
-      name: isValidName(myName) ? myName : 'Player',
+      name: isValidName(myName) ? myName : t('player'),
       rules: window.LudoRules,
       bot: window.LudoBot
     });
@@ -1237,19 +1252,19 @@ function createOnlineSession() {
     if (typeof onlineSession.onConnectionState === 'function') {
       // Lifecycle states: connecting / reconnecting / recovering /
       // failed / connected — surfaced on the existing banner + pill.
-      const stateText = {
+      const stateText = () => ({
         connecting: t('connectingNote'),
         reconnecting: t('reconnectingNote'),
         recovering: t('backOnlineResync'),
         failed: t('onlineFailedVsWorks')
-      };
+      });
       onlineSession.onConnectionState((state) => {
         const pill = document.getElementById('online-pill');
         const label = document.getElementById('online-count');
         const banner = document.getElementById('reconnect-banner');
         if (banner) {
           banner.hidden = state === 'connected';
-          if (stateText[state]) banner.textContent = stateText[state];
+          if (stateText()[state]) banner.textContent = stateText()[state];
         }
         if (!pill || !label) return;
         if (state === 'connected') {
@@ -1258,7 +1273,7 @@ function createOnlineSession() {
           UI.renderOnline(onlineSession.onlineCount());
         } else {
           pill.classList.add('is-offline');
-          pill.setAttribute('aria-label', stateText[state] || 'Connecting');
+          pill.setAttribute('aria-label', stateText()[state] || t('connectingShort'));
           label.textContent = t('connecting');
         }
       });
@@ -1461,17 +1476,22 @@ function setLanguage(code) {
   // (play-test B: leaderboard add/report, rooms, featured, profile).
   UI.renderRooms(lobbyRooms, lobbyRoomHandlers);
   renderLocalStats();
-  if (onlineSession && typeof onlineSession.onlineCount === 'function') {
-    UI.renderOnline(onlineSession.onlineCount());
-  }
+  UI.renderOnline(undefined); // keeps last count, new language word
+  UI.renderNameButton(myName);
+  UI.renderSoundButton(muted);
+  UI.setColorPicker(selectedSeat);
   if (window.Community && window.Community.refreshLanguage) {
     window.Community.refreshLanguage(lobbyRooms);
   }
   if (currentRoom) {
     UI.renderLog(currentRoom.log || []);
+    if (currentRoom.status === 'waiting') {
+      UI.renderRoom(currentRoom, currentRole, activeUid(), roomHandlers());
+    }
     renderHudState();
     if (window.Community) {
       window.Community.renderRoomChat(currentRoom, currentRole);
+      window.Community.updateRejoinPanel(currentRoom);
     }
   }
 }
@@ -1479,7 +1499,7 @@ function wireCommunity() {
   if (!window.Community) return;
   const hooks = window.Community.hooks;
   hooks.getSession = () => onlineSession;
-  hooks.getName = () => (isValidName(myName) ? myName : 'Player');
+  hooks.getName = () => (isValidName(myName) ? myName : t('player'));
   hooks.toast = (msg, type) => UI.toast(msg, type);
   hooks.onJoinRoom = (roomId) => joinOnlineRoom(roomId, false);
   hooks.onWatchRoom = (roomId) => joinOnlineRoom(roomId, true);
@@ -1494,7 +1514,7 @@ function wireCommunity() {
     if (activeKind === 'online') {
       const body = Object.assign({ roomId: currentRoom.id }, payload);
       const res = await onlineSession.intent('chat', body);
-      if (!res) UI.toast(friendlyError(onlineSession, 'Message failed'), 'error');
+      if (!res) UI.toast(friendlyError(onlineSession, t('messageFailed')), 'error');
       return !!res;
     }
     return activeSession.chat(payload);
@@ -1527,7 +1547,7 @@ function boot() {
   }
   wireCommunity();
   initBoard();
-  loadingProgress(55, 'Connecting…');
+  loadingProgress(55, t('connectingShort') + '…');
   UI.renderSoundButton(muted);
   UI.renderNameButton(myName);
   UI.showScreen('lobby');

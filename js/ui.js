@@ -96,15 +96,16 @@
       parts.push(t('piecesSummary', { n: options.piecesPerPlayer }));
     }
     if (options.turnSeconds && options.turnSeconds !== 30) {
-      parts.push(options.turnSeconds + 's turns');
+      parts.push(t('turnsSummary', { n: options.turnSeconds }));
     }
     if (options.botDifficulty && options.botDifficulty !== 'normal') {
-      parts.push(options.botDifficulty + ' bots');
+      var lvl = { easy: 'easy', hard: 'hard' }[options.botDifficulty];
+      parts.push(t('botsSummary', { level: lvl ? t(lvl) : options.botDifficulty }));
     }
-    if (options.exactFinish === false) parts.push('bounce finish');
-    if (options.captureBonus === false) parts.push('no capture bonus');
-    if (options.sixBonus === false) parts.push('no 6 bonus');
-    if (options.private) parts.push('private');
+    if (options.exactFinish === false) parts.push(t('bounceFinish'));
+    if (options.captureBonus === false) parts.push(t('noCaptureBonus'));
+    if (options.sixBonus === false) parts.push(t('noSixBonus'));
+    if (options.private) parts.push(t('privateShort'));
     return parts.join(' · ');
   }
   function seatColor(seat) {
@@ -113,9 +114,14 @@
 
   /* ---------------- Toasts ---------------- */
 
-  function toast(message, type) {
+  var toastTimers = [];
+  function toast(message, type, durationMs) {
     var wrap = $('#toast-wrap');
     if (!wrap || !message) return;
+    // Replace an identical toast instead of stacking duplicates.
+    $all('.toast', wrap).forEach(function (n) {
+      if (n.textContent === message) n.parentNode.removeChild(n);
+    });
     // Keep at most 3 toasts on screen.
     while (wrap.children.length >= 3) wrap.removeChild(wrap.firstChild);
     var node = el('div', {
@@ -124,12 +130,21 @@
       attrs: { role: 'status' }
     });
     wrap.appendChild(node);
-    window.setTimeout(function () {
+    var timer = window.setTimeout(function () {
       node.classList.add('is-leaving');
       window.setTimeout(function () {
         if (node.parentNode) node.parentNode.removeChild(node);
       }, 340);
-    }, 3400);
+    }, durationMs || 3400);
+    toastTimers.push(timer);
+  }
+  // Turn-scoped toasts (time-up etc.) must not linger into the next
+  // turn (play-test round 2, item 7): main.js clears on turn change.
+  function clearToasts() {
+    toastTimers.forEach(function (timer) { window.clearTimeout(timer); });
+    toastTimers = [];
+    var wrap = $('#toast-wrap');
+    if (wrap) clear(wrap);
   }
 
   /* ---------------- Screens ---------------- */
@@ -155,10 +170,13 @@
 
   /* ---------------- Top bar ---------------- */
 
+  var lastOnlineCount = null;
   function renderOnline(count) {
     var pill = $('#online-pill');
     var label = $('#online-count');
     if (!pill || !label) return;
+    if (count === undefined) count = lastOnlineCount;
+    else lastOnlineCount = count;
     if (count == null || !isFinite(count)) {
       // No presence snapshot yet: placeholder, not a false 0/Offline.
       pill.classList.remove('is-offline');
@@ -190,7 +208,7 @@
     $all('.online-action').forEach(function (btn) {
       btn.disabled = !available;
     });
-    if (!available) renderOnline(null);
+    if (!available) { lastOnlineCount = null; renderOnline(null); }
   }
 
   /* ---------------- Lobby rooms ---------------- */
@@ -226,7 +244,8 @@
     clear(list);
     if (count) {
       count.textContent = rooms.length
-        ? rooms.length + (rooms.length === 1 ? ' room' : ' rooms')
+        ? (rooms.length === 1 ? t('roomCountOne')
+           : t('roomCountMany', { n: rooms.length }))
         : '';
     }
     if (empty) empty.hidden = rooms.length > 0;
@@ -249,7 +268,7 @@
       var host = hostName(room);
       if (host) metaParts.push(t('hostIs', { name: host }));
       if (room.spectatorCount) {
-        metaParts.push(room.spectatorCount + ' watching');
+        metaParts.push(t('spectatorsCount', { n: room.spectatorCount }));
       }
 
       var joinBtn = el('button', {
@@ -362,8 +381,8 @@
             class: 'seat-name' + (!seatData ? ' is-empty-name' : ''),
             text: seatData
               ? ((flagEmoji(seatData.flag) ? flagEmoji(seatData.flag) + ' ' : '') +
-                 (seatData.name || 'Player') +
-                 (seatData.level ? '  ·  Lv ' + seatData.level : '') +
+                 (seatData.name || t('player')) +
+                 (seatData.level ? '  ·  ' + t('levelShort', { n: seatData.level }) : '') +
                  (seatData.rating ? '  ·  ' + seatData.rating : ''))
               : t('emptySeat')
           })
@@ -384,7 +403,7 @@
     if (spec) {
       var n = room.spectatorCount || 0;
       spec.textContent = n > 0
-        ? n + (n === 1 ? ' spectator watching' : ' spectators watching')
+        ? t('spectatorsCount', { n: n })
         : t('noSpectators');
     }
 
@@ -471,8 +490,9 @@
     btn.classList.toggle('is-stale', !!stale && value != null);
     btn.classList.toggle('can-roll', !!canRoll);
     btn.disabled = !canRoll;
-    btn.setAttribute('aria-label', canRoll ? 'Roll the dice' : 'Dice' + (value ? ', rolled ' + value : ''));
-    if (labelEl) labelEl.textContent = label || (canRoll ? 'Roll' : 'Dice');
+    btn.setAttribute('aria-label', canRoll ? t('rollDiceAria')
+      : (value ? t('diceRolledAria', { n: value }) : t('diceAria')));
+    if (labelEl) labelEl.textContent = label || (canRoll ? t('roll') : t('diceAria'));
   }
 
   // fraction: 1 = full time left, 0 = expired. null hides the timer.
@@ -494,7 +514,7 @@
       var show = fraction != null && secondsLeft != null;
       seconds.classList.toggle('is-active', show);
       seconds.classList.toggle('is-urgent', show && urgent);
-      seconds.textContent = show ? Math.max(0, secondsLeft) + 's' : '';
+      seconds.textContent = show ? t('seconds', { n: Math.max(0, secondsLeft) }) : '';
     }
     $all('.card-timer-fill').forEach(function (fill) {
       var f2 = fraction == null ? 0 : Math.max(0, Math.min(1, fraction));
@@ -534,12 +554,12 @@
         class: 'home-count', text: t('homeCount', { done: done, total: totalPieces })
       })];
       if (seatData && seatData.level) {
-        subChildren.push(el('span', { class: 'tag tag-level', text: 'Lv ' + seatData.level }));
+        subChildren.push(el('span', { class: 'tag tag-level', text: t('levelShort', { n: seatData.level }) }));
       }
       if (seatData && seatData.bot) subChildren.push(el('span', { class: 'tag tag-bot', text: t('bot') }));
       if (isMe) subChildren.push(el('span', { class: 'tag tag-you', text: t('you') }));
       if (isTurn && !uiState.myTurn) {
-        subChildren.push(el('span', { class: 'thinking', attrs: { 'aria-label': 'thinking' } }, [
+        subChildren.push(el('span', { class: 'thinking', attrs: { 'aria-label': t('thinking') } }, [
           el('i'), el('i'), el('i')
         ]));
       }
@@ -611,13 +631,13 @@
 
   function defaultBanner(room, role, uiState) {
     if (room.status === 'finished') return t('gameOver');
-    if (room.status !== 'playing' || !room.state) return 'Waiting…';
+    if (room.status !== 'playing' || !room.state) return t('waiting') + '…';
     if (uiState.myTurn) {
       return uiState.canMovePieces ? t('tapPiece') : t('yourTurn');
     }
     var seatData = room.seats && room.seats[room.state.turn];
     var who = seatData && seatData.name ? seatData.name : seatName(room.state.turn);
-    return who + ' is playing';
+    return t('isPlaying', { name: who });
   }
 
   function renderLog(lines) {
@@ -648,7 +668,7 @@
     if (!overlay) return;
     var title = $('#winner-title');
     if (title) {
-      title.textContent = seatName(info.seat).toUpperCase() + ' WINS';
+      title.textContent = t('redWins', { color: seatName(info.seat) }).toUpperCase();
       title.style.color = seatColor(info.seat);
     }
     var name = $('#winner-name');
@@ -668,11 +688,13 @@
         var secs = info.durationSec % 60;
         parts.push(mins > 0 ? mins + 'm ' + secs + 's' : secs + 's');
       }
-      if (info.captures != null) parts.push(info.captures + ' captures');
-      if (info.sixes != null) parts.push(info.sixes + ' sixes');
+      if (info.captures != null) parts.push(t('capturesCount', { n: info.captures }));
+      if (info.sixes != null) parts.push(t('sixesCount', { n: info.sixes }));
       if (info.xpGain != null) parts.push('+' + info.xpGain + ' XP');
       if (info.ratingDelta != null) {
-        parts.push((info.ratingDelta >= 0 ? '+' : '') + info.ratingDelta + ' rating');
+        parts.push(t('ratingDelta', {
+          delta: (info.ratingDelta >= 0 ? '+' : '') + info.ratingDelta
+        }));
       }
       if (info.achievements && info.achievements.length) {
         parts.push(t('badgeEarned', { badges: info.achievements.join(', ') }));
@@ -816,6 +838,7 @@
     flagEmoji: flagEmoji,
     optionsSummary: optionsSummary,
     toast: toast,
+    clearToasts: clearToasts,
     showScreen: showScreen,
     currentScreen: currentScreen,
     renderOnline: renderOnline,

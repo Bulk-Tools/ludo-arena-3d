@@ -4,6 +4,67 @@ All notable changes to Ludo Arena 3D are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.2.1] - 2026-12-12
+
+Fix pack from browser play-test round 2 of live v2.2.0 (several
+Milestone 2 fixes appeared not to take effect live). Root cause of
+the pattern: the service worker was cache-first, so returning
+browsers were served the old shell on first load after deploy.
+
+### Fixed
+- Service worker is now network-first for the shell (cache fallback
+  offline, `/api` still never cached); cache `ludo-arena-v2.2.1`.
+  Shipped fixes now take effect on the first load after deploy.
+- Room chat: markup itself ships collapsed (`hidden` +
+  `aria-expanded="false"`), state re-synced on every render, and
+  force-collapsed on entering a room and at game start. Desktop
+  panel moved top-right below Leave with capped height, so expanded
+  chat can never cover the dice, Roll or Leave; collapsed pill is
+  compact at every size. Phones keep the bottom-sheet above dice.
+- Lobby chat duplicates fixed at every layer: server dedupes
+  identical text from the same player within 10 minutes; retention
+  is last 50 AND max age 24 h (pruned on write, existing duplicates
+  age out); client collapses consecutive identical sender+text when
+  rendering the lobby; live test sends a unique timestamped message
+  per run and asserts dedupe + retention.
+- Leaderboard: zero-game profiles hidden from all tabs with no
+  exceptions (own-row exception removed); pure `leaderboardRows`
+  exported and fixture-tested. Own stats remain in the profile card.
+- i18n exhaustive pass: +71 keys × 9 languages (314 keys each).
+  Every user-facing string in `index.html`, `js/ui.js`,
+  `js/community.js`, `js/main.js` now routes through `t()`,
+  including aria-labels/titles/placeholders (`data-i18n-aria` /
+  `data-i18n-title`), options summary, rooms/spectator counts,
+  dice labels, winner stats, achievements, avatar names, report
+  reasons, share texts and error fallbacks. Language change
+  re-renders all panels (profile/friends/leaderboard/live rooms/
+  featured/colour picker/online count/room/winner), with a
+  generation guard so async friend rows cannot overwrite in the
+  old language. Hardened scan test: prose literals in render code
+  and bare HTML text nodes now fail the suite.
+- Movable highlight: constant white inner + cyan outer double ring
+  (depth-test off, so base sockets cannot hide it) and emissive
+  floor 0.9 — no pulse, no off phase, distinct from seat colours,
+  visible in base and on track.
+- Footer Privacy/Fair Play links: own stacking context, 44 px tap
+  height; invite/reconnect banners are click-through except their
+  buttons, so nothing can cover the footer links.
+- Turn toasts (time-up/three-6s) live 2.2 s and are cleared the
+  moment the turn changes; identical toasts replace, never stack.
+- Piece tapping: a non-movable piece's proxy no longer swallows a
+  tap aimed at a glowing piece (glowing hit wins, then
+  nearest-highlighted fallback within a wider radius); proxy
+  enlarged, tap window 800 ms, drag threshold 12 px,
+  `pointercancel` is no longer treated as a tap.
+
+### Tests
+- `test:all` green; features 147/147 (22 new round-2 regression
+  checks: functional server dedupe/retention, leaderboard fixture
+  on all tabs, client collapse, hardened i18n scan, static
+  geometry/highlight/footer/toast/tap/SW guards), fuzz statics
+  updated to the new geometry. Browser verification after push
+  still required per the standing feedback loop.
+
 ## [2.2.0] - 2026-12-12
 
 Milestone 2 (shared core hardening) of the 3.0 programme, plus the

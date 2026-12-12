@@ -269,21 +269,23 @@ const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
   const boardJs = read('js/board3d.js');
   check(/var chatOpen = false;/.test(communityJs),
     'A: room chat starts collapsed at every size');
-  check(css.includes('bottom: calc(152px'),
-    'A: chat panel anchored above dice');
+  check(css.includes('top: calc(118px') &&
+    css.includes('max-height: calc(100dvh - 118px - 150px)'),
+    'A: desktop chat top-right below Leave, capped above dice zone');
   check(communityJs.includes('dedupeChat'), 'C: chat dedupe present');
-  check(communityJs.includes("stats.played) || 0) > 0"),
+  check(communityJs.includes('Number(p.stats.played) > 0'),
     'D: zero-game profiles hidden from leaderboard');
   check(boardJs.includes('0x63e6ff') && !boardJs.includes('emissive: 0xffb300'),
     'E: highlight is white-cyan, not gold');
-  check(boardJs.includes('CylinderGeometry(0.64'),
+  check(boardJs.includes('CylinderGeometry(0.78'),
     'F: enlarged piece hit proxy');
-  check(boardJs.includes('bestDist = 0.11'),
+  check(boardJs.includes('bestDist = 0.16'),
     'F: nearest-highlighted-piece tap fallback');
   check(boardJs.includes('DiceOrientation.quaternionFor'),
     'H: board uses tested dice orientation');
-  check(css.includes('.lobby-footer.lobby-links { pointer-events: auto; }'),
-    'K: footer links clickable');
+  check(css.includes('.lobby-footer.lobby-links') &&
+    css.includes('.invite-banner, .reconnect-banner { pointer-events: none; }'),
+    'K: footer links clickable, banners never block');
   check(mainJs.includes("t('youRolled', { n: state.dice.value }) + ' — ' + t('tapPiece')"),
     'G: banner always states next action');
 

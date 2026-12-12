@@ -124,16 +124,27 @@ async function main() {
     const dmDirect = await fetch(DB_URL + '/dms.json?auth=' + B.token);
     check(dmDirect.status === 401, 'DMs node not publicly readable');
 
-    // Lobby chat.
+    // Lobby chat: unique text per run so repeated live tests never
+    // stack identical rows (round-2 item 2), then assert server
+    // dedupe of an identical repeat from the same player.
+    const lobbyText = 'Assalamu alaikum! Live test ' + Date.now() + '.';
     r = await intent(A, 'lobby-chat', {
       playerId: profA.playerId, profileToken: profA.profileToken,
-      text: 'Assalamu alaikum! Live test of the new lobby chat.'
+      text: lobbyText
     });
     check(r.status === 200, 'lobby chat accepted live');
+    await sleep(3200); // pass slow mode, still inside dedupe window
+    r = await intent(A, 'lobby-chat', {
+      playerId: profA.playerId, profileToken: profA.profileToken,
+      text: lobbyText
+    });
+    check(r.status === 200, 'lobby chat repeat accepted (deduped)');
     const lobby = await (await fetch(DB_URL + '/lobbyChat.json')).json();
     const msgs = (lobby && lobby.messages) || [];
-    check(msgs.some((m) => m.text && m.text.includes('Live test')),
-      'lobby chat message visible in public node');
+    check(msgs.filter((m) => m.text === lobbyText).length === 1,
+      'lobby chat message stored exactly once (dedupe)');
+    check(msgs.every((m) => Date.now() - (m.ts || 0) <= 24 * 3600 * 1000 + 60000),
+      'lobby chat retention: nothing older than 24h');
 
     // Room with options + private; rejoin secrets issued once.
     r = await intent(A, 'create-room', {

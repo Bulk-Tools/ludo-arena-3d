@@ -113,7 +113,9 @@ Mobile · Performance · Process/Loop · Deferred/Cancelled
 - **Where:** 9 languages (en/ur/hi/ar/bn/id/es/pt/fr) + RTL, PWA
   offline vs-computer, colour-blind symbols ★●▲◆, accessibility
   options, privacy/fair-play pages. Full-string i18n coverage
-  completed in v2.2.0 fix pack (item B).
+  completed in v2.2.0 fix pack (item B); round-2 play-test found
+  it partial live — exhaustive re-audit + hardened scan test in
+  v2.2.1 (in progress, not live until push + browser re-test).
 
 ### 9. Maximum community / multiplayer features
 - **Date:** 12 Dec 2026 · **Category:** Community/Chat
@@ -141,7 +143,9 @@ Mobile · Performance · Process/Loop · Deferred/Cancelled
   feature of the game, find any problem and fix it, keep in the
   feedback loop until everything is perfect.
 - **Status:** in progress (standing rule; the v2.2.0 fix pack A–N
-  came from exactly this loop on v2.1.0).
+  came from exactly this loop on v2.1.0, and the v2.2.1 pack from
+  round 2 on v2.2.0 — root cause: cache-first service worker
+  served the stale shell after deploy; now network-first).
 
 ### 12. Playable on phone and PC
 - **Date:** 12 Dec 2026 · **Category:** Mobile, UI/UX
@@ -158,7 +162,8 @@ Mobile · Performance · Process/Loop · Deferred/Cancelled
   correct order.
 - **Status:** in progress — Milestones 0–10 to v3.0, one at a time,
   `main` deployable after each. M0 + M1 done/live (v2.1.0); M2
-  (shared core hardening + fix pack) = v2.2.0.
+  (shared core hardening + fix pack) = v2.2.0; v2.2.1 = round-2
+  fix pack (in progress, awaiting push + live re-test).
 - **Where:** `docs/BASELINE-3.0.md`, `docs/ROADMAP-3.0.md`.
 
 ### 14. Menu-first UI + smoothness top priority
@@ -196,8 +201,10 @@ Mobile · Performance · Process/Loop · Deferred/Cancelled
   vs a spectator tag, so everyone knows who is playing and who is
   replying.
 - **Status:** in progress — mobile game-primary fixes + server-
-  derived role tags in v2.2.0 fix pack; full mobile-first redesign
-  in Milestone 3.
+  derived role tags in v2.2.0 fix pack; chat collapsed-by-default
+  hardened in v2.2.1 (markup ships collapsed, reset on room/game
+  entry, panel clear of dice/Roll/Leave); full mobile-first
+  redesign in Milestone 3.
 - **Where:** `css/style.css` (chat collapsed/bottom-sheet, Play
   first), `api/_lib/game-service.js` chat `role`/`host` fields,
   `js/community.js` tag rendering. Root cause of "chat first":

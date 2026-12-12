@@ -17,13 +17,18 @@
   };
   var FLAGS = ['', 'PK', 'IN', 'BD', 'ID', 'EG', 'SA', 'AE', 'GB', 'US',
     'ES', 'PT', 'FR', 'BR', 'MX', 'NG', 'KE', 'PH', 'MY', 'TR', 'DE', 'IT'];
-  var ACH_LABELS = {
-    'first-win': 'First Win', 'wins-10': '10 Wins', 'wins-50': '50 Wins',
-    'games-10': '10 Games', 'games-50': '50 Games',
-    'captures-100': '100 Captures', 'captures-500': '500 Captures',
-    'sixes-100': '100 Sixes', 'streak-3': '3-Day Streak',
-    'streak-7': '7-Day Streak', 'rating-1100': 'Rating 1100',
-    'rating-1300': 'Rating 1300'
+  var ACH_KEYS = {
+    'first-win': 'achFirstWin', 'wins-10': 'achWins10', 'wins-50': 'achWins50',
+    'games-10': 'achGames10', 'games-50': 'achGames50',
+    'captures-100': 'achCaptures100', 'captures-500': 'achCaptures500',
+    'sixes-100': 'achSixes100', 'streak-3': 'achStreak3',
+    'streak-7': 'achStreak7', 'rating-1100': 'achRating1100',
+    'rating-1300': 'achRating1300'
+  };
+  var AVATAR_KEYS = {
+    star: 'avatarStar', moon: 'avatarMoon', sun: 'avatarSun',
+    bolt: 'avatarBolt', gem: 'avatarGem', crown: 'avatarCrown',
+    leaf: 'avatarLeaf', wave: 'avatarWave'
   };
 
   var hooks = {}; // set by main.js: getSession, getName, toast, onJoinRoom,
@@ -200,7 +205,7 @@
         showCode.addEventListener('click', function () {
           codeLine.hidden = false;
           codeLine.textContent = profileCreds.playerId + ':' + profileCreds.profileToken +
-            ' — keep private. Anyone with this code can use your profile.';
+            ' — ' + t('keepPrivateCode');
         });
         body.appendChild(showCode);
         body.appendChild(codeLine);
@@ -268,7 +273,7 @@
   async function restoreProfile(playerId, token) {
     var s = session();
     if (!s) return;
-    var name = hooks.getName ? hooks.getName() : 'Player';
+    var name = hooks.getName ? hooks.getName() : t('player');
     var res = await s.intent('claim-profile', {
       playerId: playerId, profileToken: token, name: name
     });
@@ -288,7 +293,7 @@
     var s = session();
     if (!s || !profileCreds) return;
     var body = credsBody({
-      name: fields.name || (hooks.getName ? hooks.getName() : 'Player'),
+      name: fields.name || (hooks.getName ? hooks.getName() : t('player')),
       avatar: fields.avatar || (profile && profile.avatar) || 'star',
       flag: fields.flag !== undefined ? fields.flag : (profile && profile.flag) || ''
     });
@@ -331,7 +336,8 @@
     if (profile.achievements && profile.achievements.length) {
       var badges = el('div', 'badge-row');
       profile.achievements.forEach(function (id) {
-        badges.appendChild(el('span', 'badge', '🏅 ' + (ACH_LABELS[id] || id)));
+        badges.appendChild(el('span', 'badge',
+          '🏅 ' + (ACH_KEYS[id] ? t(ACH_KEYS[id]) : id)));
       });
       card.appendChild(badges);
     }
@@ -348,7 +354,8 @@
     var pickRow = el('div', 'field-row');
     var avatarSel = el('select', 'text-input');
     Object.keys(AVATARS).forEach(function (key) {
-      var opt = el('option', null, AVATARS[key] + ' ' + key);
+      var opt = el('option', null,
+        AVATARS[key] + ' ' + t(AVATAR_KEYS[key] || key));
       opt.value = key;
       if (profile.avatar === key) opt.selected = true;
       avatarSel.appendChild(opt);
@@ -383,7 +390,9 @@
   }
 
   // -------------------------------------------------------------- friends
+  var friendsRenderGen = 0;
   async function renderFriends() {
+    var gen = ++friendsRenderGen;
     var list = $('friends-list');
     if (!list) return;
     list.textContent = '';
@@ -411,6 +420,9 @@
     for (var i = 0; i < ids.length; i++) {
       var pid = ids[i];
       var friend = await readPlayer(pid);
+      // A newer render (e.g. language switch) supersedes this one;
+      // never append stale-language rows after it.
+      if (gen !== friendsRenderGen) return;
       var row = el('div', 'friend-row');
       var status = inGamePids[pid] ? t('inGame')
         : onlinePids[pid] ? t('online') : t('offline');
@@ -418,7 +430,7 @@
       row.appendChild(el('span', 'friend-name',
         (friend ? (flagEmoji(friend.flag) ? flagEmoji(friend.flag) + ' ' : '') + friend.name : pid) +
         ' · ' + status +
-        (friend ? ' · Lv ' + friend.level : '')));
+        (friend ? ' · ' + t('levelShort', { n: friend.level }) : '')));
       row.appendChild(smallBtn('💬', t('message'), function () { openDm(pid, friend); }));
       row.appendChild(smallBtn(t('invite'), t('inviteToRoom'), function () { inviteFriend(pid); }));
       row.appendChild(smallBtn('🚫', t('block'), function () { blockFriend(pid, true); }));
@@ -487,8 +499,10 @@
     if (!s || !profileCreds) return;
     openModal(t('report'), function (body) {
       para(body, t('reportWhy'));
-      ['abuse', 'cheating', 'spam', 'other'].forEach(function (reason) {
-        var btn = el('button', 'btn btn-ghost report-reason', reason);
+      [['abuse', 'reasonAbuse'], ['cheating', 'reasonCheating'],
+       ['spam', 'reasonSpam'], ['other', 'reasonOther']].forEach(function (pair) {
+        var reason = pair[0];
+        var btn = el('button', 'btn btn-ghost report-reason', t(pair[1]));
         btn.type = 'button';
         btn.addEventListener('click', async function () {
           var payload = credsBody({ targetId: pid, reason: reason });
@@ -558,7 +572,7 @@
         (res.messages || []).forEach(function (m) {
           var mine = profileCreds && m.fromPid === profileCreds.playerId;
           lines.appendChild(el('div', 'chat-line' + (mine ? ' is-mine' : ''),
-            (mine ? 'You' : m.name) + ': ' + m.text));
+            (mine ? t('dmYou') : m.name) + ': ' + m.text));
         });
         lines.scrollTop = lines.scrollHeight;
       }
@@ -582,28 +596,32 @@
   // ----------------------------------------------------------- leaderboard
   var lastPlayers = null;
   var lastLobbyMessages = null;
+  function leaderboardScore(p, mode) {
+    if (mode === 'rating') return p.rating || 1000;
+    if (mode === 'weekly') return p.weekly && p.weekly.wins ? p.weekly.wins : 0;
+    return (p.stats && p.stats.won) || 0;
+  }
+  // Pure + exported for tests: zero-game profiles (test/idle accounts)
+  // are hidden from EVERY tab, no exceptions — own stats live in the
+  // profile card. (Round-2 play-test: previous own-row exception plus
+  // stale cached shell left 32 zero-win rows on screen.)
+  function leaderboardRows(players, mode) {
+    var rows = Object.keys(players || {}).map(function (pid) {
+      return Object.assign({ playerId: pid }, players[pid]);
+    }).filter(function (p) {
+      return p && p.stats && Number(p.stats.played) > 0;
+    });
+    rows.sort(function (a, b) {
+      return leaderboardScore(b, mode) - leaderboardScore(a, mode);
+    });
+    return rows.slice(0, 50);
+  }
   function renderLeaderboard(players) {
     lastPlayers = players;
     var list = $('leaderboard-list');
     if (!list) return;
-    var rows = Object.keys(players || {}).map(function (pid) {
-      return Object.assign({ playerId: pid }, players[pid]);
-    });
-    function score(p) {
-      if (lbMode === 'rating') return p.rating || 1000;
-      if (lbMode === 'weekly') {
-        return p.weekly && p.weekly.wins ? p.weekly.wins : 0;
-      }
-      return (p.stats && p.stats.won) || 0;
-    }
-    rows.sort(function (a, b) { return score(b) - score(a); });
-    // Hide zero-game profiles (test/idle clutter); keep own row visible
-    // even before first finished game so players can find themselves.
-    var myPid = profileCreds && profileCreds.playerId;
-    rows = rows.filter(function (p) {
-      return ((p.stats && p.stats.played) || 0) > 0 || p.playerId === myPid;
-    });
-    rows = rows.slice(0, 50);
+    var rows = leaderboardRows(players, lbMode);
+    function score(p) { return leaderboardScore(p, lbMode); }
     list.textContent = '';
     if (!rows.length) {
       list.appendChild(el('p', 'muted', t('noRankedYet')));
@@ -615,8 +633,8 @@
       row.appendChild(el('span', 'lb-rank', String(i + 1)));
       row.appendChild(el('span', 'lb-name',
         (AVATARS[p.avatar] || '⭐') + ' ' +
-        (flagEmoji(p.flag) ? flagEmoji(p.flag) + ' ' : '') + (p.name || 'Player') +
-        ' · Lv ' + (p.level || 1)));
+        (flagEmoji(p.flag) ? flagEmoji(p.flag) + ' ' : '') + (p.name || t('player')) +
+        ' · ' + t('levelShort', { n: p.level || 1 })));
       row.appendChild(el('strong', null, String(score(p))));
       if (!mine) {
         row.appendChild(smallBtn('＋', t('addFriend'), function () {
@@ -644,7 +662,7 @@
   // ------------------------------------------------------------ lobby chat
   // Dedupe by stable id when present, else sender+ts+text: a retried
   // intent or double snapshot must never show a message twice.
-  function dedupeChat(messages) {
+  function dedupeChat(messages, collapseConsecutive) {
     var seen = {};
     var out = [];
     (messages || []).forEach(function (m) {
@@ -653,6 +671,16 @@
         : [m.pid || m.uid || '', m.ts || '', m.text || m.emote || ''].join('|');
       if (seen[key]) return;
       seen[key] = true;
+      // Lobby: real duplicate rows already in the DB (same sender name
+      // + identical text back-to-back, e.g. repeated live-test runs
+      // under fresh pids) collapse to one rendered line.
+      if (collapseConsecutive && out.length) {
+        var prev = out[out.length - 1];
+        var sameSender = (m.pid && prev.pid && m.pid === prev.pid) ||
+          (m.name && prev.name && m.name === prev.name);
+        if (sameSender && (m.text || '') === (prev.text || '') &&
+            (m.emote || '') === (prev.emote || '')) return;
+      }
       out.push(m);
     });
     return out;
@@ -663,12 +691,12 @@
     if (!lines) return;
     var blocked = (profile && profile.blocked) || {};
     lines.textContent = '';
-    dedupeChat(messages).slice(-50).forEach(function (m) {
+    dedupeChat(messages, true).slice(-50).forEach(function (m) {
       if (blocked[m.pid]) return;
       var line = el('div', 'chat-line');
       var who = el('button', 'chat-name',
         (flagEmoji(m.flag) ? flagEmoji(m.flag) + ' ' : '') + m.name +
-        ' · Lv ' + (m.level || 1));
+        ' · ' + t('levelShort', { n: m.level || 1 }));
       who.type = 'button';
       who.title = t('playerOptions');
       who.addEventListener('click', function () {
@@ -738,9 +766,23 @@
     }
     return '';
   }
+  function syncChatOpen() {
+    var bodyEl = $('chat-body');
+    if (bodyEl) bodyEl.hidden = !chatOpen;
+    var toggle = $('chat-toggle');
+    if (toggle) toggle.setAttribute('aria-expanded', chatOpen ? 'true' : 'false');
+  }
+  // Entering a room/game always starts with chat collapsed, whatever
+  // state it was left in last game (round-2 item 1).
+  function resetChat() {
+    chatOpen = false;
+    chatSeenCount = 0;
+    syncChatOpen();
+  }
   function renderRoomChat(room, role) {
     var panel = $('chat-panel');
     if (!panel) return;
+    syncChatOpen();
     var inRoom = !!room && room.status !== undefined;
     panel.hidden = !inRoom;
     if (!inRoom) { chatSeenCount = 0; return; }
@@ -866,17 +908,17 @@
     var wa = $('btn-rejoin-whatsapp');
     if (wa) {
       wa.href = 'https://wa.me/?text=' + encodeURIComponent(
-        'My Ludo Arena rejoin link (keep private): ' + link);
+        t('rejoinShareText', { link: link }));
     }
   }
   function showRejoinModal() {
     openModal(t('rejoin'), function (body) {
       para(body, t('rejoinHelp'));
       var roomInput = el('input', 'text-input');
-      roomInput.placeholder = t('roomCode') + ' (6 letters)';
+      roomInput.placeholder = t('roomCode') + ' (' + t('lettersCount', { n: 6 }) + ')';
       roomInput.maxLength = 6;
       var codeInput = el('input', 'text-input');
-      codeInput.placeholder = t('rejoinCode') + ' (8 letters)';
+      codeInput.placeholder = t('rejoinCode') + ' (' + t('lettersCount', { n: 8 }) + ')';
       codeInput.maxLength = 8;
       var btn = el('button', 'btn btn-primary btn-big', t('rejoin'));
       btn.type = 'button';
@@ -903,12 +945,16 @@
       var roomsPanel = document.querySelector('.lobby-rooms');
       if (!roomsPanel || !roomsPanel.parentNode) return;
       var section = el('section', 'panel featured-panel');
-      section.appendChild(el('h2', 'panel-title', t('featured')));
+      var featTitle = el('h2', 'panel-title', t('featured'));
+      featTitle.id = 'featured-title';
+      section.appendChild(featTitle);
       host = el('div', 'featured-list');
       host.id = 'featured-list';
       section.appendChild(host);
       roomsPanel.parentNode.insertBefore(section, roomsPanel.nextSibling);
     }
+    var featTitleEl = $('featured-title');
+    if (featTitleEl) featTitleEl.textContent = t('featured');
     var playing = (rooms || [])
       .filter(function (r) { return r.status === 'playing'; })
       .sort(function (a, b) {
@@ -981,9 +1027,7 @@
       chatToggle.setAttribute('aria-expanded', chatOpen ? 'true' : 'false');
       chatToggle.addEventListener('click', function () {
         chatOpen = !chatOpen;
-        var bodyEl = $('chat-body');
-        if (bodyEl) bodyEl.hidden = !chatOpen;
-        chatToggle.setAttribute('aria-expanded', chatOpen ? 'true' : 'false');
+        syncChatOpen();
         if (chatOpen) {
           var room = hooks.getRoom ? hooks.getRoom() : null;
           chatSeenCount = room && room.chat ? room.chat.length : 0;
@@ -1053,7 +1097,7 @@
     loadCreds();
     bind();
     saveSettings();
-    var name = hooks.getName ? hooks.getName() : 'Player';
+    var name = hooks.getName ? hooks.getName() : t('player');
     ensureProfile(name).then(function () {
       watchLeaderboard();
       watchLobbyChat();
@@ -1070,6 +1114,9 @@
     ensureProfile: ensureProfile,
     refreshProfile: refreshProfile,
     renderRoomChat: renderRoomChat,
+    resetChat: resetChat,
+    leaderboardRows: leaderboardRows,
+    dedupeChat: dedupeChat,
     updateRejoinPanel: updateRejoinPanel,
     renderFeatured: renderFeatured,
     refreshLanguage: function (rooms) {

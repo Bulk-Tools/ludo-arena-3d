@@ -789,7 +789,7 @@ function buildPieces() {
   const geo = pawnGeometry();
   const capGeo = new THREE.CylinderGeometry(0.1, 0.115, 0.045, 32);
   const ringGeo = new THREE.RingGeometry(0.42, 0.58, 48);
-  const proxyGeo = new THREE.CylinderGeometry(0.64, 0.64, 1.15, 10);
+  const proxyGeo = new THREE.CylinderGeometry(0.78, 0.78, 1.35, 10);
   const proxyMat = new THREE.MeshBasicMaterial({ visible: false });
   for (let seat = 0; seat < 4; seat++) {
     const capMat = new THREE.MeshPhysicalMaterial({
@@ -823,13 +823,22 @@ function buildPieces() {
       scene.add(group);
       hitMeshes.push(proxy, pawn, cap);
 
-      const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({
-        color: 0xa8f4ff, transparent: true, opacity: 0.95,
-        side: THREE.DoubleSide, depthWrite: false,
-        blending: THREE.AdditiveBlending,
+      const ring = new THREE.Group();
+      const ringOuter = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({
+        color: 0x63e6ff, transparent: true, opacity: 1,
+        side: THREE.DoubleSide, depthWrite: false, depthTest: false,
       }));
+      const ringInner = new THREE.Mesh(
+        new THREE.RingGeometry(0.34, 0.44, 48),
+        new THREE.MeshBasicMaterial({
+          color: 0xffffff, transparent: true, opacity: 1,
+          side: THREE.DoubleSide, depthWrite: false, depthTest: false,
+        }));
+      ringOuter.renderOrder = 998;
+      ringInner.renderOrder = 999;
+      ring.add(ringOuter, ringInner);
       ring.rotation.x = -Math.PI / 2;
-      ring.position.y = 0.03;
+      ring.position.y = 0.12;
       ring.visible = false;
       scene.add(ring);
       pieceObjs[seat].push({ group, body, ring, mat, targetScale: 1 });
@@ -956,22 +965,26 @@ function handleTap(e) {
   if (!camera) return;
   const ndc = pointerNDC(e);
   raycaster.setFromCamera(new THREE.Vector2(ndc.x, ndc.y), camera);
+  if (scene) scene.updateMatrixWorld(true);
   const pieceHits = raycaster.intersectObjects(hitMeshes, false);
-  if (pieceHits.length) {
-    // A glowing (movable) piece wins over anything stacked in front of it.
-    const hit = pieceHits.find((h) =>
-      highlightSet.has(h.object.userData.seat * 4 + h.object.userData.piece)
-    ) || pieceHits[0];
-    const { seat, piece } = hit.object.userData;
+  const glowingHit = pieceHits.find((h) =>
+    highlightSet.has(h.object.userData.seat * 4 + h.object.userData.piece));
+  if (glowingHit) {
+    const { seat, piece } = glowingHit.object.userData;
     if (opts.onPieceTap) opts.onPieceTap(seat, piece);
     return;
   }
+  // NOTE: a non-movable piece's fat proxy intercepting the ray must
+  // NOT swallow the tap (round-2 item 8: exact-centre click on a
+  // glowing piece behind/inside another proxy did nothing). Fall
+  // through to the nearest-highlighted fallback below; only report
+  // the plain hit when nothing is highlighted.
   // Forgiving tap: nearest highlighted piece within a screen-space
   // radius counts, so stacked/track pieces are individually tappable
   // even when the ray slips between proxies (play-test F).
   if (highlightSet.size && pieceObjs.length) {
     let best = null;
-    let bestDist = 0.11; // NDC radius (~5.5% of screen width each way)
+    let bestDist = 0.16; // NDC radius (~8% of screen width each way)
     const v = new THREE.Vector3();
     for (const key of highlightSet) {
       const seat = Math.floor(key / 4);
@@ -988,6 +1001,11 @@ function handleTap(e) {
       opts.onPieceTap(best.seat, best.piece);
       return;
     }
+  }
+  if (pieceHits.length && !highlightSet.size) {
+    const { seat, piece } = pieceHits[0].object.userData;
+    if (opts.onPieceTap) opts.onPieceTap(seat, piece);
+    return;
   }
   if (dice && raycaster.intersectObject(dice, false).length) {
     if (opts.onDiceTap) opts.onDiceTap();
@@ -1020,14 +1038,14 @@ function onPointerMove(e) {
     pinchDist = d;
     return;
   }
-  if (downInfo && Math.hypot(e.clientX - downInfo.x, e.clientY - downInfo.y) >= 6) downInfo.moved = true;
+  if (downInfo && Math.hypot(e.clientX - downInfo.x, e.clientY - downInfo.y) >= 12) downInfo.moved = true;
   if (downInfo && downInfo.moved) {
     cam.az = clamp(cam.az - dx * 0.005, -THREE.MathUtils.degToRad(55), THREE.MathUtils.degToRad(55));
     cam.polar = clamp(cam.polar - dy * 0.004, THREE.MathUtils.degToRad(32), THREE.MathUtils.degToRad(68));
   }
 }
 function onPointerUp(e) {
-  const wasTap = downInfo && !downInfo.moved && performance.now() - downInfo.t < 400 && pointers.size === 1;
+  const wasTap = downInfo && !downInfo.moved && performance.now() - downInfo.t < 800 && pointers.size === 1;
   pointers.delete(e.pointerId);
   if (pointers.size === 0) { cam.dragging = false; canvasEl.style.cursor = 'grab'; }
   if (wasTap) handleTap(e);
@@ -1048,7 +1066,11 @@ function bindInput() {
   canvasEl.addEventListener('pointerdown', onPointerDown);
   canvasEl.addEventListener('pointermove', onPointerMove);
   canvasEl.addEventListener('pointerup', onPointerUp);
-  canvasEl.addEventListener('pointercancel', onPointerUp);
+  canvasEl.addEventListener('pointercancel', (e) => {
+    pointers.delete(e.pointerId);
+    downInfo = null;
+    if (pointers.size === 0) { cam.dragging = false; canvasEl.style.cursor = 'grab'; }
+  });
   canvasEl.addEventListener('wheel', onWheel, { passive: false });
   canvasEl.addEventListener('contextmenu', (e) => e.preventDefault());
 }
@@ -1081,27 +1103,20 @@ function frame(now) {
   updateConfetti(dt);
   updateGlowPulses(dt);
 
-  // Highlight rings + bob.
+  // Highlight rings + bob. CONSTANT white/cyan double ring + strong
+  // emissive floor: no pulse, no off phase, screenshot-proof in base
+  // and on track, distinct from every seat colour (round-2 item 5).
   if (pieceObjs.length) {
-    const pulse = 1 + Math.sin(elapsed * 5) * 0.12;
     for (let seat = 0; seat < 4; seat++) for (let idx = 0; idx < 4; idx++) {
       const o = pieceObjs[seat][idx];
       const active = highlightSet.has(seat * 4 + idx);
       o.ring.visible = active;
-      if (o.mat) {
-        // Opacity/intensity floors: highlight never pulses fully off.
-        o.mat.emissiveIntensity = active
-          ? (reducedMotion ? 0.65 : 0.62 + Math.sin(elapsed * 5) * 0.18)
-          : 0;
-      }
+      if (o.mat) o.mat.emissiveIntensity = active ? 0.9 : 0;
       if (active) {
         o.ring.position.x = o.group.position.x;
         o.ring.position.z = o.group.position.z;
-        o.ring.scale.setScalar(pulse * Math.max(0.75, o.group.scale.x));
-        o.ring.material.opacity = 0.88 + Math.sin(elapsed * 5) * 0.12;
-        if (!processing && !reducedMotion) {
-          o.body.position.y = 0.11 + Math.sin(elapsed * 5 + idx) * 0.06;
-        }
+        o.ring.scale.setScalar(Math.max(0.85, o.group.scale.x));
+        if (!processing) o.body.position.y = 0.14;
       } else if (!processing && o.body.position.y !== 0) {
         o.body.position.y = 0;
       }

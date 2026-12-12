@@ -1,7 +1,12 @@
 /* Ludo Arena 3D service worker: caches the static shell so vs-Computer
  * works offline and the game installs to the home screen.
- * NEVER caches /api responses (game state is server-authoritative). */
-const CACHE = 'ludo-arena-v2.2.0';
+ * NEVER caches /api responses (game state is server-authoritative).
+ *
+ * NETWORK-FIRST for the shell (round-2 root cause): the previous
+ * cache-first strategy served the OLD index/JS/CSS on the first load
+ * after every deploy, so shipped fixes appeared not to take effect
+ * live. Now: try network, update cache, fall back to cache offline. */
+const CACHE = 'ludo-arena-v2.2.1';
 const SHELL = [
   './', './index.html', './css/style.css', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png',
@@ -32,10 +37,11 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.includes('/api/')) return; // never cache intents
   if (url.origin !== self.location.origin) return; // Firebase SDK etc: network
   event.respondWith(
-    caches.match(event.request).then((hit) => hit || fetch(event.request).then((res) => {
+    fetch(event.request).then((res) => {
       const copy = res.clone();
       caches.open(CACHE).then((cache) => cache.put(event.request, copy));
       return res;
-    }).catch(() => caches.match('./index.html')))
+    }).catch(() =>
+      caches.match(event.request).then((hit) => hit || caches.match('./index.html')))
   );
 });

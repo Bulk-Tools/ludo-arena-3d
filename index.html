@@ -23,7 +23,7 @@
 </head>
 <body>
 
-<div id="loading-screen" class="loading-screen" role="status" aria-label="Loading">
+<div id="loading-screen" class="loading-screen" role="status" aria-label="Loading" data-i18n-aria="loading">
   <div class="loading-dice" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
   <p class="loading-title">Ludo Arena 3D</p>
   <div class="loading-track"><div id="loading-bar" class="loading-bar"></div></div>
@@ -50,11 +50,11 @@
     <span class="logo-text">LUDO&nbsp;ARENA&nbsp;<span class="logo-3d">3D</span></span>
   </div>
   <div class="topbar-actions">
-    <div id="online-pill" class="online-pill" title="Players online">
+    <div id="online-pill" class="online-pill" title="Players online" data-i18n-title="playersOnline">
       <span id="online-dot" class="online-dot" aria-hidden="true"></span>
       <span id="online-count">—</span>
     </div>
-    <button id="sound-btn" class="icon-btn" type="button" aria-label="Toggle sound" aria-pressed="false">
+    <button id="sound-btn" class="icon-btn" type="button" aria-label="Toggle sound" data-i18n-aria="toggleSound" aria-pressed="false">
       <svg class="icon icon-sound-on" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
         <path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor"/>
         <path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
@@ -64,17 +64,17 @@
         <path d="M16 9l6 6M22 9l-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
       </svg>
     </button>
-    <select id="lang-select" class="lang-select" aria-label="Language"></select>
-    <button id="btn-howto" class="icon-btn" type="button" aria-label="How to play" title="How to play">
+    <select id="lang-select" class="lang-select" aria-label="Language" data-i18n-aria="language"></select>
+    <button id="btn-howto" class="icon-btn" type="button" aria-label="How to play" data-i18n-aria="howToPlay" title="How to play" data-i18n-title="howToPlay">
       <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M9.5 9.2A2.6 2.6 0 1 1 12 12.4V14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="17" r="1.2" fill="currentColor"/></svg>
     </button>
-    <button id="btn-fullscreen" class="icon-btn" type="button" aria-label="Fullscreen" title="Fullscreen">
+    <button id="btn-fullscreen" class="icon-btn" type="button" aria-label="Fullscreen" data-i18n-aria="fullscreen" title="Fullscreen" data-i18n-title="fullscreen">
       <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
     </button>
-    <button id="btn-settings" class="icon-btn" type="button" aria-label="Settings" title="Settings">
+    <button id="btn-settings" class="icon-btn" type="button" aria-label="Settings" data-i18n-aria="settings" title="Settings" data-i18n-title="settings">
       <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
     </button>
-    <button id="name-btn" class="name-btn" type="button" aria-label="Change your name">
+    <button id="name-btn" class="name-btn" type="button" aria-label="Change your name" data-i18n-aria="changeName">
       <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
         <circle cx="12" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/>
         <path d="M4.5 20c1.4-3.4 4.2-5 7.5-5s6.1 1.6 7.5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
@@ -103,11 +103,11 @@
     </p>
 
     <div class="lobby-grid">
-      <section class="panel lobby-actions" aria-label="Start a game">
+      <section class="panel lobby-actions" aria-label="Start a game" data-i18n-aria="startGameAria">
         <div class="field">
           <label class="field-label" for="lobby-name-input" data-i18n="yourName">Your name</label>
           <input id="lobby-name-input" class="text-input" type="text" maxlength="16" autocomplete="nickname"
-                 placeholder="e.g. Saud" spellcheck="false">
+                 placeholder="e.g. Saud" data-i18n-placeholder="nameExample" spellcheck="false">
         </div>
 
         <button id="btn-quick" class="btn btn-primary btn-big online-action" type="button">
@@ -159,13 +159,13 @@
           <span class="field-label" id="color-picker-label" data-i18n="vsComputerPick">Play vs Computer — pick your colour</span>
           <div id="color-picker" class="color-picker" role="radiogroup" aria-labelledby="color-picker-label">
             <button class="color-dot is-selected" type="button" role="radio" aria-checked="true"
-                    data-seat="0" data-color-name="Red" aria-label="Play as Red" title="Red"></button>
+                    data-seat="0" aria-label="Play as Red" data-i18n-aria="playAsRed" title="Red" data-i18n-title="colorRed"></button>
             <button class="color-dot" type="button" role="radio" aria-checked="false"
-                    data-seat="1" data-color-name="Green" aria-label="Play as Green" title="Green"></button>
+                    data-seat="1" aria-label="Play as Green" data-i18n-aria="playAsGreen" title="Green" data-i18n-title="colorGreen"></button>
             <button class="color-dot" type="button" role="radio" aria-checked="false"
-                    data-seat="2" data-color-name="Yellow" aria-label="Play as Yellow" title="Yellow"></button>
+                    data-seat="2" aria-label="Play as Yellow" data-i18n-aria="playAsYellow" title="Yellow" data-i18n-title="colorYellow"></button>
             <button class="color-dot" type="button" role="radio" aria-checked="false"
-                    data-seat="3" data-color-name="Blue" aria-label="Play as Blue" title="Blue"></button>
+                    data-seat="3" aria-label="Play as Blue" data-i18n-aria="playAsBlue" title="Blue" data-i18n-title="colorBlue"></button>
             <span id="color-picker-name" class="color-picker-name" data-i18n="colorRed">Red</span>
           </div>
         </div>
@@ -188,7 +188,7 @@
         <p class="action-hint" data-i18n="vsHint">Three computer rivals, no waiting. No connection needed.</p>
       </section>
 
-      <section class="panel lobby-rooms" aria-label="Live rooms">
+      <section class="panel lobby-rooms" aria-label="Live rooms" data-i18n-aria="liveRooms">
         <div class="rooms-head">
           <h2 class="panel-title">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -208,12 +208,12 @@
     </div>
 
     <div class="lobby-grid community-grid">
-      <section class="panel" aria-label="Profile">
+      <section class="panel" aria-label="Profile" data-i18n-aria="profile">
         <h2 class="panel-title" data-i18n="profile">Profile</h2>
         <div id="profile-card" class="profile-card"></div>
         <div id="local-stats" class="local-stats"></div>
       </section>
-      <section class="panel" aria-label="Friends">
+      <section class="panel" aria-label="Friends" data-i18n-aria="friends">
         <h2 class="panel-title" data-i18n="friends">Friends</h2>
         <div id="friends-list" class="friends-list"></div>
         <div class="field-row">
@@ -222,7 +222,7 @@
           <button id="btn-add-friend" class="btn btn-ghost" type="button"><span data-i18n="addFriend">Add friend</span></button>
         </div>
       </section>
-      <section class="panel" aria-label="Leaderboard">
+      <section class="panel" aria-label="Leaderboard" data-i18n-aria="leaderboard">
         <h2 class="panel-title" data-i18n="leaderboard">Leaderboard</h2>
         <div class="lb-tabs" role="tablist">
           <button class="lb-tab is-active" type="button" data-lb="wins" data-i18n="allTimeWins">All-time wins</button>
@@ -231,7 +231,7 @@
         </div>
         <div id="leaderboard-list" class="leaderboard-list"></div>
       </section>
-      <section class="panel" aria-label="Lobby chat">
+      <section class="panel" aria-label="Lobby chat" data-i18n-aria="lobbyChat">
         <h2 class="panel-title" data-i18n="lobbyChat">Lobby chat</h2>
         <div id="lobby-chat-lines" class="chat-lines lobby-chat-lines"></div>
         <div class="field-row">
@@ -251,7 +251,7 @@
 </main>
 
 <!-- ============ ROOM (waiting) ============ -->
-<section id="screen-room" class="screen screen-room" hidden aria-label="Game room">
+<section id="screen-room" class="screen screen-room" hidden aria-label="Game room" data-i18n-aria="gameRoomAria">
   <div class="panel room-panel">
     <div class="room-head">
       <div class="room-head-text">
@@ -318,7 +318,7 @@
 </section>
 
 <!-- ============ HUD (playing) ============ -->
-<section id="hud" class="hud" hidden aria-label="Game">
+<section id="hud" class="hud" hidden aria-label="Game" data-i18n-aria="gameAria">
   <div id="hud-players" class="hud-players"></div>
 
   <div class="turn-banner-wrap">
@@ -339,7 +339,7 @@
     <span id="spectator-banner-text" data-i18n="spectating">Spectating</span>
   </div>
 
-  <div id="move-log" class="move-log" aria-label="Move log">
+  <div id="move-log" class="move-log" aria-label="Move log" data-i18n-aria="moveLogAria">
     <div class="log-head" data-i18n="moves">Moves</div>
     <div id="log-lines" class="log-lines" aria-live="polite"></div>
   </div>
@@ -351,7 +351,7 @@
     <span data-i18n="leave">Leave</span>
   </button>
 
-  <button id="dice-btn" class="dice-btn" type="button" aria-label="Roll the dice" disabled>
+  <button id="dice-btn" class="dice-btn" type="button" aria-label="Roll the dice" data-i18n-aria="rollDiceAria" disabled>
     <span id="dice-face" class="dice-face" aria-hidden="true">
       <span id="dice-pips" class="dice-pips"></span>
       <span id="dice-idle" class="dice-idle">?</span>
@@ -361,11 +361,11 @@
 </section>
 
 <!-- ============ ROOM CHAT ============ -->
-<aside id="chat-panel" class="chat-panel" hidden aria-label="Room chat">
-  <button id="chat-toggle" class="chat-toggle" type="button" aria-expanded="true">
+<aside id="chat-panel" class="chat-panel" hidden aria-label="Room chat" data-i18n-aria="roomChatAria">
+  <button id="chat-toggle" class="chat-toggle" type="button" aria-expanded="false">
     <span data-i18n="chat">Chat</span><span id="chat-badge" class="chat-badge" hidden></span>
   </button>
-  <div id="chat-body" class="chat-body">
+  <div id="chat-body" class="chat-body" hidden>
     <div id="chat-lines" class="chat-lines"></div>
     <div class="emote-row" id="emote-row"></div>
     <div class="field-row">
@@ -417,7 +417,7 @@
     <div class="field">
       <label class="field-label" for="name-input" data-i18n="yourName">Your name</label>
       <input id="name-input" class="text-input" type="text" maxlength="16" autocomplete="nickname"
-             placeholder="2–16 characters" spellcheck="false">
+             placeholder="2–16 characters" data-i18n-placeholder="nameChars" spellcheck="false">
       <p id="name-error" class="name-error" hidden></p>
     </div>
     <button id="btn-name-play" class="btn btn-primary btn-big" type="button">
@@ -431,7 +431,7 @@
 
 <div id="modal-backdrop" class="modal-backdrop" hidden>
   <div class="panel modal-panel" role="dialog" aria-modal="true">
-    <button id="modal-close" class="icon-btn modal-close" type="button" aria-label="Close">✕</button>
+    <button id="modal-close" class="icon-btn modal-close" type="button" aria-label="Close" data-i18n-aria="close">✕</button>
     <h2 id="modal-title" class="modal-title"></h2>
     <div id="modal-body" class="modal-body"></div>
   </div>

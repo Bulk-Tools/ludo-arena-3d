@@ -377,8 +377,18 @@ input { font-family: inherit; }
   pointer-events: none;
 }
 /* Footer links must receive clicks (play-test: Privacy covered). */
-.lobby-footer.lobby-links { pointer-events: auto; }
-.lobby-links .link-btn { pointer-events: auto; cursor: pointer; }
+.lobby-footer.lobby-links {
+  pointer-events: auto; position: relative; z-index: 5;
+}
+.lobby-links .link-btn {
+  pointer-events: auto; cursor: pointer; position: relative; z-index: 5;
+  display: inline-flex; align-items: center; min-height: 44px;
+  padding: 6px 10px;
+}
+/* Banners float over the lobby footer zone: only their buttons may
+   take clicks, never the banner box itself (round-2 item 6). */
+.invite-banner, .reconnect-banner { pointer-events: none; }
+.invite-banner button, .reconnect-banner button { pointer-events: auto; }
 
 /* Colour picker */
 .color-picker { display: flex; align-items: center; gap: 12px; padding: 2px 0 4px; }
@@ -1281,9 +1291,13 @@ input { font-family: inherit; }
 }
 .chat-panel {
   position: fixed; right: calc(14px + var(--safe-right));
-  /* Above the dice button (bottom-right) so chat can never cover
-     Roll/Leave at any size (play-test major A). */
-  bottom: calc(152px + var(--safe-bottom)); z-index: 60; width: min(320px, calc(100vw - 28px));
+  /* Top-right, below the Leave button (top:64px) and far from the
+     dice/Roll zone (bottom-right): expanded chat can never cover
+     Roll or Leave at any size (round-2 item 1). Height capped so
+     its bottom edge stays above the dice zone on short screens. */
+  top: calc(118px + var(--safe-top));
+  max-height: calc(100dvh - 118px - 150px);
+  z-index: 60; width: min(320px, calc(100vw - 28px));
   background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
   box-shadow: var(--shadow); backdrop-filter: blur(10px);
 }
@@ -1299,6 +1313,8 @@ input { font-family: inherit; }
   justify-content: center; font-size: 12px; padding: 0 6px;
 }
 .chat-body { padding: 0 12px 12px; }
+.chat-panel:has(#chat-body[hidden]) { width: auto; }
+.chat-panel:has(#chat-body[hidden]) .chat-toggle { gap: 10px; padding: 10px 16px; }
 .chat-body .chat-lines { height: 180px; margin-bottom: 8px; }
 .emote-row { display: flex; gap: 4px; margin-bottom: 8px; flex-wrap: wrap; }
 .emote-btn {
@@ -1414,6 +1430,7 @@ html, body { height: 100vh; height: 100dvh; overflow-x: hidden; }
   #btn-fullscreen { display: none; }
   .chat-panel {
     right: calc(10px + var(--safe-right));
+    top: auto;
     bottom: calc(134px + var(--safe-bottom));
     width: min(300px, calc(100vw - 20px));
     max-height: calc(100dvh - 150px);
@@ -1452,9 +1469,10 @@ html, body { height: 100vh; height: 100dvh; overflow-x: hidden; }
   }
   .chat-panel {
     right: calc(10px + var(--safe-right));
+    top: auto;
     bottom: calc(108px + var(--safe-bottom));
     width: min(270px, 42vw);
-    max-height: calc(100dvh - 20px);
+    max-height: calc(100dvh - 130px);
   }
   [dir="rtl"] .chat-panel { right: auto; left: calc(10px + var(--safe-left)); }
   .chat-body .chat-lines { height: min(84px, 22dvh); }
