@@ -4,6 +4,65 @@ All notable changes to Ludo Arena 3D are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.2.2] - 2026-12-12
+
+Fix pack from browser play-test round 3 of live v2.2.1 (chat
+collapsed/clear, leaderboard test rows, Privacy, role tags and die
+face confirmed PASS) plus Saud's Urdu orders (12 Dec 16:00/16:01
+PKT, instruction #18). Built and tested locally; not live until
+pushed and browser re-tested per the standing loop.
+
+### Fixed
+- Visible build version: `v2.2.2` in the lobby footer and
+  Settings/About, from one client constant (`js/core/version.js`)
+  that `validate-deploy` keeps in sync with `package.json` and the
+  service-worker cache, so play-testers can confirm the build.
+- Lobby chat legacy duplicates: client collapse key is now only
+  normalised display name + normalised text (case/whitespace/
+  trailing test timestamp folded; flag/level decorations stripped),
+  ignoring pid/level/flag/ts/id and collapsing non-consecutive
+  repeats already stored in the DB. Room chat repeats unchanged.
+- Urdu leftovers: room count (`1 کمرہ` / `{n} کمرے`) and level
+  (`درجہ {n}`) fully wired through i18n; scan test now fails on
+  hardcoded `Lv` or room-count literals in render code.
+- Highlight/banner/toast are snapshot-derived only: legal moves,
+  banner and the white/cyan ring update the instant a server
+  snapshot arrives, never gated on dice/move animation backlog.
+  No-legal-move rolls show the no-move/pass state atomically;
+  any moveSeq/turn/dice change clears stale toasts + highlights
+  unconditionally (late click / auto-move safe).
+- Base-socket ring visibility: double ring enlarged outside the
+  painted socket ring (white r 0.54–0.68, cyan r 0.68–0.86),
+  raised to y=0.2 with depth-test off, scale floor 1, and applied
+  synchronously on `setHighlights`/`setPieces` (no fade-in).
+- Leaderboard: own zero-game profile also hidden; instead a
+  localised "Play your first game to appear here" hint shows
+  (`leaderboardHintNeeded`, fixture-tested).
+
+### Added
+- Nastaliq Urdu: selecting Urdu dynamically loads Noto Nastaliq
+  Urdu from Google Fonts (`display=swap`, only on selection);
+  Arabic loads Noto Naskh Arabic the same way. Nastaliq
+  font-family + tall line-height in CSS; system-font fallback
+  offline. CSP allows `fonts.googleapis.com` (style-src) and
+  `fonts.gstatic.com` (font-src), validated in `validate-deploy`.
+- Proper natural Urdu: all Urdu strings reviewed and rewritten
+  in natural Pakistani gaming Urdu with one term per concept
+  (پاسا، گوٹی، باری، کاٹنا، گھر، جیت، کمرہ، کھلاڑی، درجہ،
+  چھکا); literal/machine phrasing and mixed terminology removed.
+  Keys unchanged; +3 keys (about/version/first-game hint) × 9
+  languages = 317 keys each.
+- Instruction register: #18 (Nastaliq + proper Urdu) added;
+  statuses for #8/#11/#13/#16 updated.
+
+### Tests
+- `test:all` green; features suite gains the v2.2.2 regression
+  pack (version sync, legacy-chat fixture, Lv/count scan,
+  snapshot-UI statics, ring geometry, leaderboard hint, font
+  loader functional test, Urdu terminology scan). Browser
+  verification after push still required (ring in base, Nastaliq
+  rendering, footer version) per the standing feedback loop.
+
 ## [2.2.1] - 2026-12-12
 
 Fix pack from browser play-test round 2 of live v2.2.0 (several

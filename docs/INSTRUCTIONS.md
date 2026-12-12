@@ -115,7 +115,9 @@ Mobile · Performance · Process/Loop · Deferred/Cancelled
   options, privacy/fair-play pages. Full-string i18n coverage
   completed in v2.2.0 fix pack (item B); round-2 play-test found
   it partial live — exhaustive re-audit + hardened scan test in
-  v2.2.1 (in progress, not live until push + browser re-test).
+  v2.2.1; round-3 leftovers ("1 room", "Lv 1") wired + scan-
+  guarded in v2.2.2 (in progress, not live until push + re-test).
+  Urdu quality/script: see #18.
 
 ### 9. Maximum community / multiplayer features
 - **Date:** 12 Dec 2026 · **Category:** Community/Chat
@@ -143,9 +145,10 @@ Mobile · Performance · Process/Loop · Deferred/Cancelled
   feature of the game, find any problem and fix it, keep in the
   feedback loop until everything is perfect.
 - **Status:** in progress (standing rule; the v2.2.0 fix pack A–N
-  came from exactly this loop on v2.1.0, and the v2.2.1 pack from
-  round 2 on v2.2.0 — root cause: cache-first service worker
-  served the stale shell after deploy; now network-first).
+  came from exactly this loop on v2.1.0, the v2.2.1 pack from
+  round 2 on v2.2.0 (root cause: cache-first service worker
+  served the stale shell after deploy; now network-first), and
+  the v2.2.2 pack from round 3 on v2.2.1 (in progress).
 
 ### 12. Playable on phone and PC
 - **Date:** 12 Dec 2026 · **Category:** Mobile, UI/UX
@@ -163,7 +166,8 @@ Mobile · Performance · Process/Loop · Deferred/Cancelled
 - **Status:** in progress — Milestones 0–10 to v3.0, one at a time,
   `main` deployable after each. M0 + M1 done/live (v2.1.0); M2
   (shared core hardening + fix pack) = v2.2.0; v2.2.1 = round-2
-  fix pack (in progress, awaiting push + live re-test).
+  fix pack; v2.2.2 = round-3 fix pack + #18 (in progress,
+  awaiting push + live re-test).
 - **Where:** `docs/BASELINE-3.0.md`, `docs/ROADMAP-3.0.md`.
 
 ### 14. Menu-first UI + smoothness top priority
@@ -203,8 +207,8 @@ Mobile · Performance · Process/Loop · Deferred/Cancelled
 - **Status:** in progress — mobile game-primary fixes + server-
   derived role tags in v2.2.0 fix pack; chat collapsed-by-default
   hardened in v2.2.1 (markup ships collapsed, reset on room/game
-  entry, panel clear of dice/Roll/Leave); full mobile-first
-  redesign in Milestone 3.
+  entry, panel clear of dice/Roll/Leave) and confirmed PASS in
+  round-3 play-test; full mobile-first redesign in Milestone 3.
 - **Where:** `css/style.css` (chat collapsed/bottom-sheet, Play
   first), `api/_lib/game-service.js` chat `role`/`host` fields,
   `js/community.js` tag rendering. Root cause of "chat first":
@@ -220,6 +224,24 @@ Mobile · Performance · Process/Loop · Deferred/Cancelled
 - **Status:** done (this register), maintained from now on per the
   rules at the top of this file.
 - **Where:** `docs/INSTRUCTIONS.md`, linked from README + ROADMAP.
+
+### 18. Proper relevant natural Urdu, in Nastaliq script
+- **Date:** 12 Dec 2026, 16:00 + 16:01 PKT · **Category:** UI/UX
+- **His words:** Urdu must be proper, relevant, natural Urdu
+  (mutaliq Urdu) with correct gaming terms, not literal machine
+  translation; and it must use Nastaliq Urdu script/font
+  (نستعلیق), not Naskh — load Noto Nastaliq Urdu when Urdu is
+  selected, with proper line-height.
+- **Status:** in progress (v2.2.2, awaiting push + browser
+  re-test; not done/live until verified per #11).
+- **Where:** all Urdu strings reviewed/rewritten in
+  `js/i18n.js` (one term per concept: پاسا، گوٹی، باری، کاٹنا،
+  گھر، جیت، کمرہ، کھلاڑی، درجہ، چھکا); dynamic Google Fonts
+  loader in `js/i18n.js` (Urdu → Noto Nastaliq Urdu, Arabic →
+  Noto Naskh Arabic, `display=swap`, only on selection, system-
+  font fallback offline); Nastaliq font-family + tall
+  line-height in `css/style.css`; CSP font origins in
+  `vercel.json`, guarded by `scripts/validate-deploy.js`.
 
 ## Deferred / cancelled (explicit)
 

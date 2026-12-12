@@ -107,6 +107,13 @@ if (vercel) {
     'vercel.json: X-Frame-Options must be DENY');
   check((headers['Permissions-Policy'] || '').includes('microphone=()'),
     'vercel.json: Permissions-Policy must deny microphone (no voice)');
+  // Nastaliq/Naskh webfonts load dynamically from Google Fonts only
+  // when Urdu/Arabic is selected; CSP must allow exactly those origins.
+  const csp = headers['Content-Security-Policy'] || '';
+  check(/style-src[^;]*https:\/\/fonts\.googleapis\.com/.test(csp),
+    'vercel.json: CSP style-src must allow fonts.googleapis.com');
+  check(/font-src[^;]*https:\/\/fonts\.gstatic\.com/.test(csp),
+    'vercel.json: CSP font-src must allow fonts.gstatic.com');
 }
 
 // ------------------------------------------------------------ package
@@ -153,6 +160,30 @@ if (manifest) {
   if (pkg) {
     check(sw.includes("const CACHE = 'ludo-arena-v" + pkg.version + "'"),
       'sw.js: CACHE name must match package.json version ' + pkg.version);
+    // Visible build version: one client constant, synced here against
+    // package.json, shown in the footer and Settings/About so a
+    // play-tester can confirm the exact build on screen.
+    const versionJs = fs.readFileSync(
+      path.join(root, 'js/core/version.js'), 'utf8');
+    check(versionJs.includes("return '" + pkg.version + "';"),
+      'js/core/version.js must return package.json version ' + pkg.version);
+    check(indexHtml.includes('id="app-version"') &&
+      indexHtml.includes('>v' + pkg.version + '<') &&
+      indexHtml.indexOf('js/core/version.js') !== -1 &&
+      indexHtml.indexOf('js/core/version.js') <
+        indexHtml.indexOf('js/community.js'),
+      'index.html: footer must show v' + pkg.version +
+        ' and load js/core/version.js before community.js');
+    const communityJs = fs.readFileSync(
+      path.join(root, 'js/community.js'), 'utf8');
+    check(communityJs.includes('window.LudoVersion') &&
+      communityJs.includes("t('versionLabel'"),
+      'js/community.js: Settings/About must show the synced version');
+    const i18nJs = fs.readFileSync(path.join(root, 'js/i18n.js'), 'utf8');
+    check(i18nJs.includes('Noto+Nastaliq+Urdu') &&
+      i18nJs.includes('display=swap') &&
+      i18nJs.includes('fonts.googleapis.com'),
+      'js/i18n.js: dynamic Noto Nastaliq Urdu loader missing');
   }
   for (const doc of ['docs/CONTRACTS.md', 'docs/INSTRUCTIONS.md',
     'docs/ROADMAP-3.0.md', 'docs/BASELINE-3.0.md']) {

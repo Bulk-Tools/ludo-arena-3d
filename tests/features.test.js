@@ -667,10 +667,187 @@ function makeWorld() {
     boardJs.includes("addEventListener('pointercancel'"),
     'R8: glowing piece wins raycast, nearest fallback, 800ms tap');
   // Root cause guard: SW network-first so fixes take effect live.
-  check(swJs.includes("ludo-arena-v2.2.1") &&
+  check(swJs.includes("ludo-arena-v2.2.2") &&
     swJs.indexOf('fetch(event.request)') <
       swJs.indexOf('caches.match(event.request)'),
-    'R0: service worker network-first, cache v2.2.1');
+    'R0: service worker network-first, cache v2.2.2');
+
+
+  // ---------------- round-3 play-test + Nastaliq pack (v2.2.2) -------
+  {
+    const pkg = JSON.parse(fs.readFileSync(
+      path.join(__dirname, '..', 'package.json'), 'utf8'));
+    const versionJs = fs.readFileSync(
+      path.join(__dirname, '..', 'js/core/version.js'), 'utf8');
+    const i18nJs = fs.readFileSync(
+      path.join(__dirname, '..', 'js/i18n.js'), 'utf8');
+    const vercel = fs.readFileSync(
+      path.join(__dirname, '..', 'vercel.json'), 'utf8');
+
+    // 1: visible version, one synced constant (footer + Settings).
+    check(pkg.version === '2.2.2' &&
+      require('../js/core/version.js') === pkg.version &&
+      versionJs.includes("return '" + pkg.version + "';") &&
+      html.includes('id="app-version"') && html.includes('>v2.2.2<') &&
+      html.indexOf('js/core/version.js') < html.indexOf('js/community.js') &&
+      communityJs.includes('window.LudoVersion') &&
+      communityJs.includes("t('versionLabel'") &&
+      mainJs.includes('function renderVersion()'),
+      'V1: v2.2.2 visible in footer + Settings/About, synced constant');
+
+    // 2: legacy lobby duplicates collapse by normalised name+text,
+    // ignoring pid/level/flag/ts/id, even when non-consecutive and
+    // when one copy carries a trailing test timestamp.
+    global.window = {
+      I18N: require('../js/i18n.js'),
+      addEventListener() {}, location: { origin: 'x', pathname: '/' },
+      localStorage: { getItem: () => null, setItem() {} }
+    };
+    global.document = {
+      getElementById: () => null, querySelectorAll: () => [],
+      addEventListener() {},
+      createElement: () => ({ style: {}, classList: { add() {}, toggle() {} },
+        setAttribute() {}, appendChild() {} })
+    };
+    global.localStorage = global.window.localStorage;
+    delete require.cache[require.resolve('../js/community.js')];
+    require('../js/community.js');
+    const C2 = global.window.Community;
+    const legacy = [
+      { id: 'a1', pid: 'p1', name: 'LiveTestA', flag: 'PK', level: 1,
+        text: 'Assalamu alaikum! Live test', ts: 1000 },
+      { id: 'b1', pid: 'p9', name: 'Someone', flag: '', level: 4,
+        text: 'hello', ts: 2000 },
+      { id: 'a2', pid: 'p2', name: ' livetestA ', flag: 'IN', level: 7,
+        text: 'Assalamu   alaikum! Live test.', ts: 3000 },
+      { id: 'a3', pid: 'p3', name: '🇵🇰 LiveTestA · Lv 3', flag: 'PK',
+        level: 3, text: 'Assalamu alaikum! Live test 1765530000000.',
+        ts: 4000 },
+      { id: 'a4', pid: 'p4', name: 'LiveTestA', flag: '', level: 1,
+        text: 'Assalamu alaikum! Live test', ts: 5000 },
+      { id: 'a5', pid: 'p5', name: 'LiveTestA', flag: 'GB', level: 2,
+        text: 'Assalamu alaikum! Live test', ts: 6000 },
+      { id: 'a6', pid: 'p6', name: 'LiveTestA', flag: '', level: 1,
+        text: 'Assalamu alaikum! Live test', ts: 7000 },
+      { id: 'c1', pid: 'p7', name: 'LiveTestB', flag: '', level: 1,
+        text: 'Assalamu alaikum! Live test', ts: 8000 }
+    ];
+    const collapsed = C2.dedupeChat(legacy, true);
+    check(collapsed.length === 3 &&
+      collapsed.filter((m) => m.name.includes('LiveTestA')).length === 1,
+      'V2: legacy lobby duplicates collapse to one (name+text only)');
+    check(C2.dedupeChat(legacy, false).length === legacy.length,
+      'V2: room chat still keeps legitimate repeats');
+
+    // 3: room-count + level strings localised; scan catches Lv/counts.
+    const I2 = require('../js/i18n.js');
+    I2.setLang('ur');
+    check(I2.t('roomCountOne') === '1 کمرہ' &&
+      I2.t('roomCountMany', { n: 3 }) === '3 کمرے' &&
+      I2.t('levelShort', { n: 1 }) === 'درجہ 1',
+      'V3: Urdu room count + level abbreviation localised');
+    I2.setLang('en');
+    const scanFiles = ['js/ui.js', 'js/community.js', 'js/main.js'];
+    let scanHits = [];
+    for (const file of scanFiles) {
+      let src = fs.readFileSync(path.join(__dirname, '..', file), 'utf8')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/(^|[^:])\/\/.*$/gm, '$1');
+      const litRe = /'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)"|`((?:[^`\\]|\\.)*)`/g;
+      let m;
+      while ((m = litRe.exec(src))) {
+        const s = m[1] !== undefined ? m[1] : (m[2] !== undefined ? m[2] : m[3]);
+        if (/\bLv\b/.test(s) || /\b\d+\s+rooms?\b/i.test(s) ||
+            /\{n\}\s+rooms?\b/i.test(s) || /^\s*rooms?\b/i.test(s) &&
+            /\s/.test(s.trim())) scanHits.push(file + ': ' + s);
+      }
+    }
+    if (scanHits.length) console.error('count/Lv literals: ' + scanHits.join(' | '));
+    check(scanHits.length === 0 &&
+      uiJs.includes("t('roomCountOne')") &&
+      uiJs.includes("t('roomCountMany'") &&
+      communityJs.includes("t('levelShort'"),
+      'V3: scan catches hardcoded Lv / room-count strings');
+
+    // 4-6: snapshot-derived legal/banner/highlight/toast clearing.
+    check(mainJs.includes('const legal = legalMovesNow();') &&
+      !mainJs.includes('animBacklog > 0 || legal.length') &&
+      !/canMove[\s\S]{0,160}animBacklog/.test(mainJs) &&
+      mainJs.includes("banner = t('youRolled', { n: state.dice.value }) + ' — ' + t('noMoves')"),
+      'V4/V5: legal + banner from snapshot only, no-move state atomic');
+    check(mainJs.includes('lastTurnSnapshotKey') &&
+      mainJs.includes('snapshotKey !== lastTurnSnapshotKey') &&
+      /snapshotKey !== lastTurnSnapshotKey\) \{[\s\S]{0,300}UI\.clearToasts\(\)/.test(mainJs) &&
+      mainJs.includes('processStateSync(room);\n  updateTurnUi();') &&
+      !mainJs.includes('if (animBacklog === 0) updateTurnUi();'),
+      'V6: toast+highlight cleared on snapshot change, UI updates now');
+    check(boardJs.includes('RingGeometry(0.68, 0.86, 64)') &&
+      boardJs.includes('RingGeometry(0.54, 0.68, 64)') &&
+      boardJs.includes('ring.position.y = 0.2') &&
+      boardJs.includes('function syncHighlightVisuals()') &&
+      /function setHighlights[\s\S]{0,200}syncHighlightVisuals\(\)/.test(boardJs) &&
+      boardJs.includes('highlightSet.has(seat * 4 + idx)') &&
+      boardJs.includes('Math.max(1, o.group.scale.x)'),
+      'V4: ring outside base socket, raised, applied synchronously');
+
+    // 7: own zero-game row hidden + first-game hint.
+    const lbFixture = {
+      me: { name: 'Me', stats: { played: 0, won: 0 }, rating: 1000 },
+      pro: { name: 'Pro', stats: { played: 5, won: 3 }, rating: 1200 }
+    };
+    check(C2.leaderboardRows(lbFixture, 'wins').length === 1 &&
+      C2.leaderboardHintNeeded(lbFixture, 'me', null) === true &&
+      C2.leaderboardHintNeeded(lbFixture, 'pro', null) === false &&
+      C2.leaderboardHintNeeded({}, 'me',
+        { stats: { played: 0 } }) === true &&
+      C2.leaderboardHintNeeded({}, null, null) === false &&
+      communityJs.includes("t('firstGameLeaderboardHint')"),
+      'V7: own zero-game row hidden, first-game hint shown');
+
+    // 8: Nastaliq/Naskh dynamic loading + CSP + CSS line-height.
+    const appended = [];
+    global.document = {
+      documentElement: {},
+      head: { appendChild: (n) => appended.push(n) },
+      createElement: () => ({})
+    };
+    global.window = { localStorage: { getItem: () => null, setItem() {} } };
+    delete require.cache[require.resolve('../js/i18n.js')];
+    const I3 = require('../js/i18n.js');
+    I3.setLang('en');
+    check(appended.length === 0, 'V8: no script font for English');
+    I3.setLang('ur');
+    I3.setLang('ur');
+    check(appended.length === 1 &&
+      appended[0].href.includes('family=Noto+Nastaliq+Urdu') &&
+      appended[0].href.includes('display=swap') &&
+      appended[0].rel === 'stylesheet',
+      'V8: Noto Nastaliq Urdu injected once, only on Urdu selection');
+    I3.setLang('ar');
+    check(appended.length === 2 &&
+      appended[1].href.includes('family=Noto+Naskh+Arabic'),
+      'V8: Arabic loads Noto Naskh Arabic the same way');
+    check(vercel.includes('https://fonts.googleapis.com') &&
+      vercel.includes('https://fonts.gstatic.com') &&
+      css.includes('html[lang="ur"]') &&
+      css.includes('"Noto Nastaliq Urdu"') &&
+      css.includes('line-height: 1.9') &&
+      css.includes('html[lang="ar"]') &&
+      css.includes('"Noto Naskh Arabic"'),
+      'V8: CSP font origins + Nastaliq CSS with tall line-height');
+
+    // 9: natural Urdu terminology, consistent across all strings.
+    const urText = Object.values(I3.STRINGS.ur).join(' ');
+    const banned = ['پانسہ', 'مہرہ', 'مہرے', 'گرفتاری', 'کیپچر', 'لیول'];
+    check(banned.every((w) => !urText.includes(w)) &&
+      !/(^|\s)روم(\s|۔|،|$)/.test(urText) &&
+      ['پاسا', 'گوٹی', 'باری', 'کاٹ', 'گھر', 'جیت', 'کمرہ', 'کھلاڑی']
+        .every((w) => urText.includes(w)),
+      'V9: Urdu uses پاسا/گوٹی/باری/کاٹنا/گھر/جیت/کمرہ/کھلاڑی only');
+    check(Object.keys(I3.STRINGS).every((code) =>
+      Object.keys(I3.STRINGS[code]).length === 317),
+      'V9: 317 keys in all 9 languages (about/version/hint added)');
+  }
 
   console.log('features: ' + (checks - failures) + '/' + checks + ' checks passed');
   if (failures > 0) process.exit(1);

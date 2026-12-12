@@ -42,7 +42,38 @@ html, body {
 }
 
 button { font-family: inherit; }
-input { font-family: inherit; }
+input, select, textarea { font-family: inherit; }
+
+/* Urdu is Nastaliq script (Saud, 12 Dec): Noto Nastaliq Urdu is loaded
+   dynamically by js/i18n.js only when Urdu is selected. Nastaliq needs
+   much taller line boxes than Latin/Naskh or ascenders/descenders clip.
+   If the webfont fails/offline, the system fallbacks below still render. */
+html[lang="ur"] {
+  --font-ui: "Noto Nastaliq Urdu", "Noto Naskh Arabic", "Segoe UI", Tahoma, Arial, sans-serif;
+  --font-display: "Noto Nastaliq Urdu", "Noto Naskh Arabic", Georgia, serif;
+}
+html[lang="ur"] body { line-height: 1.9; }
+html[lang="ur"] button,
+html[lang="ur"] input,
+html[lang="ur"] select,
+html[lang="ur"] textarea,
+html[lang="ur"] label,
+html[lang="ur"] p,
+html[lang="ur"] li { line-height: 1.85; }
+html[lang="ur"] h1,
+html[lang="ur"] h2,
+html[lang="ur"] h3,
+html[lang="ur"] .panel-title,
+html[lang="ur"] .modal-title { line-height: 1.75; }
+html[lang="ur"] .logo-text { letter-spacing: 0; }
+
+/* Arabic: Naskh is the suitable script style (same dynamic loader). */
+html[lang="ar"] {
+  --font-ui: "Noto Naskh Arabic", "Segoe UI", Tahoma, Arial, sans-serif;
+  --font-display: "Noto Naskh Arabic", Georgia, serif;
+}
+html[lang="ar"] body { line-height: 1.7; }
+.app-version { font-variant-numeric: tabular-nums; white-space: nowrap; }
 [hidden] { display: none !important; }
 
 /* ---------- 3D scene + vignette ---------- */

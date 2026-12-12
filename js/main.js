@@ -155,6 +155,7 @@ let winnerShownKey = null;
 let turnSoundKey = null;
 let lastLogKey = '';
 let lastToastMoveSeq = -1;
+let lastTurnSnapshotKey = null;
 let lastTickSecond = null;
 let rollLockUntil = 0;
 let moveLockUntil = 0;
@@ -168,6 +169,7 @@ function resetRoomTracking() {
   turnSoundKey = null;
   lastLogKey = '';
   lastToastMoveSeq = -1;
+  lastTurnSnapshotKey = null;
   lastTickSecond = null;
   prevStatus = null;
   animGeneration++;
@@ -448,11 +450,14 @@ function computeTurn() {
   const state = room && room.state;
   const playing = !!room && room.status === 'playing' && !!state;
   const isMyTurn = playing && seat != null && state.turn === seat;
-  const legal = animBacklog === 0 ? legalMovesNow() : [];
+  // Snapshot-derived only (round-3 defects 4-6): legal moves, banner
+  // and highlight must agree with the latest server snapshot the
+  // instant it arrives — never gated on dice/move animation backlog.
+  const legal = legalMovesNow();
   const canRoll = isMyTurn && !state.dice && !rulesFailed &&
     animBacklog === 0 && Date.now() >= rollLockUntil;
   const canMove = isMyTurn && !!state.dice && !rulesFailed &&
-    legal.length > 0 && animBacklog === 0;
+    legal.length > 0;
 
   let banner;
   if (!room || !state) {
@@ -463,10 +468,13 @@ function computeTurn() {
   } else if (isMyTurn) {
     if (rulesFailed) banner = t('resyncing');
     else if (!state.dice) banner = t('yourTurn');
-    else if (animBacklog > 0 || legal.length > 0) {
-      // Always state the next action, even mid-animation (play-test G).
+    else if (legal.length > 0) {
       banner = t('youRolled', { n: state.dice.value }) + ' — ' + t('tapPiece');
-    } else banner = t('noMoves');
+    } else {
+      // No legal move: say so atomically from this snapshot; never
+      // tell the player to tap a piece when the turn has passed.
+      banner = t('youRolled', { n: state.dice.value }) + ' — ' + t('noMoves');
+    }
   } else if (playing) {
     const seatData = room.seats && room.seats[state.turn];
     const who = seatData && seatData.name ? seatData.name : UI.seatName(state.turn);
@@ -524,7 +532,12 @@ function renderHudState() {
   });
 }
 
-/* Highlights, turn glow, turn sound — only once animations have settled. */
+/*
+ * Highlights, turn glow, turn sound — derived from the latest server
+ * snapshot immediately, even while dice/move animations are still
+ * playing. The highlight must be ON in the same moment the banner
+ * says "tap a glowing piece" (round-3 defect 4).
+ */
 function updateTurnUi() {
   const room = currentRoom;
   if (!room || room.status !== 'playing' || !room.state) {
@@ -535,12 +548,6 @@ function updateTurnUi() {
     return;
   }
   boardCall('setTurnGlow', room.state.turn);
-  if (animBacklog > 0) {
-    currentLegal = [];
-    boardCall('clearHighlights');
-    renderHudState();
-    return;
-  }
   const turn = computeTurn();
   currentLegal = turn.legal;
   if (turn.canMovePieces && mySeat() != null) {
@@ -858,9 +865,23 @@ function handleRoom(room, role, kind) {
   prevStatus = room.status;
   UI.showScreen('hud');
   setAmbient(true);
+  // Any moveSeq / turn / dice change invalidates yesterday's toast
+  // and highlight unconditionally (late click, auto-move, pass):
+  // clear first, then derive everything from this snapshot only.
+  // processStateSync may then fire this snapshot's own toast.
+  const st = room.state || {};
+  const snapshotKey = [room.id, room.status, st.moveSeq || 0,
+    st.turn == null ? '' : st.turn,
+    st.dice ? st.dice.seq + ':' + st.dice.value : '-',
+    st.winner == null ? '' : st.winner].join('|');
+  if (snapshotKey !== lastTurnSnapshotKey) {
+    lastTurnSnapshotKey = snapshotKey;
+    currentLegal = [];
+    boardCall('clearHighlights');
+    if (UI.clearToasts) UI.clearToasts();
+  }
   processStateSync(room);
-  if (animBacklog === 0) updateTurnUi();
-  else renderHudState();
+  updateTurnUi();
   maybeShowWinner();
 }
 
@@ -1466,10 +1487,17 @@ function applySettings(settings) {
   document.body.classList.toggle('high-contrast', !!settings.highContrast);
   document.body.classList.toggle('reduced-motion', !!settings.reducedMotion);
 }
+function renderVersion() {
+  const node = document.getElementById('app-version');
+  if (node && window.LudoVersion) {
+    node.textContent = t('versionLabel', { version: window.LudoVersion });
+  }
+}
 function setLanguage(code) {
   if (!I18N) return;
   I18N.setLang(code);
   I18N.applyStatic(document);
+  renderVersion();
   const langSelect = document.getElementById('lang-select');
   if (langSelect) langSelect.value = I18N.lang();
   // Re-render every dynamic surface so no stale-language labels remain
@@ -1544,6 +1572,7 @@ function boot() {
   if (I18N) {
     I18N.setLang(I18N.detect());
     I18N.applyStatic(document);
+    renderVersion();
   }
   wireCommunity();
   initBoard();

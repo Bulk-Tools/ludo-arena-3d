@@ -195,6 +195,11 @@
         row(pair[1], check);
       });
 
+      heading(body, t('about'));
+      para(body, t('versionLabel', {
+        version: window.LudoVersion || ''
+      }));
+
       if (profileCreds) {
         heading(body, t('profile'));
         para(body, t('yourCode') + ': ' + profileCreds.playerId);
@@ -616,6 +621,18 @@
     });
     return rows.slice(0, 50);
   }
+  // Pure + exported for tests: my own zero-game profile never gets a
+  // leaderboard row (leaderboardRows already filters it); instead the
+  // panel explains how to appear. True when I have a profile identity
+  // but no finished game yet (own entry absent or played = 0).
+  function leaderboardHintNeeded(players, ownId, ownProfile) {
+    if (!ownId && !ownProfile) return false;
+    if (ownProfile && ownProfile.stats &&
+        Number(ownProfile.stats.played) > 0) return false;
+    var mine = ownId && players ? players[ownId] : null;
+    if (mine && mine.stats && Number(mine.stats.played) > 0) return false;
+    return true;
+  }
   function renderLeaderboard(players) {
     lastPlayers = players;
     var list = $('leaderboard-list');
@@ -623,8 +640,13 @@
     var rows = leaderboardRows(players, lbMode);
     function score(p) { return leaderboardScore(p, lbMode); }
     list.textContent = '';
+    var hint = leaderboardHintNeeded(
+      players, profileCreds && profileCreds.playerId, profile);
     if (!rows.length) {
       list.appendChild(el('p', 'muted', t('noRankedYet')));
+      if (hint) {
+        list.appendChild(el('p', 'muted', t('firstGameLeaderboardHint')));
+      }
       return;
     }
     rows.forEach(function (p, i) {
@@ -648,6 +670,9 @@
       }
       list.appendChild(row);
     });
+    if (hint) {
+      list.appendChild(el('p', 'muted', t('firstGameLeaderboardHint')));
+    }
   }
   function watchLeaderboard() {
     var s = session();
@@ -660,10 +685,37 @@
   }
 
   // ------------------------------------------------------------ lobby chat
-  // Dedupe by stable id when present, else sender+ts+text: a retried
-  // intent or double snapshot must never show a message twice.
-  function dedupeChat(messages, collapseConsecutive) {
+  // Lobby duplicate collapse (round-3 defect): legacy rows already in
+  // the DB can repeat the same display name + text under different
+  // pids, levels, flags and timestamps, and not necessarily back to
+  // back (other messages / a timestamped variant can sit between
+  // them). The collapse key is therefore ONLY normalised display
+  // name + normalised text/emote — pid/level/flag/ts/id are ignored.
+  // Normalisation folds case, whitespace and a trailing epoch-style
+  // timestamp (live-test messages), and strips flag/level decorations
+  // from a legacy display name. Room chat (collapse=false) keeps
+  // legitimate repeats; only exact id / sender+ts+text retries dedupe.
+  function normaliseChatName(name) {
+    return String(name || '')
+      .replace(/[\u{1F1E6}-\u{1F1FF}]/gu, ' ') // flag emoji
+      .replace(/\b(?:lv|level)\s*\d+\b/gi, ' ')
+      .replace(/درجہ\s*\d+/g, ' ')
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .trim().replace(/\s+/g, ' ').toLowerCase();
+  }
+  function normaliseChatText(text) {
+    return String(text || '')
+      .normalize('NFKC')
+      .replace(/\s+/g, ' ')
+      .trim().toLowerCase()
+      // Trailing epoch seconds/ms from test messages: "... 1765530000000."
+      .replace(/[\s:.-]*\b1\d{9,12}\b[.!?]*$/, '')
+      .replace(/[.!?]+$/, '')
+      .trim();
+  }
+  function dedupeChat(messages, collapse) {
     var seen = {};
+    var seenCollapsed = {};
     var out = [];
     (messages || []).forEach(function (m) {
       if (!m) return;
@@ -671,15 +723,11 @@
         : [m.pid || m.uid || '', m.ts || '', m.text || m.emote || ''].join('|');
       if (seen[key]) return;
       seen[key] = true;
-      // Lobby: real duplicate rows already in the DB (same sender name
-      // + identical text back-to-back, e.g. repeated live-test runs
-      // under fresh pids) collapse to one rendered line.
-      if (collapseConsecutive && out.length) {
-        var prev = out[out.length - 1];
-        var sameSender = (m.pid && prev.pid && m.pid === prev.pid) ||
-          (m.name && prev.name && m.name === prev.name);
-        if (sameSender && (m.text || '') === (prev.text || '') &&
-            (m.emote || '') === (prev.emote || '')) return;
+      if (collapse) {
+        var collapseKey = normaliseChatName(m.name) + '|' +
+          normaliseChatText(m.text || m.emote || '');
+        if (collapseKey !== '|' && seenCollapsed[collapseKey]) return;
+        seenCollapsed[collapseKey] = true;
       }
       out.push(m);
     });
@@ -1116,6 +1164,7 @@
     renderRoomChat: renderRoomChat,
     resetChat: resetChat,
     leaderboardRows: leaderboardRows,
+    leaderboardHintNeeded: leaderboardHintNeeded,
     dedupeChat: dedupeChat,
     updateRejoinPanel: updateRejoinPanel,
     renderFeatured: renderFeatured,

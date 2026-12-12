@@ -788,7 +788,9 @@ function buildPieces() {
   pieceObjs = []; hitMeshes = [];
   const geo = pawnGeometry();
   const capGeo = new THREE.CylinderGeometry(0.1, 0.115, 0.045, 32);
-  const ringGeo = new THREE.RingGeometry(0.42, 0.58, 48);
+  // Larger than the painted base socket (r=0.62 + seat-colour stroke):
+  // the white/cyan double ring must read OUTSIDE the red socket ring.
+  const ringGeo = new THREE.RingGeometry(0.68, 0.86, 64);
   const proxyGeo = new THREE.CylinderGeometry(0.78, 0.78, 1.35, 10);
   const proxyMat = new THREE.MeshBasicMaterial({ visible: false });
   for (let seat = 0; seat < 4; seat++) {
@@ -829,7 +831,7 @@ function buildPieces() {
         side: THREE.DoubleSide, depthWrite: false, depthTest: false,
       }));
       const ringInner = new THREE.Mesh(
-        new THREE.RingGeometry(0.34, 0.44, 48),
+        new THREE.RingGeometry(0.54, 0.68, 64),
         new THREE.MeshBasicMaterial({
           color: 0xffffff, transparent: true, opacity: 1,
           side: THREE.DoubleSide, depthWrite: false, depthTest: false,
@@ -838,10 +840,10 @@ function buildPieces() {
       ringInner.renderOrder = 999;
       ring.add(ringOuter, ringInner);
       ring.rotation.x = -Math.PI / 2;
-      ring.position.y = 0.12;
+      ring.position.y = 0.2; // above board/socket, depth-test off
       ring.visible = false;
       scene.add(ring);
-      pieceObjs[seat].push({ group, body, ring, mat, targetScale: 1 });
+      pieceObjs[seat].push({ group, body, ring, mat, seat, idx, targetScale: 1 });
     }
   }
 }
@@ -1114,8 +1116,9 @@ function frame(now) {
       if (o.mat) o.mat.emissiveIntensity = active ? 0.9 : 0;
       if (active) {
         o.ring.position.x = o.group.position.x;
+        o.ring.position.y = 0.2;
         o.ring.position.z = o.group.position.z;
-        o.ring.scale.setScalar(Math.max(0.85, o.group.scale.x));
+        o.ring.scale.setScalar(Math.max(1, o.group.scale.x));
         if (!processing) o.body.position.y = 0.14;
       } else if (!processing && o.body.position.y !== 0) {
         o.body.position.y = 0;
@@ -1283,7 +1286,8 @@ function setPieces(pieces) {
         const rowLen = Array.isArray(pieces[seat]) ? pieces[seat].length : 4;
         for (let idx = 0; idx < 4; idx++) {
           pieceObjs[seat][idx].group.visible = idx < rowLen;
-          pieceObjs[seat][idx].ring.visible = false;
+          pieceObjs[seat][idx].ring.visible =
+            highlightSet.has(seat * 4 + idx);
         }
       }
     }
@@ -1291,6 +1295,7 @@ function setPieces(pieces) {
   cancelAnimations();
   if (dice) { dice.position.copy(diceHome); dice.scale.set(1, 1, 1); }
   applyLayoutInstant();
+  syncHighlightVisuals();
 }
 
 function animateRoll(value) {
@@ -1310,14 +1315,31 @@ function animateMove(seat, piece, from, to, captured) {
   if (!pieceObjs.length) return Promise.resolve();
   return runExclusive((gen) => doMove(seat, piece, from, to, captured, gen));
 }
+// Apply highlight visuals synchronously (no fade-in, no waiting for
+// the next frame): ring visible + emissive floor the instant the
+// banner says to tap a piece, base sockets included.
+function syncHighlightVisuals() {
+  if (!pieceObjs.length) return;
+  for (const row of pieceObjs) for (const o of row) {
+    const active = highlightSet.has(o.seat * 4 + o.idx);
+    o.ring.visible = active;
+    if (o.mat) o.mat.emissiveIntensity = active ? 0.9 : 0;
+    if (active) {
+      o.ring.position.set(o.group.position.x, 0.2, o.group.position.z);
+      o.ring.scale.setScalar(Math.max(1, o.group.scale.x));
+      o.body.position.y = 0.14;
+    } else if (o.body.position.y !== 0) {
+      o.body.position.y = 0;
+    }
+  }
+}
 function setHighlights(seat, pieceIndices) {
   highlightSet = new Set((pieceIndices || []).map((i) => seat * 4 + i));
+  syncHighlightVisuals();
 }
 function clearHighlights() {
   highlightSet = new Set();
-  if (pieceObjs.length) {
-    for (const row of pieceObjs) for (const o of row) { o.ring.visible = false; o.body.position.y = 0; }
-  }
+  syncHighlightVisuals();
 }
 function setTurnGlow(seatOrNull) {
   turnGlowSeat = seatOrNull;
