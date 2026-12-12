@@ -1,0 +1,2039 @@
+// Ludo Arena 3D — multiplayer session layer.
+//
+// UMD: window.Net in the browser, module.exports in Node.
+// Touches neither DOM nor Firebase at load time.
+//
+// Two session kinds share one API (uid, name, setName, joinPresence,
+// leavePresence, onOnline, onlineCount, listRooms, createRoom,
+// quickMatch, joinRoom, spectateRoom, leaveRoom, onRoom, room, role,
+// setReady, addBot, removeBot, startGame, rematch, roll, move, destroy):
+//   - createSession(memoryTransport(), opts)
+//       Fully local vs-computer game on an in-memory JSON tree. The whole
+//       flow (presence, rooms, bot driving, turn timer, takeover) runs
+//       here because there is no server and no score to protect.
+//   - createOnlineSession({config, name, rules, bot, apiBase})
+//       SERVER-AUTHORITATIVE online play: clients send intents via
+//       HTTPS POST /api/* with a Firebase Anonymous Auth ID token; the
+//       server decides dice/moves/winner and writes RTDB; clients listen
+//       to rooms READ-ONLY. The only client write is presence/{own uid}.
+//       Nobody can forge game state or scores from devtools.
+//
+// Data model (fixed; DB rules are set for this shape):
+//   presence/{uid} = {name, ts}
+//   rooms/{roomId} = {name, host, status, createdAt, startedAt,
+//                     seats:{0..3:{uid,name,bot,ready}|null},
+//                     spectators:{uid:{name,ts}}, state|null, log[<=30]}
+//   state = {turn, dice:{value,by,seq,ts}|null, pieces:[[4 ints]x4],
+//            moveSeq, winner|null,
+//            lastMove:{seat,piece,from,to,captured:[{seat,piece}],ts}|null,
+//            sixStreak}
+// Seats: 0 Red, 1 Green, 2 Yellow, 3 Blue. Piece pos: -1 base,
+// 0..50 track, 51..55 home column, 56 finished.
+(function (root, factory) {
+  if (typeof module === "object" && module.exports) {
+    module.exports = factory();
+  } else {
+    root.Net = factory();
+  }
+})(typeof self !== "undefined" ? self : this, function () {
+  "use strict";
+
+  // ---------------------------------------------------------------- helpers
+
+  function clone(v) {
+    if (v === null || v === undefined) return v === undefined ? null : null;
+    return JSON.parse(JSON.stringify(v));
+  }
+
+  function isObj(v) {
+    return v !== null && typeof v === "object" && !Array.isArray(v);
+  }
+
+  function toInt(v, dflt) {
+    var n = typeof v === "number" ? v : parseInt(v, 10);
+    return isFinite(n) ? Math.floor(n) : dflt;
+  }
+
+  // Firebase turns sparse arrays into objects with numeric keys; accept both.
+  function toArray(v) {
+    if (Array.isArray(v)) return v.slice();
+    if (isObj(v)) {
+      return Object.keys(v)
+        .filter(function (k) { return /^\d+$/.test(k); })
+        .sort(function (a, b) { return Number(a) - Number(b); })
+        .map(function (k) { return v[k]; });
+    }
+    return [];
+  }
+
+  function parsePath(path) {
+    if (!path) return [];
+    return String(path).split("/").filter(function (s) { return s.length > 0; });
+  }
+
+  var FALLBACK_COLORS = ["Red", "Green", "Yellow", "Blue"];
+
+  function capitalize(s) {
+    s = String(s == null ? "" : s);
+    return s.length ? s.charAt(0).toUpperCase() + s.slice(1) : s;
+  }
+
+  // ---------------------------------------------------------- normalization
+  // Firebase stores seats as an object {"0":..,"1":..} and drops nulls, so
+  // every read is normalized to the canonical in-memory shape here.
+
+  function normalizePieces(raw) {
+    var rows = toArray(raw);
+    var out = [];
+    for (var s = 0; s < 4; s++) {
+      var row = toArray(rows[s]);
+      var r = [];
+      for (var p = 0; p < 4; p++) r.push(toInt(row[p], -1));
+      out.push(r);
+    }
+    return out;
+  }
+
+  function normalizeSeat(raw) {
+    if (!isObj(raw) || !raw.uid) return null;
+    return {
+      uid: String(raw.uid),
+      name: raw.name != null ? String(raw.name) : "",
+      bot: !!raw.bot,
+      ready: !!raw.ready
+    };
+  }
+
+  function normalizeSeats(raw) {
+    var out = [null, null, null, null];
+    if (Array.isArray(raw) || isObj(raw)) {
+      for (var i = 0; i < 4; i++) out[i] = normalizeSeat(raw[i] != null ? raw[i] : raw[String(i)]);
+    }
+    return out;
+  }
+
+  function seatsToObj(seats) {
+    var o = {};
+    for (var i = 0; i < 4; i++) o[String(i)] = seats[i] ? clone(seats[i]) : null;
+    return o;
+  }
+
+  function normalizeLog(raw) {
+    return toArray(raw)
+      .filter(function (x) { return typeof x === "string"; })
+      .slice(-30);
+  }
+
+  function normalizeState(raw) {
+    if (!isObj(raw)) return null;
+    var dice = null;
+    if (isObj(raw.dice)) {
+      dice = {
+        value: toInt(raw.dice.value, 0),
+        by: raw.dice.by != null ? String(raw.dice.by) : "",
+        seq: toInt(raw.dice.seq, 0),
+        ts: toInt(raw.dice.ts, 0)
+      };
+    }
+    var lastMove = null;
+    if (isObj(raw.lastMove)) {
+      lastMove = {
+        seat: toInt(raw.lastMove.seat, -1),
+        piece: toInt(raw.lastMove.piece, -1),
+        from: toInt(raw.lastMove.from, -1),
+        to: toInt(raw.lastMove.to, -1),
+        captured: toArray(raw.lastMove.captured).filter(isObj).map(function (c) {
+          return { seat: toInt(c.seat, -1), piece: toInt(c.piece, -1) };
+        }),
+        ts: toInt(raw.lastMove.ts, 0)
+      };
+      if (raw.lastMove.forfeit) lastMove.forfeit = true;
+      if (raw.lastMove.pass) lastMove.pass = true;
+    }
+    return {
+      turn: toInt(raw.turn, 0),
+      dice: dice,
+      pieces: normalizePieces(raw.pieces),
+      moveSeq: toInt(raw.moveSeq, 0),
+      winner: raw.winner === null || raw.winner === undefined ? null : toInt(raw.winner, null),
+      lastMove: lastMove,
+      sixStreak: toInt(raw.sixStreak, 0)
+    };
+  }
+
+  function normalizeRoom(raw, id, nowMs) {
+    if (!isObj(raw)) return null;
+    var spectators = {};
+    if (isObj(raw.spectators)) {
+      Object.keys(raw.spectators).forEach(function (uid) {
+        var sp = raw.spectators[uid];
+        if (isObj(sp)) {
+          spectators[uid] = {
+            name: sp.name != null ? String(sp.name) : "",
+            ts: toInt(sp.ts, 0)
+          };
+        }
+      });
+    }
+    var spectatorCount = 0;
+    Object.keys(spectators).forEach(function (uid) {
+      if (nowMs == null || nowMs - spectators[uid].ts <= 90000) spectatorCount++;
+    });
+    return {
+      id: id,
+      name: raw.name != null ? String(raw.name) : "",
+      host: raw.host != null ? String(raw.host) : null,
+      status: raw.status === "playing" || raw.status === "finished" ? raw.status : "waiting",
+      createdAt: toInt(raw.createdAt, 0),
+      startedAt: raw.startedAt == null ? null : toInt(raw.startedAt, 0),
+      seats: normalizeSeats(raw.seats),
+      spectators: spectators,
+      spectatorCount: spectatorCount,
+      state: normalizeState(raw.state),
+      log: normalizeLog(raw.log)
+    };
+  }
+
+  function initialState(turn) {
+    return {
+      turn: turn,
+      dice: null,
+      pieces: [[-1, -1, -1, -1], [-1, -1, -1, -1], [-1, -1, -1, -1], [-1, -1, -1, -1]],
+      moveSeq: 0,
+      winner: null,
+      lastMove: null,
+      sixStreak: 0
+    };
+  }
+
+
+  // Lobby summaries from a raw rooms map: hide long-finished rooms and
+  // abandoned waiting rooms (host gone > 5 min), newest first.
+  function summarizeRooms(raw, nowMs, presenceMap, presenceLoaded) {
+    function present(u) {
+      if (!u) return false;
+      var entry = presenceMap ? presenceMap[u] : null;
+      return !!entry && nowMs - toInt(entry.ts, 0) <= 90000;
+    }
+    return Object.keys(isObj(raw) ? raw : {})
+      .map(function (id) { return normalizeRoom(raw[id], id, nowMs); })
+      .filter(function (rm) {
+        if (!rm) return false;
+        if (rm.status === "finished") {
+          var finishedAt = rm.state && rm.state.lastMove ? rm.state.lastMove.ts : rm.createdAt;
+          if (nowMs - finishedAt > 10 * 60 * 1000) return false;
+        }
+        if (rm.status === "waiting" && presenceLoaded &&
+            !present(rm.host) && nowMs - rm.createdAt > 5 * 60 * 1000) {
+          return false; // abandoned lobby
+        }
+        return true;
+      })
+      .sort(function (a, b) { return b.createdAt - a.createdAt; })
+      .map(function (rm) {
+        return {
+          id: rm.id, name: rm.name, host: rm.host, status: rm.status,
+          createdAt: rm.createdAt, seats: rm.seats,
+          spectatorCount: rm.spectatorCount
+        };
+      });
+  }
+
+  // -------------------------------------------------------- memory transport
+  // JSON tree shared by every session on it (simulates one Firebase DB).
+  // Listeners fire async (queueMicrotask) with a snapshot captured at write
+  // time, so observers see every intermediate state, like the real network.
+
+  function memoryTransport() {
+    var tree = {};
+    var listeners = []; // {path, parts, cb, active}
+    var disconnectPaths = {}; // path -> true
+
+    function valueAt(parts) {
+      var node = tree;
+      for (var i = 0; i < parts.length; i++) {
+        if (!isObj(node) && !Array.isArray(node)) return null;
+        node = node[parts[i]];
+        if (node === undefined) return null;
+      }
+      return node === undefined ? null : clone(node);
+    }
+
+    function setAt(parts, value) {
+      if (parts.length === 0) {
+        tree = isObj(value) ? clone(value) : {};
+        return;
+      }
+      var node = tree;
+      for (var i = 0; i < parts.length - 1; i++) {
+        if (!isObj(node[parts[i]])) node[parts[i]] = {};
+        node = node[parts[i]];
+      }
+      var key = parts[parts.length - 1];
+      if (value === null || value === undefined) delete node[key];
+      else node[key] = clone(value);
+    }
+
+    function overlaps(a, b) {
+      // a, b are part arrays; true if one is an ancestor of (or equal to) other.
+      var n = Math.min(a.length, b.length);
+      for (var i = 0; i < n; i++) if (a[i] !== b[i]) return false;
+      return true;
+    }
+
+    function notify(changedParts) {
+      listeners.slice().forEach(function (l) {
+        if (!l.active || !overlaps(l.parts, changedParts)) return;
+        var snapshot = valueAt(l.parts);
+        queueMicrotask(function () {
+          if (l.active) l.cb(snapshot);
+        });
+      });
+    }
+
+    var transport = {
+      get: function (path) {
+        return Promise.resolve(valueAt(parsePath(path)));
+      },
+      set: function (path, value) {
+        var parts = parsePath(path);
+        setAt(parts, value === undefined ? null : value);
+        notify(parts);
+        return Promise.resolve();
+      },
+      update: function (path, partial) {
+        var parts = parsePath(path);
+        var current = valueAt(parts);
+        var merged = isObj(current) ? current : {};
+        Object.keys(partial || {}).forEach(function (k) {
+          if (partial[k] === null || partial[k] === undefined) delete merged[k];
+          else merged[k] = clone(partial[k]);
+        });
+        setAt(parts, merged);
+        notify(parts);
+        return Promise.resolve();
+      },
+      remove: function (path) {
+        return transport.set(path, null);
+      },
+      onValue: function (path, cb) {
+        var l = { path: path, parts: parsePath(path), cb: cb, active: true };
+        listeners.push(l);
+        var snapshot = valueAt(l.parts);
+        queueMicrotask(function () {
+          if (l.active) cb(snapshot);
+        });
+        return function unsubscribe() {
+          l.active = false;
+          var i = listeners.indexOf(l);
+          if (i !== -1) listeners.splice(i, 1);
+        };
+      },
+      transaction: function (path, fn) {
+        // Synchronous body = atomic on the JS thread, like the server.
+        var parts = parsePath(path);
+        var current = valueAt(parts);
+        var next = fn(clone(current));
+        if (next === undefined) {
+          return Promise.resolve({ committed: false, value: current });
+        }
+        setAt(parts, next);
+        notify(parts);
+        return Promise.resolve({ committed: true, value: valueAt(parts) });
+      },
+      onDisconnectRemove: function (path) {
+        disconnectPaths[parsePath(path).join("/")] = true;
+        return Promise.resolve();
+      },
+
+      // Test helpers (memory transport only): simulate a crashed client.
+      // Removes presence/{uid} and fires listeners, exactly like Firebase
+      // running the registered onDisconnect().remove() for presence.
+      _dropPresence: function (uid) {
+        return transport.remove("presence/" + uid);
+      },
+      _simulateDisconnect: function (uid) {
+        var paths = Object.keys(disconnectPaths).filter(function (p) {
+          if (!uid) return true;
+          var parts = p.split("/");
+          return parts.indexOf(uid) !== -1;
+        });
+        paths.forEach(function (p) { delete disconnectPaths[p]; });
+        var jobs = paths.map(function (p) { return transport.remove(p); });
+        if (uid) jobs.push(transport._dropPresence(uid));
+        return Promise.all(jobs);
+      }
+    };
+    return transport;
+  }
+
+// --------------------------------------------------- online session (server)
+// SERVER-AUTHORITATIVE online play. The client NEVER writes rooms: it
+// sends intents (HTTPS POST /api/* with a Firebase Anonymous Auth ID
+// token), the server decides dice/moves/winner and writes RTDB, and the
+// client only listens to rooms read-only. The single client write left
+// is presence/{own uid} (enforced by DB rules). A cheater with devtools
+// therefore cannot forge dice, pieces, turns or scores.
+//
+// createOnlineSession({config, name, rules, bot, apiBase}) returns the
+// same session API as createSession(), so main.js/ui.js barely change.
+// uid is the anonymous-auth uid: null until auth resolves (session.uid
+// is filled in then); every method awaits auth internally.
+
+  function validateFirebaseConfig(config) {
+    var fb = typeof window !== "undefined" ? window.firebase : null;
+    if (
+      !config ||
+      !config.apiKey ||
+      String(config.apiKey).indexOf("PASTE") !== -1 ||
+      !config.databaseURL ||
+      String(config.databaseURL).indexOf("PASTE") !== -1 ||
+      !fb ||
+      typeof fb.initializeApp !== "function" ||
+      typeof fb.database !== "function" ||
+      typeof fb.auth !== "function"
+    ) {
+      throw new Error("Firebase not configured");
+    }
+    return fb;
+  }
+
+  function createOnlineSession(opts) {
+    opts = opts || {};
+    var config = opts.config;
+    var apiBase = opts.apiBase != null ? String(opts.apiBase) : "";
+    var name = opts.name != null ? String(opts.name) : "Player";
+    // 5 s: the server treats a host as away after 15 s without a
+    // heartbeat, so presence must refresh well inside that window.
+    var heartbeatMs = opts.heartbeatMs != null ? opts.heartbeatMs : 5000;
+    var tickMs = opts.tickMs != null ? opts.tickMs : 1500;
+    var botDelayMs = opts.botDelayMs != null ? opts.botDelayMs : [700, 1200];
+    var scheduler = opts.scheduler || {
+      setTimeout: function (fn, ms) { return setTimeout(fn, ms); },
+      clearTimeout: function (id) { clearTimeout(id); },
+      setInterval: function (fn, ms) { return setInterval(fn, ms); },
+      clearInterval: function (id) { clearInterval(id); }
+    };
+    var random = typeof opts.random === "function" ? opts.random : Math.random;
+    var now = typeof opts.now === "function" ? opts.now : Date.now;
+    var fetchImpl = typeof opts.fetchImpl === "function"
+      ? opts.fetchImpl
+      : (typeof fetch !== "undefined" ? fetch : null);
+
+    function rules() {
+      var r = opts.rules ||
+        (typeof window !== "undefined" ? window.LudoRules : null);
+      if (!r) throw new Error("LudoRules not available");
+      return r;
+    }
+    function botChoose(pieces, seat, diceValue, legal) {
+      var bot = opts.bot ||
+        (typeof window !== "undefined" ? window.LudoBot : null);
+      if (bot && typeof bot.chooseMove === "function") {
+        var mv = bot.chooseMove(clone(pieces), seat, diceValue, legal, random);
+        if (mv) return mv;
+      }
+      return legal.length ? legal[0] : null; // never freeze the room
+    }
+    function botDelay() {
+      if (Array.isArray(botDelayMs)) {
+        var lo = botDelayMs[0], hi = botDelayMs[1] != null ? botDelayMs[1] : lo;
+        return lo + random() * Math.max(0, hi - lo);
+      }
+      return botDelayMs;
+    }
+
+    // Local state ------------------------------------------------------------
+    var uid = null; // anonymous-auth uid, set once auth resolves
+    var app = null;
+    var db = null;
+    var auth = null;
+    var authPromise = null;
+    var roomId = null;
+    var room = null; // normalized, read-only snapshot
+    var role = { seat: null, spectator: false, host: false };
+    var roomRef = null;
+    var roomHandler = null;
+    var presenceMap = {};
+    var presenceLoaded = false;
+    var presenceRef = null; // listener on "presence"
+    var presenceHandler = null;
+    var presenceJoined = false;
+    var heartbeatTimer = null;
+    var tickTimer = null;
+    var destroyed = false;
+    var connected = true;
+    var connectionRef = null;
+    var connectionHandler = null;
+    var roomCbs = [];
+    var onlineCbs = [];
+    var connectionCbs = [];
+    var listSubs = []; // {cb, raw, ref, handler}
+    var pendingBotKey = null;
+    var pendingBotTimer = null;
+    var rollInFlight = false;
+    var moveInFlightSeq = -1;
+
+    function isPresent(u) {
+      if (!u) return false;
+      var entry = presenceMap[u];
+      return !!entry && now() - toInt(entry.ts, 0) <= 90000;
+    }
+    function onlineCount() {
+      return Object.keys(presenceMap).filter(isPresent).length;
+    }
+    function mySeatIndex() {
+      if (!room || !uid) return null;
+      for (var i = 0; i < 4; i++) {
+        if (room.seats[i] && room.seats[i].uid === uid) return i;
+      }
+      return null;
+    }
+    // Live role is always derived from the snapshot + own uid; any role
+    // in an API response is only a provisional hint until it lands.
+    function computeRole() {
+      var seat = mySeatIndex();
+      return {
+        seat: seat,
+        spectator: seat === null && !!(room && uid && room.spectators[uid]),
+        host: !!(room && uid && room.host === uid)
+      };
+    }
+    // Who sends bot intents: the host while present, else the lowest-seat
+    // present human. The server re-validates, so a duplicate driver (e.g.
+    // stale presence) is harmless — its intents are simply rejected.
+    function driverUid() {
+      if (!room) return null;
+      if (room.host && isPresent(room.host)) return room.host;
+      for (var i = 0; i < 4; i++) {
+        var s = room.seats[i];
+        if (s && !s.bot && isPresent(s.uid)) return s.uid;
+      }
+      return null;
+    }
+
+    function emitRoom() {
+      var snapshot = room ? clone(room) : null;
+      var r = clone(role);
+      roomCbs.slice().forEach(function (cb) { cb(clone(snapshot), clone(r)); });
+    }
+    function emitOnline() {
+      var count = onlineCount();
+      onlineCbs.slice().forEach(function (cb) { cb(count); });
+    }
+    function emitListSub(sub) {
+      if (!sub.raw) return;
+      sub.cb(summarizeRooms(sub.raw, now(), presenceMap, presenceLoaded));
+    }
+    function emitAllLists() { listSubs.slice().forEach(emitListSub); }
+
+    // ------------------------------------------------------------------ auth
+
+    function ensureAuth() {
+      if (authPromise) return authPromise;
+      authPromise = Promise.resolve().then(function () {
+        var fb = validateFirebaseConfig(config);
+        if (fb.apps && fb.apps.length > 0) {
+          app = fb.app(); // initializeApp once; reuse the existing app
+        } else {
+          app = fb.initializeApp(config);
+        }
+        db = typeof app.database === "function" ? app.database() : fb.database(app);
+        auth = typeof app.auth === "function" ? app.auth() : fb.auth(app);
+        if (auth.currentUser) return auth.currentUser;
+        return auth.signInAnonymously().then(function (cred) {
+          return cred && cred.user ? cred.user : auth.currentUser;
+        });
+      }).then(function (user) {
+        if (!user || !user.uid) throw new Error("Sign-in failed");
+        uid = String(user.uid);
+        session.uid = uid;
+        watchConnection();
+        return user;
+      }).catch(function (err) {
+        authPromise = null; // allow a later retry (e.g. back online)
+        session.lastError = "Could not sign in — check your connection";
+        throw err;
+      });
+      return authPromise;
+    }
+
+    // .info/connected: surface reconnects and re-register presence +
+    // onDisconnect after a drop (both are per-connection server-side).
+    function watchConnection() {
+      if (connectionRef || !db) return;
+      connectionRef = db.ref(".info/connected");
+      connectionHandler = function (snap) {
+        var isConnected = snap.val() === true;
+        if (isConnected === connected && presenceJoined) {
+          if (isConnected) writePresence();
+          return;
+        }
+        connected = isConnected;
+        session.connected = connected;
+        connectionCbs.slice().forEach(function (cb) { cb(connected); });
+        if (connected && presenceJoined) writePresence();
+      };
+      connectionRef.on("value", connectionHandler);
+    }
+
+    // --------------------------------------------------------------- intents
+    // POST one intent; resolves the parsed body on {ok:true}, or null on
+    // any failure with session.lastError set to a friendly message.
+    // Never rejects, so fire-and-forget callers cannot leak rejections.
+    function intent(action, body) {
+      if (!fetchImpl) {
+        session.lastError = "Online play is unavailable in this browser";
+        return Promise.resolve(null);
+      }
+      return ensureAuth().then(function (user) {
+        return user.getIdToken();
+      }).then(function (token) {
+        return fetchImpl(apiBase + "/api/" + action, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + token
+          },
+          body: JSON.stringify(body || {})
+        });
+      }).then(function (res) {
+        return res.json().then(function (data) {
+          return { status: res.status, data: data };
+        }, function () {
+          return { status: res.status, data: null }; // e.g. static preview 404 page
+        });
+      }).then(function (result) {
+        var data = result.data;
+        if (data && data.ok === true) {
+          session.lastError = null;
+          return data;
+        }
+        session.lastError = data && typeof data.error === "string" && data.error
+          ? data.error
+          : "Online server unavailable — try again in a moment";
+        return null;
+      }).catch(function () {
+        session.lastError = "Connection lost — check your internet and try again";
+        return null;
+      });
+    }
+
+    function intentBool(action, body) {
+      return intent(action, body).then(function (data) { return !!data; });
+    }
+
+    // -------------------------------------------------------------- presence
+    // The ONLY client write in online mode: presence/{own uid}.
+
+    function writePresence() {
+      if (!db || !uid) return Promise.resolve();
+      var ref = db.ref("presence/" + uid);
+      ref.onDisconnect().remove();
+      return ref.set({ name: name, ts: now() }).catch(function () {
+        // Heartbeat retries; presence is best-effort, never fatal.
+      });
+    }
+
+    function ensurePresenceListener() {
+      if (presenceRef) return Promise.resolve();
+      return ensureAuth().then(function () {
+        if (presenceRef) return;
+        presenceRef = db.ref("presence");
+        presenceHandler = function (snap) {
+          var value = snap.val();
+          presenceMap = isObj(value) ? value : {};
+          presenceLoaded = true;
+          emitOnline();
+          emitAllLists();
+          evaluateBot();
+        };
+        presenceRef.on("value", presenceHandler);
+      });
+    }
+
+    var lastSpectatorRefresh = 0;
+    function heartbeat() {
+      if (presenceJoined) writePresence();
+      // Spectator entries are pruned server-side after 180 s; refresh
+      // ours every minute while watching so the count stays truthful.
+      if (roomId && role.spectator && role.seat === null &&
+          now() - lastSpectatorRefresh >= 60000) {
+        lastSpectatorRefresh = now();
+        intent("spectate-join", { roomId: roomId, name: name });
+      }
+    }
+
+    function joinPresence() {
+      presenceJoined = true;
+      return ensurePresenceListener().then(function () {
+        if (!heartbeatTimer) {
+          heartbeatTimer = scheduler.setInterval(heartbeat, heartbeatMs);
+        }
+        return writePresence();
+      });
+    }
+
+    function leavePresence() {
+      presenceJoined = false;
+      if (heartbeatTimer) {
+        scheduler.clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
+      }
+      if (!db || !uid) return Promise.resolve();
+      var ref = db.ref("presence/" + uid);
+      ref.onDisconnect().cancel();
+      return ref.remove().catch(function () { /* onDisconnect covers us */ });
+    }
+
+    // ------------------------------------------------------------ room entry
+
+    function clearPendingBot() {
+      if (pendingBotTimer !== null) {
+        scheduler.clearTimeout(pendingBotTimer);
+        pendingBotTimer = null;
+      }
+      pendingBotKey = null;
+    }
+
+    function startTick() {
+      if (tickTimer) return;
+      tickTimer = scheduler.setInterval(function () {
+        if (destroyed || !roomId) return;
+        // Server advances expired turns, resolves passes, handles
+        // takeover/host migration. Result is intentionally ignored.
+        intent("tick", { roomId: roomId });
+        evaluateBot();
+      }, tickMs);
+    }
+
+    function stopTick() {
+      if (tickTimer) {
+        scheduler.clearInterval(tickTimer);
+        tickTimer = null;
+      }
+    }
+
+    function enterRoom(id, provisionalRole) {
+      if (roomId === id && roomRef) return;
+      exitLocalRoom(false);
+      roomId = id;
+      room = null;
+      role = provisionalRole && typeof provisionalRole === "object"
+        ? {
+            seat: provisionalRole.seat != null ? provisionalRole.seat : null,
+            spectator: !!provisionalRole.spectator,
+            host: !!provisionalRole.host
+          }
+        : { seat: null, spectator: false, host: false };
+      ensurePresenceListener().catch(function () { /* driver falls back */ });
+      ensureAuth().then(function () {
+        if (destroyed || roomId !== id || roomRef) return;
+        roomRef = db.ref("rooms/" + id); // read-only listener
+        roomHandler = function (snap) {
+          if (roomId !== id) return;
+          var value = snap.val();
+          if (!isObj(value)) {
+            // Room deleted server-side (everyone left / cleaned up).
+            exitLocalRoom(true);
+            return;
+          }
+          room = normalizeRoom(value, id, now());
+          role = computeRole();
+          emitRoom();
+          evaluateBot();
+        };
+        roomRef.on("value", roomHandler);
+      }).catch(function () { /* lastError set; intents will surface it */ });
+      startTick();
+      emitRoom();
+    }
+
+    function exitLocalRoom(notify) {
+      if (roomRef && roomHandler) roomRef.off("value", roomHandler);
+      roomRef = null;
+      roomHandler = null;
+      roomId = null;
+      room = null;
+      role = { seat: null, spectator: false, host: false };
+      clearPendingBot();
+      stopTick();
+      if (notify) emitRoom();
+    }
+
+    function leaveRoom() {
+      if (!roomId) return Promise.resolve();
+      var id = roomId;
+      var wasSpectator = role.spectator && role.seat === null;
+      exitLocalRoom(true);
+      // Best effort: if this POST never lands (tab closed, offline), the
+      // server tick/takeover path handles the vanished player. No
+      // sendBeacon: it cannot carry the Authorization header.
+      return intent(wasSpectator ? "spectate-leave" : "leave-room",
+        { roomId: id }).then(function () {});
+    }
+
+    function enterFromIntent(action, body, wantRoomId) {
+      var previous = roomId;
+      var leaveFirst = previous && previous !== (body && body.roomId)
+        ? leaveRoom()
+        : Promise.resolve();
+      return leaveFirst.then(function () {
+        return intent(action, body);
+      }).then(function (data) {
+        if (!data) throw new Error(session.lastError || "Online action failed");
+        var id = wantRoomId ? data.roomId : body.roomId;
+        if (!id) throw new Error("Online server returned no room");
+        enterRoom(String(id), data.role);
+        return wantRoomId ? String(id) : clone(role);
+      });
+    }
+
+    // ------------------------------------------------------------ bot driving
+
+    function evaluateBot() {
+      if (destroyed || !room || !roomId || room.status !== "playing" ||
+          !room.state || room.state.winner !== null) {
+        return;
+      }
+      var state = room.state;
+      var turnSeat = state.turn;
+      var seat = room.seats[turnSeat];
+      if (!seat || !seat.bot) return;
+      if (!uid || driverUid() !== uid) return;
+      var key = roomId + ":" + state.moveSeq + ":" + (state.dice ? "move" : "roll");
+      if (pendingBotKey === key) return; // already scheduled for this state
+      clearPendingBot();
+      pendingBotKey = key;
+      pendingBotTimer = scheduler.setTimeout(function () {
+        pendingBotTimer = null;
+        if (destroyed || !room || !room.state) { pendingBotKey = null; return; }
+        var cur = room.state;
+        var curKey = roomId + ":" + cur.moveSeq + ":" + (cur.dice ? "move" : "roll");
+        if (curKey !== key || cur.turn !== turnSeat ||
+            !room.seats[turnSeat] || !room.seats[turnSeat].bot ||
+            driverUid() !== uid) {
+          pendingBotKey = null;
+          evaluateBot();
+          return;
+        }
+        var done = function () {
+          // Clear so the next tick retries if the server did not act;
+          // if it did, the state key has changed and this is moot.
+          if (pendingBotKey === key) pendingBotKey = null;
+        };
+        if (!cur.dice) {
+          intent("roll", { roomId: roomId, seat: turnSeat }).then(done, done);
+          return;
+        }
+        var legal;
+        try {
+          legal = rules().legalMoves(clone(cur.pieces), turnSeat, cur.dice.value);
+        } catch (e) {
+          done();
+          return;
+        }
+        if (!legal.length) { done(); return; } // server tick resolves the pass
+        var mv = botChoose(cur.pieces, turnSeat, cur.dice.value, legal);
+        if (!mv) { done(); return; }
+        intent("move", {
+          roomId: roomId, seat: turnSeat, piece: mv.piece, moveSeq: cur.moveSeq
+        }).then(done, done);
+      }, botDelay());
+    }
+
+    // ------------------------------------------------------------------ API
+
+    var session = {
+      uid: null,
+      name: name,
+      lastError: null,
+      connected: true,
+
+      setName: function (newName) {
+        name = String(newName);
+        session.name = name;
+        // Presence updates now; the seat/spectator name is refreshed
+        // server-side on the next join/reclaim (clients cannot write rooms).
+        if (presenceJoined) return writePresence();
+        return Promise.resolve();
+      },
+
+      joinPresence: joinPresence,
+      leavePresence: leavePresence,
+      onlineCount: onlineCount,
+      onOnline: function (cb) {
+        onlineCbs.push(cb);
+        cb(onlineCount());
+        return function () {
+          var i = onlineCbs.indexOf(cb);
+          if (i !== -1) onlineCbs.splice(i, 1);
+        };
+      },
+      // Extra (not in the local API): connection state for a subtle
+      // "reconnecting" indicator. Firebase reconnects listeners itself.
+      onConnection: function (cb) {
+        connectionCbs.push(cb);
+        cb(connected);
+        return function () {
+          var i = connectionCbs.indexOf(cb);
+          if (i !== -1) connectionCbs.splice(i, 1);
+        };
+      },
+
+      listRooms: function (cb) {
+        var sub = { cb: cb, raw: null, ref: null, handler: null };
+        listSubs.push(sub);
+        ensurePresenceListener().then(function () {
+          return ensureAuth();
+        }).then(function () {
+          if (destroyed || listSubs.indexOf(sub) === -1) return;
+          sub.ref = db.ref("rooms"); // read-only listener
+          sub.handler = function (snap) {
+            var value = snap.val();
+            sub.raw = isObj(value) ? value : {};
+            emitListSub(sub);
+          };
+          sub.ref.on("value", sub.handler);
+        }).catch(function () {
+          cb([]); // lobby shows its empty state; actions toast the error
+        });
+        return function () {
+          var i = listSubs.indexOf(sub);
+          if (i !== -1) listSubs.splice(i, 1);
+          if (sub.ref && sub.handler) sub.ref.off("value", sub.handler);
+          sub.ref = null;
+          sub.handler = null;
+        };
+      },
+
+      createRoom: function (roomName) {
+        return enterFromIntent("create-room", {
+          name: name,
+          roomName: roomName != null ? String(roomName) : name + "'s room"
+        }, true);
+      },
+      quickMatch: function () {
+        return enterFromIntent("quick-match", { name: name }, true);
+      },
+      joinRoom: function (id) {
+        // Throws on failure (e.g. room not found), matching the old
+        // session behaviour main.js expects.
+        return enterFromIntent("join-room",
+          { roomId: String(id), name: name }, false);
+      },
+      spectateRoom: function (id) {
+        return enterFromIntent("spectate-join",
+          { roomId: String(id), name: name }, false);
+      },
+      leaveRoom: leaveRoom,
+
+      onRoom: function (cb) {
+        roomCbs.push(cb);
+        cb(room ? clone(room) : null, clone(role));
+        return function () {
+          var i = roomCbs.indexOf(cb);
+          if (i !== -1) roomCbs.splice(i, 1);
+        };
+      },
+      room: function () { return room ? clone(room) : null; },
+      role: function () { return clone(role); },
+
+      setReady: function (ready) {
+        if (!roomId) return Promise.resolve(false);
+        return intentBool("set-ready", { roomId: roomId, ready: !!ready });
+      },
+      addBot: function (seat) {
+        if (!roomId) return Promise.resolve(false);
+        return intentBool("add-bot", { roomId: roomId, seat: seat });
+      },
+      removeBot: function (seat) {
+        if (!roomId) return Promise.resolve(false);
+        return intentBool("remove-bot", { roomId: roomId, seat: seat });
+      },
+      startGame: function () {
+        if (!roomId) return Promise.resolve(false);
+        return intentBool("start-game", { roomId: roomId });
+      },
+      rematch: function () {
+        if (!roomId) return Promise.resolve(false);
+        return intentBool("rematch", { roomId: roomId });
+      },
+
+      roll: function () {
+        var seat = mySeatIndex();
+        if (!roomId || seat === null || room.seats[seat].bot) {
+          return Promise.resolve(false);
+        }
+        if (!room.state || room.state.turn !== seat || room.state.dice ||
+            room.state.winner !== null || rollInFlight) {
+          return Promise.resolve(false);
+        }
+        rollInFlight = true;
+        return intent("roll", { roomId: roomId }).then(function (data) {
+          rollInFlight = false;
+          return !!data;
+        });
+      },
+      move: function (pieceIndex) {
+        var seat = mySeatIndex();
+        if (!roomId || seat === null || room.seats[seat].bot) {
+          return Promise.resolve(false);
+        }
+        if (!room.state || room.state.turn !== seat || !room.state.dice ||
+            room.state.winner !== null ||
+            moveInFlightSeq === room.state.moveSeq) {
+          return Promise.resolve(false);
+        }
+        var seq = room.state.moveSeq;
+        moveInFlightSeq = seq;
+        return intent("move", {
+          roomId: roomId, piece: pieceIndex, moveSeq: seq
+        }).then(function (data) {
+          if (moveInFlightSeq === seq) moveInFlightSeq = -1;
+          return !!data;
+        });
+      },
+
+      destroy: function () {
+        if (destroyed) return Promise.resolve();
+        destroyed = true;
+        clearPendingBot();
+        stopTick();
+        listSubs.slice().forEach(function (sub) {
+          if (sub.ref && sub.handler) sub.ref.off("value", sub.handler);
+        });
+        listSubs = [];
+        return leaveRoom().then(function () {
+          return leavePresence();
+        }).then(function () {
+          if (presenceRef && presenceHandler) {
+            presenceRef.off("value", presenceHandler);
+          }
+          if (connectionRef && connectionHandler) {
+            connectionRef.off("value", connectionHandler);
+          }
+          presenceRef = connectionRef = null;
+          presenceHandler = connectionHandler = null;
+          roomCbs = [];
+          onlineCbs = [];
+          connectionCbs = [];
+        });
+      }
+    };
+
+    return session;
+  }
+
+  // ---------------------------------------------------------------- session
+
+  function createSession(transport, opts) {
+    opts = opts || {};
+    if (!transport) throw new Error("createSession: transport required");
+    var uid = String(opts.uid || ("u-" + Math.floor(Math.random() * 1e9).toString(36)));
+    var name = opts.name != null ? String(opts.name) : "Player";
+    var turnMs = opts.turnMs != null ? opts.turnMs : 30000;
+    var botDelayMs = opts.botDelayMs != null ? opts.botDelayMs : [700, 1200];
+    var heartbeatMs = opts.heartbeatMs != null ? opts.heartbeatMs : 30000;
+    var awayMs = opts.awayMs != null ? opts.awayMs : 15000;
+    var takeoverMs = opts.takeoverMs != null ? opts.takeoverMs : 60000;
+    var scheduler = opts.scheduler || {
+      setTimeout: function (fn, ms) { return setTimeout(fn, ms); },
+      clearTimeout: function (id) { clearTimeout(id); },
+      setInterval: function (fn, ms) { return setInterval(fn, ms); },
+      clearInterval: function (id) { clearInterval(id); }
+    };
+    var random = typeof opts.random === "function" ? opts.random : Math.random;
+    var now = typeof opts.now === "function" ? opts.now : Date.now;
+
+    function rules() {
+      var r = opts.rules ||
+        (typeof window !== "undefined" ? window.LudoRules : null);
+      if (!r) throw new Error("LudoRules not available");
+      return r;
+    }
+    function botChoose(pieces, seat, diceValue, legal) {
+      var bot = opts.bot ||
+        (typeof window !== "undefined" ? window.LudoBot : null);
+      if (bot && typeof bot.chooseMove === "function") {
+        var mv = bot.chooseMove(clone(pieces), seat, diceValue, legal, random);
+        if (mv) return mv;
+      }
+      return legal.length ? legal[0] : null; // never freeze the room
+    }
+    function colorName(seat) {
+      var colors = null;
+      try { colors = rules().COLORS; } catch (e) { /* fall through */ }
+      return capitalize((colors && colors[seat]) || FALLBACK_COLORS[seat] || ("Seat " + seat));
+    }
+    function botDelay() {
+      if (Array.isArray(botDelayMs)) {
+        var lo = botDelayMs[0], hi = botDelayMs[1] != null ? botDelayMs[1] : lo;
+        return lo + random() * Math.max(0, hi - lo);
+      }
+      return botDelayMs;
+    }
+
+    // Local state ------------------------------------------------------------
+    var roomId = null;
+    var room = null; // normalized
+    var role = { seat: null, spectator: false, host: false };
+    var roomUnsub = null;
+    var presenceMap = {};
+    var presenceLoaded = false;
+    var presenceUnsub = null;
+    var presenceJoined = false;
+    var heartbeatTimer = null;
+    var tickTimer = null;
+    var destroyed = false;
+    var roomCbs = [];
+    var onlineCbs = [];
+    var listSubs = []; // {cb, raw, unsub}
+    var pending = {}; // schedule key -> timer id
+    var absentSince = {}; // uid -> ts first noticed absent
+    var lastAutoAct = { key: null, at: 0 };
+    var claimAttemptAt = 0;
+    var takeoverAttemptAt = {}; // seat -> ts
+
+    function isPresent(u) {
+      if (!u) return false;
+      var entry = presenceMap[u];
+      return !!entry && now() - toInt(entry.ts, 0) <= 90000;
+    }
+    function onlineCount() {
+      return Object.keys(presenceMap).filter(isPresent).length;
+    }
+    function mySeatIndex() {
+      if (!room) return null;
+      for (var i = 0; i < 4; i++) {
+        if (room.seats[i] && room.seats[i].uid === uid) return i;
+      }
+      return null;
+    }
+    function computeRole() {
+      var seat = mySeatIndex();
+      return {
+        seat: seat,
+        spectator: seat === null && !!(room && room.spectators[uid]),
+        host: !!(room && room.host === uid)
+      };
+    }
+    // The one client responsible for driving bots / acting for absent
+    // players: the host if seated, human and present; otherwise the
+    // lowest-seat present human. Spectators never drive.
+    function driverSeat() {
+      if (!room) return null;
+      var i, s;
+      for (i = 0; i < 4; i++) {
+        s = room.seats[i];
+        if (s && s.uid === room.host && !s.bot && isPresent(s.uid)) return i;
+      }
+      for (i = 0; i < 4; i++) {
+        s = room.seats[i];
+        if (s && !s.bot && isPresent(s.uid)) return i;
+      }
+      return null;
+    }
+    function iAmSeatedHuman() {
+      var seat = mySeatIndex();
+      return seat !== null && !room.seats[seat].bot;
+    }
+    function nextActiveSeat(fromSeat, seats) {
+      for (var i = 1; i <= 4; i++) {
+        var cand = (fromSeat + i) % 4;
+        if (seats[cand]) return cand;
+      }
+      return fromSeat;
+    }
+
+    // Scheduling: one pending timer per key, keyed by moveSeq, so repeated
+    // evaluate() calls (room + presence + tick) cannot double-schedule.
+    function schedule(key, delay, fn) {
+      if (destroyed || pending[key] !== undefined) return;
+      pending[key] = scheduler.setTimeout(function () {
+        delete pending[key];
+        if (!destroyed) fn();
+      }, Math.max(0, delay));
+    }
+    function clearPendingExceptSeq(seq) {
+      Object.keys(pending).forEach(function (key) {
+        var m = /-(\d+)$/.exec(key);
+        if (m && Number(m[1]) !== seq) {
+          scheduler.clearTimeout(pending[key]);
+          delete pending[key];
+        }
+      });
+    }
+    function clearAllPending() {
+      Object.keys(pending).forEach(function (key) {
+        scheduler.clearTimeout(pending[key]);
+        delete pending[key];
+      });
+    }
+
+    function emitRoom() {
+      var snapshot = room ? clone(room) : null;
+      var r = clone(role);
+      roomCbs.slice().forEach(function (cb) { cb(clone(snapshot), clone(r)); });
+    }
+    function emitOnline() {
+      var count = onlineCount();
+      onlineCbs.slice().forEach(function (cb) { cb(count); });
+    }
+    function emitListSub(sub) {
+      if (!sub.raw) return;
+      sub.cb(summarizeRooms(sub.raw, now(), presenceMap, presenceLoaded));
+    }
+    function emitAllLists() { listSubs.slice().forEach(emitListSub); }
+
+    // Best-effort log append, capped at 30. Transaction on the whole room so
+    // a deleted room is never resurrected as a {log}-only zombie.
+    function appendLog(id, line) {
+      if (!id || !line) return Promise.resolve();
+      return transport.transaction("rooms/" + id, function (current) {
+        if (!isObj(current)) return undefined;
+        var next = clone(current);
+        next.log = normalizeLog(current.log).concat([line]).slice(-30);
+        return next;
+      }).then(function () {}, function () {});
+    }
+
+    // ------------------------------------------------------------ game flow
+
+    function rollFor(seat) {
+      if (!room || room.status !== "playing" || !room.state) return Promise.resolve(false);
+      var state = room.state;
+      if (state.turn !== seat || state.dice || state.winner !== null) {
+        return Promise.resolve(false);
+      }
+      var id = roomId;
+      var expectedSeq = state.moveSeq;
+      var value = Math.min(6, Math.max(1, 1 + Math.floor(random() * 6)));
+      var ts = now();
+      return transport.transaction("rooms/" + id + "/state", function (current) {
+        var cur = normalizeState(current);
+        if (!cur || cur.moveSeq !== expectedSeq || cur.turn !== seat ||
+            cur.dice || cur.winner !== null) {
+          return undefined;
+        }
+        cur.dice = { value: value, by: uid, seq: expectedSeq, ts: ts };
+        return cur;
+      }).then(function (res) {
+        if (res.committed && value === 6) {
+          appendLog(id, colorName(seat) + " rolled 6");
+        }
+        return !!res.committed;
+      });
+    }
+
+    function moveFor(seat, pieceIndex) {
+      if (!room || room.status !== "playing" || !room.state) return Promise.resolve(false);
+      var state = room.state;
+      if (state.turn !== seat || !state.dice || state.winner !== null) {
+        return Promise.resolve(false);
+      }
+      var legal = rules().legalMoves(clone(state.pieces), seat, state.dice.value);
+      var chosen = null;
+      legal.forEach(function (mv) { if (mv.piece === pieceIndex) chosen = mv; });
+      if (!chosen) return Promise.resolve(false);
+
+      var id = roomId;
+      var expectedSeq = state.moveSeq;
+      var seatsSnapshot = clone(room.seats);
+      var ts = now();
+      var r = rules();
+      return transport.transaction("rooms/" + id + "/state", function (current) {
+        var cur = normalizeState(current);
+        if (!cur || cur.moveSeq !== expectedSeq || cur.turn !== seat ||
+            !cur.dice || cur.dice.seq !== expectedSeq || cur.winner !== null) {
+          return undefined;
+        }
+        var moves = r.legalMoves(clone(cur.pieces), seat, cur.dice.value);
+        var mv = null;
+        moves.forEach(function (m) { if (m.piece === pieceIndex) mv = m; });
+        if (!mv) return undefined;
+        var newPieces = r.applyMove(clone(cur.pieces), seat, mv);
+        var winner = r.isWinner(clone(newPieces), seat) ? seat : null;
+        var extra = winner === null && !!r.extraTurnEarned(cur.dice.value, mv);
+        return {
+          turn: winner !== null || extra ? seat : nextActiveSeat(seat, seatsSnapshot),
+          dice: null,
+          pieces: normalizePieces(newPieces),
+          moveSeq: cur.moveSeq + 1,
+          winner: winner,
+          lastMove: {
+            seat: seat, piece: mv.piece, from: mv.from, to: mv.to,
+            captured: clone(mv.captures || []), ts: ts
+          },
+          // Extra turn via capture/home with dice != 6 resets the streak.
+          sixStreak: cur.dice.value === 6 ? cur.sixStreak + 1 : 0
+        };
+      }).then(function (res) {
+        if (!res.committed) return false;
+        var written = normalizeState(res.value);
+        var lm = written ? written.lastMove : null;
+        if (written && written.winner !== null) {
+          transport.update("rooms/" + id, { status: "finished" });
+          appendLog(id, colorName(seat) + " won the game");
+        } else if (lm && lm.captured.length) {
+          var victims = lm.captured.map(function (c) { return colorName(c.seat); });
+          appendLog(id, colorName(seat) + " captured " + victims.join(" and "));
+        } else if (lm && lm.to === 56) {
+          appendLog(id, colorName(seat) + " reached home");
+        } else if (lm && lm.from === -1) {
+          appendLog(id, colorName(seat) + " entered the track");
+        }
+        return true;
+      });
+    }
+
+    // Post-roll pass: three 6s in a row (forfeit) or no legal move.
+    function writePass(expectedSeq) {
+      if (!room || room.status !== "playing" || !room.state) return Promise.resolve(false);
+      var state = room.state;
+      if (!state.dice || state.dice.seq !== expectedSeq || state.winner !== null) {
+        return Promise.resolve(false);
+      }
+      var seat = state.turn;
+      var diceValue = state.dice.value;
+      var forfeit = diceValue === 6 && state.sixStreak >= 2;
+      if (!forfeit &&
+          rules().legalMoves(clone(state.pieces), seat, diceValue).length > 0) {
+        return Promise.resolve(false);
+      }
+      var id = roomId;
+      var seatsSnapshot = clone(room.seats);
+      var ts = now();
+      var r = rules();
+      return transport.transaction("rooms/" + id + "/state", function (current) {
+        var cur = normalizeState(current);
+        if (!cur || cur.moveSeq !== expectedSeq || !cur.dice ||
+            cur.dice.seq !== expectedSeq || cur.turn !== seat ||
+            cur.winner !== null) {
+          return undefined;
+        }
+        var isForfeit = cur.dice.value === 6 && cur.sixStreak >= 2;
+        if (!isForfeit &&
+            r.legalMoves(clone(cur.pieces), seat, cur.dice.value).length > 0) {
+          return undefined;
+        }
+        var lastMove = {
+          seat: seat, piece: -1, from: -1, to: -1, captured: [], ts: ts
+        };
+        if (isForfeit) lastMove.forfeit = true; else lastMove.pass = true;
+        return {
+          turn: isForfeit || cur.dice.value !== 6
+            ? nextActiveSeat(seat, seatsSnapshot)
+            : seat, // rolled 6, no move: same seat rolls again
+          dice: null,
+          pieces: cur.pieces,
+          moveSeq: cur.moveSeq + 1,
+          winner: null,
+          lastMove: lastMove,
+          sixStreak: isForfeit ? 0 : (cur.dice.value === 6 ? cur.sixStreak + 1 : 0)
+        };
+      }).then(function (res) {
+        if (!res.committed) return false;
+        if (forfeit) {
+          appendLog(id, colorName(seat) + " rolled three 6s — turn forfeited");
+        } else if (diceValue === 6) {
+          appendLog(id, colorName(seat) + " rolled 6 but has no move — rolls again");
+        } else {
+          appendLog(id, colorName(seat) + " has no move — turn passes");
+        }
+        return true;
+      });
+    }
+
+    // Auto-act for an idle/absent human seat (turn timer): roll if needed,
+    // then move with the bot's choice. Resolution handles pass/forfeit.
+    function autoAct(seat) {
+      if (!room || !room.state) return;
+      var state = room.state;
+      var key = state.moveSeq + ":" + (state.dice ? "move" : "roll") + ":" + seat;
+      if (lastAutoAct.key === key && now() - lastAutoAct.at < 3000) return;
+      lastAutoAct = { key: key, at: now() };
+      if (!state.dice) {
+        var seq = state.moveSeq;
+        rollFor(seat).then(function (ok) {
+          if (!ok) return;
+          schedule("automove-" + seq, 350, function () {
+            if (!room || !room.state || room.state.turn !== seat ||
+                !room.state.dice || room.state.dice.seq !== seq) return;
+            var legal = rules().legalMoves(
+              clone(room.state.pieces), seat, room.state.dice.value);
+            if (!legal.length) return; // resolution pass is already queued
+            var mv = botChoose(room.state.pieces, seat, room.state.dice.value, legal);
+            if (mv) moveFor(seat, mv.piece);
+          });
+        });
+      } else {
+        var legal = rules().legalMoves(clone(state.pieces), seat, state.dice.value);
+        if (!legal.length) return;
+        var mv = botChoose(state.pieces, seat, state.dice.value, legal);
+        if (mv) moveFor(seat, mv.piece);
+      }
+    }
+
+    // Runs on every room/presence change and on the 1s tick. Only the
+    // responsible client schedules work; transactions settle any race.
+    function evaluate() {
+      if (destroyed || !room || room.status !== "playing" || !room.state) return;
+      if (room.state.winner !== null) return;
+      if (!iAmSeatedHuman()) return; // spectators / bot-converted seats never drive
+      var state = room.state;
+      clearPendingExceptSeq(state.moveSeq);
+      var turnSeat = state.turn;
+      var seat = room.seats[turnSeat];
+      var driver = driverSeat();
+      var iAmDriver = driver !== null && driver === mySeatIndex();
+
+      if (!seat) {
+        // Defensive repair: turn points at an empty seat.
+        if (iAmDriver) {
+          var seq0 = state.moveSeq;
+          schedule("repair-" + seq0, 500, function () {
+            if (!room || !room.state || room.state.moveSeq !== seq0) return;
+            var seatsSnap = clone(room.seats);
+            transport.transaction("rooms/" + roomId + "/state", function (current) {
+              var cur = normalizeState(current);
+              if (!cur || cur.moveSeq !== seq0 || seatsSnap[cur.turn]) return undefined;
+              cur.turn = nextActiveSeat(cur.turn, seatsSnap);
+              cur.dice = null;
+              cur.moveSeq = cur.moveSeq + 1;
+              cur.sixStreak = 0;
+              return cur;
+            });
+          });
+        }
+        return;
+      }
+
+      if (state.dice) {
+        var legal = rules().legalMoves(clone(state.pieces), turnSeat, state.dice.value);
+        var forfeit = state.dice.value === 6 && state.sixStreak >= 2;
+        if (forfeit || legal.length === 0) {
+          // Primary resolver: the turn seat's own client (or the driver for
+          // a bot / absent human). The driver also queues a slower backup
+          // in case the primary vanished after rolling.
+          var primary = seat.bot
+            ? iAmDriver
+            : (turnSeat === mySeatIndex() || (iAmDriver && !isPresent(seat.uid)));
+          var delay = forfeit ? 600 : 900; // let players see the roll first
+          var seq1 = state.moveSeq;
+          if (primary) {
+            schedule("resolve-" + seq1, delay, function () { writePass(seq1); });
+          } else if (iAmDriver) {
+            schedule("resolve-backup-" + seq1, delay + 2000, function () { writePass(seq1); });
+          }
+          return;
+        }
+        if (seat.bot && iAmDriver) {
+          var seq2 = state.moveSeq;
+          schedule("botmove-" + seq2, botDelay(), function () {
+            if (!room || !room.state || room.state.turn !== turnSeat ||
+                !room.state.dice || room.state.dice.seq !== seq2) return;
+            var moves = rules().legalMoves(
+              clone(room.state.pieces), turnSeat, room.state.dice.value);
+            if (!moves.length) return;
+            var mv = botChoose(room.state.pieces, turnSeat, room.state.dice.value, moves);
+            if (mv) moveFor(turnSeat, mv.piece);
+          });
+        }
+        // Human with a legal move: wait for move() or the turn timer.
+      } else if (seat.bot && iAmDriver) {
+        var seq3 = state.moveSeq;
+        schedule("botroll-" + seq3, botDelay(), function () {
+          if (!room || !room.state || room.state.turn !== turnSeat ||
+              room.state.dice || room.state.moveSeq !== seq3) return;
+          rollFor(turnSeat);
+        });
+      }
+    }
+
+    function checkTurnTimer() {
+      if (destroyed || !room || room.status !== "playing" || !room.state) return;
+      if (room.state.winner !== null || !iAmSeatedHuman()) return;
+      var state = room.state;
+      var seat = room.seats[state.turn];
+      if (!seat || seat.bot) return; // bot driving has its own schedule
+      var base = state.dice
+        ? state.dice.ts
+        : (state.lastMove ? state.lastMove.ts : (room.startedAt || room.createdAt));
+      var deadline = base + turnMs;
+      if (now() <= deadline) return;
+      if (state.turn === mySeatIndex()) {
+        autoAct(state.turn); // my own client acts for idle me
+      } else if (driverSeat() === mySeatIndex() &&
+                 (!isPresent(seat.uid) || now() > deadline + 5000)) {
+        autoAct(state.turn); // absent player, or their client is frozen
+      }
+    }
+
+    function updateAbsent() {
+      if (!presenceLoaded || !room) return;
+      var watched = {};
+      room.seats.forEach(function (s) { if (s && !s.bot) watched[s.uid] = true; });
+      if (room.host) watched[room.host] = true;
+      Object.keys(watched).forEach(function (u) {
+        if (isPresent(u)) delete absentSince[u];
+        else if (absentSince[u] === undefined) absentSince[u] = now();
+      });
+      Object.keys(absentSince).forEach(function (u) {
+        if (!watched[u]) delete absentSince[u];
+      });
+    }
+
+    // Host migration (host absent > awayMs) and bot takeover (human seat
+    // absent > takeoverMs while playing). Checked on the 1s tick.
+    function checkAway() {
+      if (destroyed || !room || !iAmSeatedHuman()) return;
+      updateAbsent();
+      var t = now();
+      var id = roomId;
+
+      if (room.host && room.host !== uid &&
+          absentSince[room.host] !== undefined &&
+          t - absentSince[room.host] > awayMs &&
+          t - claimAttemptAt > 5000) {
+        claimAttemptAt = t;
+        var oldHost = room.host;
+        transport.transaction("rooms/" + id + "/host", function (current) {
+          return current === oldHost ? uid : undefined;
+        }).then(function (res) {
+          if (res.committed) appendLog(id, name + " is now the host");
+        });
+      }
+
+      if (room.status === "playing" && driverSeat() === mySeatIndex()) {
+        room.seats.forEach(function (s, i) {
+          if (!s || s.bot || s.uid === uid) return;
+          if (absentSince[s.uid] === undefined ||
+              t - absentSince[s.uid] <= takeoverMs) return;
+          if (takeoverAttemptAt[i] && t - takeoverAttemptAt[i] < 10000) return;
+          takeoverAttemptAt[i] = t;
+          transport.update("rooms/" + id + "/seats/" + i, { bot: true });
+          appendLog(id, s.name + " disconnected — bot took over");
+        });
+      }
+    }
+
+    function tick() {
+      updateAbsent();
+      checkAway();
+      evaluate();
+      checkTurnTimer();
+    }
+
+    // ------------------------------------------------------------- presence
+
+    function heartbeat() {
+      if (!presenceJoined) return;
+      transport.set("presence/" + uid, { name: name, ts: now() });
+      if (roomId && role.spectator) {
+        transport.update("rooms/" + roomId + "/spectators/" + uid,
+          { name: name, ts: now() });
+      }
+    }
+
+    function joinPresence() {
+      if (!presenceUnsub) {
+        presenceUnsub = transport.onValue("presence", function (value) {
+          presenceMap = isObj(value) ? value : {};
+          presenceLoaded = true;
+          updateAbsent();
+          emitOnline();
+          emitAllLists();
+          evaluate();
+        });
+      }
+      presenceJoined = true;
+      transport.onDisconnectRemove("presence/" + uid);
+      var p = transport.set("presence/" + uid, { name: name, ts: now() });
+      if (!heartbeatTimer) {
+        heartbeatTimer = scheduler.setInterval(heartbeat, heartbeatMs);
+      }
+      return Promise.resolve(p);
+    }
+
+    function leavePresence() {
+      presenceJoined = false;
+      if (heartbeatTimer) {
+        scheduler.clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
+      }
+      return transport.remove("presence/" + uid);
+    }
+
+    // ---------------------------------------------------------- room entry
+
+    function enterRoom(id, knownRaw) {
+      if (roomId === id && roomUnsub) {
+        if (knownRaw) {
+          room = normalizeRoom(knownRaw, id, now());
+          role = computeRole();
+          emitRoom();
+        }
+        return;
+      }
+      if (roomUnsub) roomUnsub();
+      roomId = id;
+      absentSince = {};
+      takeoverAttemptAt = {};
+      clearAllPending();
+      if (knownRaw) {
+        room = normalizeRoom(knownRaw, id, now());
+        role = computeRole();
+      } else {
+        room = null;
+        role = { seat: null, spectator: false, host: false };
+      }
+      roomUnsub = transport.onValue("rooms/" + id, function (value) {
+        room = normalizeRoom(value, id, now());
+        role = computeRole();
+        updateAbsent();
+        emitRoom();
+        evaluate();
+      });
+      emitRoom();
+      evaluate();
+    }
+
+    function exitLocalRoom() {
+      if (roomUnsub) roomUnsub();
+      roomUnsub = null;
+      roomId = null;
+      room = null;
+      role = { seat: null, spectator: false, host: false };
+      absentSince = {};
+      clearAllPending();
+      emitRoom();
+    }
+
+    function spectate(id) {
+      var entry = {};
+      entry[uid] = { name: name, ts: now() };
+      return transport.update("rooms/" + id + "/spectators", entry)
+        .then(function () {
+          transport.onDisconnectRemove("rooms/" + id + "/spectators/" + uid);
+          return transport.get("rooms/" + id);
+        })
+        .then(function (raw) {
+          enterRoom(id, raw);
+          return clone(role);
+        });
+    }
+
+    var CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O/1/I
+    function makeRoomCode() {
+      var code = "";
+      for (var i = 0; i < 6; i++) {
+        code += CODE_ALPHABET.charAt(
+          Math.min(CODE_ALPHABET.length - 1,
+            Math.floor(random() * CODE_ALPHABET.length)));
+      }
+      return code;
+    }
+
+    function createRoom(roomName) {
+      return joinPresence().then(function () {
+        if (roomId) return leaveRoom();
+      }).then(function () {
+        var attempt = function (triesLeft) {
+          var id = makeRoomCode();
+          var roomObj = {
+            name: roomName != null ? String(roomName) : name + "'s room",
+            host: uid,
+            status: "waiting",
+            createdAt: now(),
+            startedAt: null,
+            seats: {
+              "0": { uid: uid, name: name, bot: false, ready: true },
+              "1": null, "2": null, "3": null
+            },
+            spectators: {},
+            state: null,
+            log: ["Room created"]
+          };
+          return transport.transaction("rooms/" + id, function (current) {
+            return current ? undefined : clone(roomObj);
+          }).then(function (res) {
+            if (res.committed) {
+              enterRoom(id, roomObj);
+              return id;
+            }
+            if (triesLeft <= 1) throw new Error("Could not create room (code collision)");
+            return attempt(triesLeft - 1);
+          });
+        };
+        return attempt(12);
+      });
+    }
+
+    function joinRoom(id) {
+      id = String(id);
+      return joinPresence().then(function () {
+        if (roomId && roomId !== id) return leaveRoom();
+      }).then(function () {
+        return transport.get("rooms/" + id);
+      }).then(function (raw) {
+        if (!isObj(raw)) throw new Error("Room not found: " + id);
+        var norm = normalizeRoom(raw, id, now());
+        var existing = -1;
+        norm.seats.forEach(function (s, i) { if (s && s.uid === uid) existing = i; });
+
+        if (existing !== -1) {
+          // Reclaim my seat (also mid-game after a bot takeover).
+          return transport.update("rooms/" + id + "/seats/" + existing,
+            { bot: false, name: name })
+            .then(function () {
+              return transport.remove("rooms/" + id + "/spectators/" + uid);
+            })
+            .then(function () { return transport.get("rooms/" + id); })
+            .then(function (fresh) {
+              enterRoom(id, fresh);
+              return clone(role);
+            });
+        }
+        if (norm.status !== "waiting") return spectate(id);
+
+        // Claim the first free seat atomically.
+        return transport.transaction("rooms/" + id + "/seats", function (current) {
+          var seats = normalizeSeats(current);
+          for (var i = 0; i < 4; i++) {
+            if (seats[i] && seats[i].uid === uid) {
+              seats[i].bot = false;
+              seats[i].name = name;
+              return seatsToObj(seats);
+            }
+          }
+          for (var j = 0; j < 4; j++) {
+            if (!seats[j]) {
+              seats[j] = { uid: uid, name: name, bot: false, ready: false };
+              return seatsToObj(seats);
+            }
+          }
+          return undefined; // full
+        }).then(function (res) {
+          if (!res.committed) return spectate(id);
+          return transport.remove("rooms/" + id + "/spectators/" + uid)
+            .then(function () { return transport.get("rooms/" + id); })
+            .then(function (fresh) {
+              enterRoom(id, fresh);
+              return clone(role);
+            });
+        });
+      });
+    }
+
+    function spectateRoom(id) {
+      id = String(id);
+      return joinPresence().then(function () {
+        if (roomId && roomId !== id) return leaveRoom();
+      }).then(function () {
+        return transport.get("rooms/" + id);
+      }).then(function (raw) {
+        if (!isObj(raw)) throw new Error("Room not found: " + id);
+        var norm = normalizeRoom(raw, id, now());
+        var seated = norm.seats.some(function (s) { return s && s.uid === uid; });
+        if (seated) {
+          enterRoom(id, raw);
+          return clone(role);
+        }
+        return spectate(id);
+      });
+    }
+
+    function quickMatch() {
+      return joinPresence().then(function () {
+        return transport.get("rooms");
+      }).then(function (rawRooms) {
+        var t = now();
+        var candidates = Object.keys(isObj(rawRooms) ? rawRooms : {})
+          .map(function (id) { return normalizeRoom(rawRooms[id], id, t); })
+          .filter(function (rm) {
+            return rm && rm.status === "waiting" &&
+              rm.seats.some(function (s) { return !s; });
+          })
+          .sort(function (a, b) {
+            var fa = a.seats.filter(Boolean).length;
+            var fb = b.seats.filter(Boolean).length;
+            if (fb !== fa) return fb - fa; // prefer most-filled
+            return b.createdAt - a.createdAt;
+          });
+        var tryNext = function (i) {
+          if (i >= candidates.length) return createRoom(name + "'s room");
+          var id = candidates[i].id;
+          if (roomId === id && role.seat !== null) return Promise.resolve(id);
+          return joinRoom(id).then(function (r) {
+            if (r.seat !== null) return id;
+            return leaveRoom().then(function () { return tryNext(i + 1); });
+          }, function () {
+            return tryNext(i + 1);
+          });
+        };
+        return tryNext(0);
+      });
+    }
+
+    function leaveRoom() {
+      if (!roomId) return Promise.resolve();
+      var id = roomId;
+      return transport.get("rooms/" + id).then(function (raw) {
+        if (!isObj(raw)) return null;
+        var norm = normalizeRoom(raw, id, now());
+        var mySeat = -1;
+        norm.seats.forEach(function (s, i) { if (s && s.uid === uid) mySeat = i; });
+        var isSpectator = mySeat === -1 && !!norm.spectators[uid];
+        // Next human seat clockwise from mine (host migration target).
+        var nextHuman = null;
+        for (var k = 1; k <= 4; k++) {
+          var cand = norm.seats[(Math.max(mySeat, 0) + k) % 4];
+          if (cand && !cand.bot && cand.uid !== uid) { nextHuman = cand; break; }
+        }
+        var anyHuman = norm.seats.some(function (s) {
+          return s && !s.bot && s.uid !== uid;
+        });
+        var jobs = [];
+        if (isSpectator || mySeat === -1) {
+          jobs.push(transport.remove("rooms/" + id + "/spectators/" + uid));
+          if (norm.host === uid) {
+            if (anyHuman) jobs.push(transport.update("rooms/" + id, { host: nextHuman.uid }));
+            else jobs.push(transport.remove("rooms/" + id));
+          }
+        } else if (norm.status === "playing") {
+          if (!anyHuman) {
+            jobs.push(transport.remove("rooms/" + id)); // nobody left to play
+          } else {
+            // Seat becomes a bot so the game continues without me.
+            var seatPatch = {};
+            seatPatch[String(mySeat)] = {
+              uid: uid, name: norm.seats[mySeat].name, bot: true,
+              ready: norm.seats[mySeat].ready
+            };
+            jobs.push(transport.update("rooms/" + id + "/seats", seatPatch));
+            if (norm.host === uid) {
+              jobs.push(transport.update("rooms/" + id, { host: nextHuman.uid }));
+            }
+            jobs.push(appendLog(id, name + " left — bot took over"));
+          }
+        } else {
+          // waiting / finished: free the seat.
+          if (norm.host === uid && !anyHuman) {
+            jobs.push(transport.remove("rooms/" + id));
+          } else {
+            var freePatch = {};
+            freePatch[String(mySeat)] = null;
+            jobs.push(transport.update("rooms/" + id + "/seats", freePatch));
+            if (norm.host === uid) {
+              jobs.push(transport.update("rooms/" + id, { host: nextHuman.uid }));
+            }
+          }
+        }
+        return Promise.all(jobs);
+      }).then(function () {
+        exitLocalRoom();
+      }, function () {
+        exitLocalRoom();
+      });
+    }
+
+    // ------------------------------------------------------------- controls
+
+    function setReady(ready) {
+      var seat = mySeatIndex();
+      if (!roomId || seat === null) return Promise.resolve(false);
+      return transport.update("rooms/" + roomId + "/seats/" + seat,
+        { ready: !!ready }).then(function () { return true; });
+    }
+
+    function addBot(seat) {
+      if (!room || room.host !== uid || room.status !== "waiting") {
+        return Promise.resolve(false);
+      }
+      if (seat < 0 || seat > 3 || room.seats[seat]) return Promise.resolve(false);
+      var patch = {};
+      patch[String(seat)] = {
+        uid: "bot-" + seat + "-" + roomId,
+        name: colorName(seat) + " Bot",
+        bot: true,
+        ready: true
+      };
+      return transport.update("rooms/" + roomId + "/seats", patch)
+        .then(function () { return true; });
+    }
+
+    function removeBot(seat) {
+      if (!room || room.host !== uid || room.status !== "waiting") {
+        return Promise.resolve(false);
+      }
+      if (seat < 0 || seat > 3 || !room.seats[seat] || !room.seats[seat].bot) {
+        return Promise.resolve(false);
+      }
+      var patch = {};
+      patch[String(seat)] = null;
+      return transport.update("rooms/" + roomId + "/seats", patch)
+        .then(function () { return true; });
+    }
+
+    function startOrRematch(isRematch) {
+      if (!roomId) return Promise.resolve(false);
+      var id = roomId;
+      return transport.get("rooms/" + id).then(function (raw) {
+        if (!isObj(raw)) return false;
+        var norm = normalizeRoom(raw, id, now());
+        if (norm.host !== uid) return false;
+        if (isRematch ? norm.status !== "finished" : norm.status !== "waiting") {
+          return false;
+        }
+        var firstFilled = -1;
+        var filled = 0;
+        norm.seats.forEach(function (s, i) {
+          if (s) { filled++; if (firstFilled === -1) firstFilled = i; }
+        });
+        if (filled < 2) return false;
+        return transport.update("rooms/" + id, {
+          status: "playing",
+          startedAt: now(),
+          state: initialState(firstFilled),
+          log: norm.log.concat([isRematch ? "Rematch" : "Game started"]).slice(-30)
+        }).then(function () { return true; });
+      });
+    }
+
+    // ------------------------------------------------------------------ API
+
+    var session = {
+      uid: uid,
+      name: name,
+
+      setName: function (newName) {
+        name = String(newName);
+        session.name = name;
+        var jobs = [];
+        if (presenceJoined) {
+          jobs.push(transport.set("presence/" + uid, { name: name, ts: now() }));
+        }
+        var seat = mySeatIndex();
+        if (roomId && seat !== null) {
+          jobs.push(transport.update(
+            "rooms/" + roomId + "/seats/" + seat, { name: name }));
+        } else if (roomId && role.spectator) {
+          jobs.push(transport.update(
+            "rooms/" + roomId + "/spectators/" + uid, { name: name, ts: now() }));
+        }
+        return Promise.all(jobs).then(function () {});
+      },
+
+      joinPresence: joinPresence,
+      leavePresence: leavePresence,
+      onlineCount: onlineCount,
+      onOnline: function (cb) {
+        onlineCbs.push(cb);
+        cb(onlineCount());
+        return function () {
+          var i = onlineCbs.indexOf(cb);
+          if (i !== -1) onlineCbs.splice(i, 1);
+        };
+      },
+
+      listRooms: function (cb) {
+        var sub = { cb: cb, raw: null, unsub: null };
+        sub.unsub = transport.onValue("rooms", function (value) {
+          sub.raw = isObj(value) ? value : {};
+          emitListSub(sub);
+        });
+        listSubs.push(sub);
+        return function () {
+          var i = listSubs.indexOf(sub);
+          if (i !== -1) listSubs.splice(i, 1);
+          if (sub.unsub) sub.unsub();
+        };
+      },
+
+      createRoom: createRoom,
+      quickMatch: quickMatch,
+      joinRoom: joinRoom,
+      spectateRoom: spectateRoom,
+      leaveRoom: leaveRoom,
+
+      onRoom: function (cb) {
+        roomCbs.push(cb);
+        cb(room ? clone(room) : null, clone(role));
+        return function () {
+          var i = roomCbs.indexOf(cb);
+          if (i !== -1) roomCbs.splice(i, 1);
+        };
+      },
+      room: function () { return room ? clone(room) : null; },
+      role: function () { return clone(role); },
+
+      setReady: setReady,
+      addBot: addBot,
+      removeBot: removeBot,
+      startGame: function () { return startOrRematch(false); },
+      rematch: function () { return startOrRematch(true); },
+
+      roll: function () {
+        var seat = mySeatIndex();
+        if (seat === null || room.seats[seat].bot) return Promise.resolve(false);
+        if (!room.state || room.state.turn !== seat) return Promise.resolve(false);
+        return rollFor(seat);
+      },
+      move: function (pieceIndex) {
+        var seat = mySeatIndex();
+        if (seat === null || room.seats[seat].bot) return Promise.resolve(false);
+        if (!room.state || room.state.turn !== seat) return Promise.resolve(false);
+        return moveFor(seat, pieceIndex);
+      },
+
+      destroy: function () {
+        if (destroyed) return Promise.resolve();
+        destroyed = true;
+        clearAllPending();
+        if (tickTimer) {
+          scheduler.clearInterval(tickTimer);
+          tickTimer = null;
+        }
+        listSubs.slice().forEach(function (sub) { if (sub.unsub) sub.unsub(); });
+        listSubs = [];
+        return leaveRoom().then(function () {
+          return leavePresence();
+        }).then(function () {
+          if (presenceUnsub) presenceUnsub();
+          presenceUnsub = null;
+          roomCbs = [];
+          onlineCbs = [];
+        });
+      },
+
+      // Test helper: simulate a crashed tab — timers and listeners stop,
+      // nothing is written (no leave, no presence removal). Pair with
+      // transport._dropPresence(uid) on the memory transport.
+      _crash: function () {
+        destroyed = true;
+        clearAllPending();
+        if (tickTimer) scheduler.clearInterval(tickTimer);
+        if (heartbeatTimer) scheduler.clearInterval(heartbeatTimer);
+        tickTimer = heartbeatTimer = null;
+        if (roomUnsub) roomUnsub();
+        if (presenceUnsub) presenceUnsub();
+        listSubs.forEach(function (sub) { if (sub.unsub) sub.unsub(); });
+        roomUnsub = presenceUnsub = null;
+        listSubs = [];
+      }
+    };
+
+    tickTimer = scheduler.setInterval(tick, 1000);
+    return session;
+  }
+
+  return {
+    memoryTransport: memoryTransport,
+    createSession: createSession,
+    createOnlineSession: createOnlineSession,
+    // Exposed for the UI/tests; not part of the transport/session contract.
+    _normalizeRoom: normalizeRoom,
+    _normalizeState: normalizeState
+  };
+});

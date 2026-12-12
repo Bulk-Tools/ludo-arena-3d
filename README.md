@@ -1,0 +1,166 @@
+# Ludo Arena 3D
+
+Online multiplayer 3D Ludo in the browser. No sign-in: pick a name and
+play. Live online-player count, rooms with invite links, quick match,
+spectate live games, bots fill empty seats, and an instant
+vs-computer mode. The board is a real 3D scene (Three.js): wooden
+table, glossy pieces, tumbling dice, synthesized sound — no audio
+files, no image assets.
+
+**Security first:** the game is server-authoritative. Dice, moves,
+captures, winner and score are decided only by Vercel serverless
+functions. Clients send *intents* and listen to state read-only; a
+player with devtools open cannot write game state, fake a dice roll,
+or move out of turn.
+
+## Architecture
+
+```
+ Browser (static site, Vercel)              Vercel functions (api/)
+ ┌──────────────────────────────┐  intents  ┌────────────────────────┐
+ │ index.html + css/style.css   │ ────────► │ create-room  join-room │
+ │ js/board3d.js  (Three.js)    │  POST     │ quick-match  roll      │
+ │ js/ui.js + js/main.js        │  /api/*   │ move  tick  rematch …  │
+ │ js/net.js  (intents +        │  Bearer   │ _lib/game-service.js   │
+ │   read-only listeners)       │  ID token │ _lib/auth.js  _lib/db.js│
+ │ js/ludo-rules.js (shared)    │           └───────────┬────────────┘
+ │ js/bot.js        (shared)    │                       │ RTDB REST
+ │ js/sound.js (synthesized)    │                       │ (server user)
+ └──────┬───────────────────────┘                       ▼
+        │ read-only listeners + own presence   ┌──────────────────┐
+        └─────────────────────────────────────►│ Firebase RTDB    │
+                                               │ presence/ rooms/ │
+                                               └──────────────────┘
+```
+
+- `js/ludo-rules.js` — pure rules engine (no DOM, no Firebase, no
+  `Date`/`Math.random`; dice values are passed in). UMD: the exact
+  same file runs in the browser and in the api functions, so client
+  highlights and server legality can never disagree.
+- `js/bot.js` — heuristic bot, shared the same way.
+- `js/board3d.js` — Three.js scene: board texture painted on a
+  2048² canvas, lathe-turned glossy pawns, rounded dice that tumble
+  and settle on the server's value, hop/capture/celebrate animations,
+  orbit camera with idle sway, quality auto-drop.
+- `js/net.js` — online session (anonymous auth, presence, read-only
+  room/presence listeners, intent POSTs, bot driving + tick calls)
+  and the local session used for vs-computer (in-memory transport,
+  same game-flow code, no server — that mode has no scores to
+  protect).
+- `api/_lib/game-service.js` — every state transition: rooms, seats,
+  host migration, dice (`crypto.randomInt`), move legality, extra
+  turns, captures, winner, turn timer, disconnect takeover/reclaim,
+  cleanup. All transitions run inside an ETag transaction on the room
+  so concurrent intents cannot corrupt state.
+- `api/_lib/auth.js` — verifies player ID tokens via Firebase Auth
+  REST; signs in the dedicated server user and caches its token.
+- `api/_lib/db.js` — RTDB REST get/put/patch/remove + ETag transact.
+- `api/_lib/ratelimit.js` — per-uid sliding-window rate limiting.
+- `lib/three.module.js` — Three.js **r160** module build, self-hosted
+  (pinned; no CDN dependency for the engine).
+
+## Data model (Firebase Realtime Database)
+
+```
+presence/{uid}        { name, ts }                     (owner-writable only)
+rooms/{roomId}        { name, host, status, createdAt, startedAt,
+                        seats: {0..3: {uid,name,bot,ready}|null},
+                        spectators: {uid: {name,ts}},
+                        state: { turn, dice:{value,by,seq,ts}|null,
+                                 pieces:[[4 ints]x4], moveSeq, winner,
+                                 lastMove, sixStreak } | null,
+                        log: [strings, max 30] }       (server-writable only)
+```
+
+Piece encoding: `-1` base, `0..50` main track relative to own start
+(absolute = `(startOffset[seat] + pos) % 52`, offsets Red 0, Green 13,
+Yellow 26, Blue 39), `51..55` home column, `56` finished. Safe
+absolute squares: `0, 8, 13, 21, 26, 34, 39, 47`.
+
+Rules implemented: roll 6 to leave base; capture sends the opponent
+home; safe squares (starts + stars) cannot be captured on; blockades
+(2+ same colour) cannot be captured or passed; exact roll to finish;
+extra turn on 6, capture, or reaching home; three consecutive 6s
+forfeit the turn; 30-second turn timer with server auto-move so an
+idle or disconnected player cannot freeze a room (bot takeover after
+60 s absence, reclaim on return).
+
+## Security model
+
+- **Identity:** Firebase Anonymous Auth (invisible, no sign-in UI).
+  Every `/api` call carries the ID token; the function verifies it
+  via `accounts:lookup` and trusts only the returned uid. Seat
+  ownership is enforced server-side on every intent.
+- **Server authority:** dice, legality, captures, winner and score
+  exist only as server transitions. Clients have no code path that
+  writes `rooms` (verified by grep + harness test).
+- **Least-privilege rules** (`database.rules.json`): `presence`
+  writable only by its owner with shape validation; `rooms` readable
+  by all (lobby/spectate), writable only by the server uid;
+  everything else denied.
+- **Server identity:** a dedicated Email/Password Firebase user.
+  Functions sign in via Auth REST using env vars and write RTDB via
+  REST. No Admin SDK, no service-account key file in the repo.
+- **Validation + rate limits:** every intent field validated (types,
+  lengths, charset, ranges); per-uid rate limiting (40 intents/10 s,
+  tick 120/10 s); 8 KB body cap; POST-only endpoints.
+- **Headers:** CSP (self + gstatic scripts + Firebase endpoints,
+  importmap allowed by sha256 hash), `X-Content-Type-Options`,
+  `Referrer-Policy`, `X-Frame-Options`, `Permissions-Policy` — see
+  `vercel.json`.
+- **XSS:** user text (names, room names, log) is rendered with
+  `textContent` only, and names are charset-validated server-side too.
+- **Secrets:** none in the repo. Server config comes only from env
+  vars; the Firebase web config in `js/firebase-config.js` is public
+  client configuration by design.
+
+### Honest limits
+
+Friendly-play threat model. The server is the authority for dice,
+moves and scores, so cheating those is not possible from a client.
+A player can still *see* the full game state (Ludo has no hidden
+information, so this is fine) and can stall until the turn timer
+auto-moves for them. Rate limiting is per warm function instance
+(basic). Presence/rooms are world-readable by design (lobby and
+spectating); display names are public. Clock skew between clients
+can shift the *displayed* timer bar slightly; the server enforces
+the real deadline.
+
+## Run locally
+
+```bash
+npm start          # python3 -m http.server 8765
+# open http://127.0.0.1:8765 — vs-computer works fully offline.
+# Online play needs the deployed /api functions + Firebase config.
+npm test           # rules + bot games + local flow + api cheating tests
+```
+
+## Deploy
+
+1. Firebase project: enable **Anonymous** and **Email/Password**
+   auth; create the server user (email/password); create the
+   Realtime Database.
+2. Publish `database.rules.json` after replacing `__SERVER_UID__`
+   with the server user's uid.
+3. Put the web config in `js/firebase-config.js`.
+4. Vercel: import the repo, set env vars (below), deploy. Static
+   site + `api/` functions deploy together.
+
+### Environment variables (Vercel, server-side only)
+
+| Name | Value |
+|---|---|
+| `FIREBASE_API_KEY` | Firebase web API key |
+| `FIREBASE_DB_URL` | `https://<project>-default-rtdb.<region>.firebasedatabase.app` |
+| `SERVER_EMAIL` | dedicated server user's email |
+| `SERVER_PASSWORD` | dedicated server user's password |
+
+## Tests
+
+| Suite | What it proves |
+|---|---|
+| `tests/rules.test.js` | 93 checks: every rule incl. blockades, safe squares, exact finish |
+| `tests/bot-games.test.js` | 36 full bot games (2/3/4 players), winner every time, invariants held |
+| `tests/net-flow.test.js` | local session flow: 3 clients + spectator, host migration, takeover, rejoin |
+| `tests/api-cheating.test.js` | 10,129 checks: out-of-turn/illegal/spoofed/stale intents rejected, 10,000 server dice in 1..6, winner only via server transition, tick housekeeping |
+| `tests/live-api.test.js` | live intent flow vs production Firebase — pending env vars + published rules (prints PENDING until armed) |

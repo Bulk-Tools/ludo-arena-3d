@@ -1,0 +1,721 @@
+/*
+ * Ludo Arena 3D — UI renderers.
+ * Classic script: window.UI. main.js owns state and logic; this file only
+ * builds DOM. All user text (names, room names, log lines) is written with
+ * textContent — never interpolated into innerHTML.
+ */
+(function () {
+  'use strict';
+
+  var SEAT_NAMES = ['Red', 'Green', 'Yellow', 'Blue'];
+  var SEAT_COLORS = ['#d92b1f', '#159947', '#f0a500', '#1f66d1'];
+  // Pip positions on a 3x3 grid (row-major indices 0..8) for each dice value.
+  var PIPS = {
+    1: [4],
+    2: [0, 8],
+    3: [0, 4, 8],
+    4: [0, 2, 6, 8],
+    5: [0, 2, 4, 6, 8],
+    6: [0, 2, 3, 5, 6, 8]
+  };
+
+  function $(selector, root) {
+    return (root || document).querySelector(selector);
+  }
+  function $all(selector, root) {
+    return Array.prototype.slice.call((root || document).querySelectorAll(selector));
+  }
+
+  /*
+   * el('div', {class:'x', text:'hi', attrs:{...}, on:{click:fn}}, [children])
+   * `text` is always set via textContent.
+   */
+  function el(tag, props, children) {
+    var node = document.createElement(tag);
+    props = props || {};
+    if (props.class) node.className = props.class;
+    if (props.id) node.id = props.id;
+    if (props.text != null) node.textContent = String(props.text);
+    if (props.title) node.title = props.title;
+    if (props.attrs) {
+      Object.keys(props.attrs).forEach(function (key) {
+        node.setAttribute(key, props.attrs[key]);
+      });
+    }
+    if (props.style) {
+      Object.keys(props.style).forEach(function (key) {
+        node.style[key] = props.style[key];
+      });
+    }
+    if (props.on) {
+      Object.keys(props.on).forEach(function (event) {
+        node.addEventListener(event, props.on[event]);
+      });
+    }
+    (children || []).forEach(function (child) {
+      if (child == null) return;
+      node.appendChild(typeof child === 'string' ? document.createTextNode(child) : child);
+    });
+    return node;
+  }
+
+  function escapeHtml(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function clear(node) {
+    if (!node) return;
+    while (node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  function seatName(seat) {
+    return SEAT_NAMES[seat] || 'Player';
+  }
+  function seatColor(seat) {
+    return SEAT_COLORS[seat] || '#d9a441';
+  }
+
+  /* ---------------- Toasts ---------------- */
+
+  function toast(message, type) {
+    var wrap = $('#toast-wrap');
+    if (!wrap || !message) return;
+    // Keep at most 3 toasts on screen.
+    while (wrap.children.length >= 3) wrap.removeChild(wrap.firstChild);
+    var node = el('div', {
+      class: 'toast' + (type ? ' is-' + type : ''),
+      text: message,
+      attrs: { role: 'status' }
+    });
+    wrap.appendChild(node);
+    window.setTimeout(function () {
+      node.classList.add('is-leaving');
+      window.setTimeout(function () {
+        if (node.parentNode) node.parentNode.removeChild(node);
+      }, 340);
+    }, 3400);
+  }
+
+  /* ---------------- Screens ---------------- */
+
+  // name: 'lobby' | 'room' | 'hud'  (winner + name modal are overlays)
+  function showScreen(name) {
+    var lobby = $('#screen-lobby');
+    var room = $('#screen-room');
+    var hud = $('#hud');
+    if (lobby) lobby.hidden = name !== 'lobby';
+    if (room) room.hidden = name !== 'room';
+    if (hud) hud.hidden = name !== 'hud';
+  }
+
+  function currentScreen() {
+    if (!$('#screen-lobby').hidden) return 'lobby';
+    if (!$('#screen-room').hidden) return 'room';
+    if (!$('#hud').hidden) return 'hud';
+    return 'lobby';
+  }
+
+  /* ---------------- Top bar ---------------- */
+
+  function renderOnline(count) {
+    var pill = $('#online-pill');
+    var label = $('#online-count');
+    if (!pill || !label) return;
+    if (count == null || !isFinite(count)) {
+      pill.classList.add('is-offline');
+      label.textContent = 'Offline';
+    } else {
+      pill.classList.remove('is-offline');
+      label.textContent = count + ' online';
+    }
+  }
+
+  function renderNameButton(name) {
+    var label = $('#name-btn-label');
+    if (label) label.textContent = name || 'Set name';
+    var input = $('#lobby-name-input');
+    if (input && document.activeElement !== input) input.value = name || '';
+  }
+
+  function renderSoundButton(muted) {
+    var btn = $('#sound-btn');
+    if (!btn) return;
+    btn.classList.toggle('is-muted', !!muted);
+    btn.setAttribute('aria-pressed', muted ? 'true' : 'false');
+    btn.setAttribute('aria-label', muted ? 'Unmute sound' : 'Mute sound');
+  }
+
+  function setOnlineAvailable(available) {
+    var note = $('#online-note');
+    if (note) note.hidden = !!available;
+    $all('.online-action').forEach(function (btn) {
+      btn.disabled = !available;
+    });
+    if (!available) renderOnline(null);
+  }
+
+  /* ---------------- Lobby rooms ---------------- */
+
+  function filledCount(seats) {
+    if (!seats) return 0;
+    return seats.filter(function (s) { return !!s; }).length;
+  }
+
+  function hostName(room) {
+    if (!room || !room.seats) return null;
+    for (var i = 0; i < room.seats.length; i++) {
+      var s = room.seats[i];
+      if (s && room.host && s.uid === room.host) return s.name;
+    }
+    return null;
+  }
+
+  function renderRooms(rooms, handlers) {
+    handlers = handlers || {};
+    var list = $('#rooms-list');
+    var empty = $('#rooms-empty');
+    var count = $('#rooms-count');
+    if (!list) return;
+    rooms = (rooms || []).slice();
+    // Waiting rooms first, then newest.
+    rooms.sort(function (a, b) {
+      var rank = { waiting: 0, playing: 1, finished: 2 };
+      var d = (rank[a.status] != null ? rank[a.status] : 3) - (rank[b.status] != null ? rank[b.status] : 3);
+      if (d !== 0) return d;
+      return (b.createdAt || 0) - (a.createdAt || 0);
+    });
+    clear(list);
+    if (count) {
+      count.textContent = rooms.length
+        ? rooms.length + (rooms.length === 1 ? ' room' : ' rooms')
+        : '';
+    }
+    if (empty) empty.hidden = rooms.length > 0;
+
+    rooms.forEach(function (room) {
+      var filled = filledCount(room.seats);
+      var status = room.status || 'waiting';
+      var canJoin = status === 'waiting' && filled < 4;
+
+      var pips = el('div', { class: 'room-card-seats', attrs: { 'aria-hidden': 'true' } });
+      for (var i = 0; i < 4; i++) {
+        pips.appendChild(el('span', {
+          class: 'seat-pip seat-' + i + (room.seats && room.seats[i] ? ' is-filled' : '')
+        }));
+      }
+
+      var metaParts = [filled + '/4 players'];
+      var host = hostName(room);
+      if (host) metaParts.push('Host: ' + host);
+      if (room.spectatorCount) {
+        metaParts.push(room.spectatorCount + ' watching');
+      }
+
+      var joinBtn = el('button', {
+        class: 'btn btn-primary btn-small',
+        text: canJoin ? 'Join' : (status === 'playing' ? 'In game' : 'Full'),
+        attrs: { type: 'button' },
+        on: {
+          click: function () {
+            if (handlers.onJoin) handlers.onJoin(room.id);
+          }
+        }
+      });
+      joinBtn.disabled = !canJoin;
+
+      var watchBtn = el('button', {
+        class: 'btn btn-ghost btn-small',
+        text: 'Watch',
+        attrs: { type: 'button' },
+        on: {
+          click: function () {
+            if (handlers.onWatch) handlers.onWatch(room.id);
+          }
+        }
+      });
+
+      var card = el('article', { class: 'room-card' }, [
+        el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' } }, [
+          el('div', { class: 'room-card-name', text: room.name || 'Ludo room', title: room.name || '' }),
+          el('span', {
+            class: 'status-pill' + (status !== 'waiting' ? ' is-' + status : ''),
+            text: status === 'waiting' ? 'Waiting' : status === 'playing' ? 'Playing' : 'Finished'
+          })
+        ]),
+        pips,
+        el('div', { class: 'room-card-meta', text: metaParts.join('  ·  ') }),
+        el('div', { class: 'room-card-actions' }, [joinBtn, watchBtn])
+      ]);
+      list.appendChild(card);
+    });
+  }
+
+  /* ---------------- Room (waiting) ---------------- */
+
+  function renderRoom(room, role, myUid, handlers) {
+    handlers = handlers || {};
+    role = role || { seat: null, spectator: true, host: false };
+    if (!room) return;
+
+    var title = $('#room-title');
+    if (title) title.textContent = room.name || 'Ludo room';
+    var code = $('#room-code');
+    if (code) code.textContent = room.id || '—';
+    var status = $('#room-status');
+    if (status) {
+      var st = room.status || 'waiting';
+      status.textContent = st === 'waiting' ? 'Waiting' : st === 'playing' ? 'Playing' : 'Finished';
+      status.className = 'status-pill' + (st !== 'waiting' ? ' is-' + st : '');
+    }
+    var invite = $('#invite-link');
+    if (invite && handlers.inviteUrl) invite.value = handlers.inviteUrl;
+
+    var rows = $('#seat-rows');
+    clear(rows);
+    var filled = 0;
+    (room.seats || []).forEach(function (seatData, seat) {
+      if (seatData) filled++;
+      var isMe = !!seatData && seatData.uid === myUid;
+      var tags = el('div', { class: 'seat-tags' });
+      if (seatData) {
+        if (room.host && seatData.uid === room.host) {
+          tags.appendChild(el('span', { class: 'tag tag-host', text: 'Host' }));
+        }
+        if (seatData.bot) tags.appendChild(el('span', { class: 'tag tag-bot', text: 'Bot' }));
+        if (isMe) tags.appendChild(el('span', { class: 'tag tag-you', text: 'You' }));
+        if (seatData.ready) tags.appendChild(el('span', { class: 'tag tag-ready', text: 'Ready' }));
+      }
+
+      var action = null;
+      if (role.host && !seatData) {
+        action = el('button', {
+          class: 'btn btn-ghost btn-small',
+          text: 'Add Bot',
+          attrs: { type: 'button' },
+          on: { click: function () { if (handlers.onAddBot) handlers.onAddBot(seat); } }
+        });
+      } else if (role.host && seatData && seatData.bot) {
+        action = el('button', {
+          class: 'btn btn-ghost btn-small',
+          text: 'Remove',
+          attrs: { type: 'button' },
+          on: { click: function () { if (handlers.onRemoveBot) handlers.onRemoveBot(seat); } }
+        });
+      }
+
+      var row = el('div', {
+        class: 'seat-row' + (isMe ? ' is-me' : '') + (!seatData ? ' is-empty' : '')
+      }, [
+        el('span', { class: 'seat-chip seat-' + seat, attrs: { 'aria-hidden': 'true' } }),
+        el('div', { class: 'seat-info' }, [
+          el('div', { class: 'seat-color-name', text: seatName(seat) }),
+          el('div', {
+            class: 'seat-name' + (!seatData ? ' is-empty-name' : ''),
+            text: seatData ? (seatData.name || 'Player') : 'Empty seat'
+          })
+        ]),
+        tags,
+        action
+      ]);
+      rows.appendChild(row);
+    });
+
+    var spec = $('#spectator-line');
+    if (spec) {
+      var n = room.spectatorCount || 0;
+      spec.textContent = n > 0
+        ? n + (n === 1 ? ' spectator watching' : ' spectators watching')
+        : 'No spectators yet — anyone with the invite link can watch.';
+    }
+
+    var hint = $('#room-hint');
+    if (hint) {
+      if (role.spectator) {
+        hint.textContent = 'You are spectating. The game will appear here when it starts.';
+      } else if (role.host && filled < 2) {
+        hint.textContent = 'Waiting for at least one more player — or add a bot.';
+      } else if (role.host) {
+        hint.textContent = 'Everyone in? Start the game when you are ready.';
+      } else {
+        hint.textContent = 'Waiting for the host to start the game…';
+      }
+    }
+
+    var readyBtn = $('#btn-ready');
+    if (readyBtn) {
+      var mySeatData = role.seat != null && room.seats ? room.seats[role.seat] : null;
+      readyBtn.hidden = role.seat == null;
+      var isReady = !!(mySeatData && mySeatData.ready);
+      readyBtn.classList.toggle('is-ready', isReady);
+      var readyLabel = $('#btn-ready-label');
+      if (readyLabel) readyLabel.textContent = isReady ? 'Ready!' : 'Ready';
+      readyBtn.onclick = function () {
+        if (handlers.onReady) handlers.onReady(!isReady);
+      };
+    }
+
+    var startBtn = $('#btn-start');
+    if (startBtn) {
+      startBtn.hidden = !role.host;
+      startBtn.disabled = filled < 2;
+      startBtn.title = filled < 2 ? 'At least 2 players are needed' : 'Start the game';
+      startBtn.onclick = function () {
+        if (handlers.onStart) handlers.onStart();
+      };
+    }
+
+    var leaveBtn = $('#btn-leave-room');
+    if (leaveBtn) {
+      leaveBtn.onclick = function () {
+        if (handlers.onLeave) handlers.onLeave();
+      };
+    }
+    var copyBtn = $('#btn-copy-invite');
+    if (copyBtn) {
+      copyBtn.onclick = function () {
+        if (handlers.onCopyInvite) handlers.onCopyInvite();
+      };
+    }
+  }
+
+  /* ---------------- HUD ---------------- */
+
+  function finishedCount(room, seat) {
+    var pieces = room && room.state && room.state.pieces;
+    if (!pieces || !pieces[seat]) return 0;
+    if (window.LudoRules && typeof window.LudoRules.finishedCount === 'function') {
+      try { return window.LudoRules.finishedCount(pieces, seat); } catch (e) { /* fall through */ }
+    }
+    return pieces[seat].filter(function (p) { return p === 56; }).length;
+  }
+
+  function renderDice(value, canRoll, label) {
+    var btn = $('#dice-btn');
+    var pips = $('#dice-pips');
+    var labelEl = $('#dice-label');
+    if (!btn || !pips) return;
+    clear(pips);
+    var on = PIPS[value] || [];
+    for (var i = 0; i < 9; i++) {
+      var isOn = on.indexOf(i) !== -1;
+      pips.appendChild(el('span', {
+        class: 'dice-pip' + (isOn ? ' is-on' : '') + (value === 1 && i === 4 ? ' is-center-red' : '')
+      }));
+    }
+    btn.classList.toggle('can-roll', !!canRoll);
+    btn.disabled = !canRoll;
+    btn.setAttribute('aria-label', canRoll ? 'Roll the dice' : 'Dice' + (value ? ', last roll ' + value : ''));
+    if (labelEl) labelEl.textContent = label || (canRoll ? 'Roll' : 'Dice');
+  }
+
+  // fraction: 1 = full time left, 0 = expired. null hides the bars.
+  function updateTimer(fraction) {
+    var track = $('#timer-track');
+    var bar = $('#timer-bar');
+    var urgent = fraction != null && fraction < 0.25;
+    if (track) track.classList.toggle('is-active', fraction != null);
+    if (bar) {
+      var f = fraction == null ? 0 : Math.max(0, Math.min(1, fraction));
+      bar.style.transform = 'scaleX(' + f + ')';
+      bar.classList.toggle('is-urgent', urgent);
+    }
+    $all('.card-timer-fill').forEach(function (fill) {
+      var f2 = fraction == null ? 0 : Math.max(0, Math.min(1, fraction));
+      fill.style.transform = 'scaleX(' + f2 + ')';
+      fill.classList.toggle('is-urgent', urgent);
+    });
+  }
+
+  /*
+   * uiState: { myTurn, canRoll, canMovePieces, deadlineMs, nowMs,
+   *            bannerText, diceValue, diceLabel, myUid }
+   */
+  function renderHud(room, role, uiState, handlers) {
+    handlers = handlers || {};
+    uiState = uiState || {};
+    role = role || { seat: null, spectator: true, host: false };
+    if (!room) return;
+    var state = room.state || null;
+    var turn = state ? state.turn : null;
+    var playing = room.status === 'playing';
+
+    var wrap = $('#hud-players');
+    clear(wrap);
+    (room.seats || []).forEach(function (seatData, seat) {
+      var isTurn = playing && turn === seat;
+      var isMe = !!seatData && uiState.myUid && seatData.uid === uiState.myUid;
+      var done = finishedCount(room, seat);
+
+      var pips = el('span', { class: 'finished-pips', attrs: { 'aria-hidden': 'true' } });
+      for (var i = 0; i < 4; i++) {
+        pips.appendChild(el('span', { class: 'finished-pip' + (i < done ? ' is-done' : '') }));
+      }
+
+      var subChildren = [pips, el('span', { text: done + '/4 home' })];
+      if (seatData && seatData.bot) subChildren.push(el('span', { class: 'tag tag-bot', text: 'Bot' }));
+      if (isMe) subChildren.push(el('span', { class: 'tag tag-you', text: 'You' }));
+      if (isTurn && !uiState.myTurn) {
+        subChildren.push(el('span', { class: 'thinking', attrs: { 'aria-label': 'thinking' } }, [
+          el('i'), el('i'), el('i')
+        ]));
+      }
+
+      var card = el('div', {
+        class: 'player-card' + (isTurn ? ' is-turn' : '') + (!seatData ? ' is-empty' : '')
+      }, [
+        el('span', { class: 'seat-chip seat-' + seat, attrs: { 'aria-hidden': 'true' } }),
+        el('div', { class: 'player-info' }, [
+          el('div', {
+            class: 'player-name',
+            text: seatData ? (seatData.name || seatName(seat)) : seatName(seat) + ' — empty',
+            title: seatData ? (seatData.name || '') : ''
+          }),
+          el('div', { class: 'player-sub' }, subChildren)
+        ]),
+        el('div', { class: 'card-timer', attrs: { 'aria-hidden': 'true' } }, [
+          el('div', { class: 'card-timer-fill' })
+        ])
+      ]);
+      wrap.appendChild(card);
+    });
+
+    var banner = $('#turn-banner');
+    if (banner) {
+      banner.textContent = uiState.bannerText || defaultBanner(room, role, uiState);
+      banner.classList.toggle('is-my-turn', !!uiState.myTurn && playing);
+    }
+
+    if (uiState.deadlineMs && playing) {
+      var now = uiState.nowMs || Date.now();
+      updateTimer((uiState.deadlineMs - now) / 30000);
+    } else {
+      updateTimer(null);
+    }
+
+    var specBanner = $('#spectator-banner');
+    if (specBanner) {
+      specBanner.hidden = !role.spectator;
+      var specText = $('#spectator-banner-text');
+      if (specText && role.spectator) {
+        var n = room.spectatorCount || 0;
+        specText.textContent = 'Spectating' + (n > 1 ? ' — ' + n + ' watching' : '');
+      }
+    }
+
+    renderDice(uiState.diceValue, !!uiState.canRoll, uiState.diceLabel);
+
+    var diceBtn = $('#dice-btn');
+    if (diceBtn) {
+      diceBtn.onclick = function () {
+        if (handlers.onRoll) handlers.onRoll();
+      };
+    }
+    var leaveBtn = $('#btn-leave-hud');
+    if (leaveBtn) {
+      leaveBtn.onclick = function () {
+        if (handlers.onLeave) handlers.onLeave();
+      };
+    }
+  }
+
+  function defaultBanner(room, role, uiState) {
+    if (room.status === 'finished') return 'Game over';
+    if (room.status !== 'playing' || !room.state) return 'Waiting…';
+    if (uiState.myTurn) {
+      return uiState.canMovePieces ? 'Tap a glowing piece' : 'Your turn — roll!';
+    }
+    var seatData = room.seats && room.seats[room.state.turn];
+    var who = seatData && seatData.name ? seatData.name : seatName(room.state.turn);
+    return who + ' is playing';
+  }
+
+  function renderLog(lines) {
+    var wrap = $('#move-log');
+    if (!wrap) return;
+    clear(wrap);
+    (lines || []).slice(-6).forEach(function (line) {
+      wrap.appendChild(el('div', { class: 'log-line', text: line }));
+    });
+  }
+
+  /* ---------------- Winner ---------------- */
+
+  function showWinner(info, handlers) {
+    handlers = handlers || {};
+    info = info || {};
+    var overlay = $('#winner-overlay');
+    if (!overlay) return;
+    var title = $('#winner-title');
+    if (title) {
+      title.textContent = seatName(info.seat).toUpperCase() + ' WINS';
+      title.style.color = seatColor(info.seat);
+    }
+    var name = $('#winner-name');
+    if (name) {
+      name.textContent = info.isMe
+        ? 'Congratulations, ' + (info.name || 'champion') + '!'
+        : (info.name || seatName(info.seat));
+    }
+    var stats = $('#winner-stats');
+    if (stats) {
+      stats.textContent = info.moves != null
+        ? 'Finished in ' + info.moves + (info.moves === 1 ? ' move' : ' moves')
+        : '';
+    }
+    var rematch = $('#btn-rematch');
+    if (rematch) {
+      rematch.disabled = !info.canRematch;
+      var label = $('#btn-rematch-label');
+      if (label) label.textContent = info.canRematch ? 'Rematch' : 'Waiting for host…';
+      rematch.onclick = function () {
+        if (handlers.onRematch) handlers.onRematch();
+      };
+    }
+    var lobby = $('#btn-winner-lobby');
+    if (lobby) {
+      lobby.onclick = function () {
+        if (handlers.onLobby) handlers.onLobby();
+      };
+    }
+    overlay.hidden = false;
+  }
+
+  function hideWinner() {
+    var overlay = $('#winner-overlay');
+    if (overlay) overlay.hidden = true;
+  }
+
+  function isWinnerVisible() {
+    var overlay = $('#winner-overlay');
+    return !!overlay && !overlay.hidden;
+  }
+
+  /* ---------------- Name modal ---------------- */
+
+  var nameSubmitHandler = null;
+
+  function bindNameModal(handlers) {
+    handlers = handlers || {};
+    nameSubmitHandler = handlers.onSubmit || null;
+    var btn = $('#btn-name-play');
+    var input = $('#name-input');
+    if (btn && !btn.dataset.bound) {
+      btn.dataset.bound = '1';
+      btn.addEventListener('click', submitName);
+    }
+    if (input && !input.dataset.bound) {
+      input.dataset.bound = '1';
+      input.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          submitName();
+        }
+      });
+      input.addEventListener('input', function () { setNameError(''); });
+    }
+  }
+
+  function submitName() {
+    var input = $('#name-input');
+    var value = input ? input.value.trim() : '';
+    if (nameSubmitHandler) nameSubmitHandler(value);
+  }
+
+  function showNameModal(prefill) {
+    var modal = $('#name-modal');
+    if (!modal) return;
+    var input = $('#name-input');
+    if (input && prefill != null) input.value = prefill;
+    setNameError('');
+    modal.hidden = false;
+    if (input) {
+      // Slight delay so mobile keyboards open after the panel animation.
+      window.setTimeout(function () {
+        input.focus();
+        input.select();
+      }, 60);
+    }
+  }
+
+  function hideNameModal() {
+    var modal = $('#name-modal');
+    if (modal) modal.hidden = true;
+  }
+
+  function isNameModalVisible() {
+    var modal = $('#name-modal');
+    return !!modal && !modal.hidden;
+  }
+
+  function setNameError(message) {
+    var error = $('#name-error');
+    if (!error) return;
+    error.textContent = message || '';
+    error.hidden = !message;
+  }
+
+  /* ---------------- Colour picker ---------------- */
+
+  function bindColorPicker(onPick) {
+    var picker = $('#color-picker');
+    if (!picker) return;
+    $all('.color-dot', picker).forEach(function (dot) {
+      dot.addEventListener('click', function () {
+        var seat = parseInt(dot.getAttribute('data-seat'), 10);
+        setColorPicker(seat);
+        if (onPick) onPick(seat);
+      });
+    });
+  }
+
+  function setColorPicker(seat) {
+    var picker = $('#color-picker');
+    if (!picker) return;
+    $all('.color-dot', picker).forEach(function (dot) {
+      var selected = parseInt(dot.getAttribute('data-seat'), 10) === seat;
+      dot.classList.toggle('is-selected', selected);
+      dot.setAttribute('aria-checked', selected ? 'true' : 'false');
+    });
+    var label = $('#color-picker-name');
+    if (label) label.textContent = seatName(seat);
+  }
+
+  window.UI = {
+    $: $,
+    $all: $all,
+    el: el,
+    escapeHtml: escapeHtml,
+    SEAT_NAMES: SEAT_NAMES,
+    SEAT_COLORS: SEAT_COLORS,
+    seatName: seatName,
+    seatColor: seatColor,
+    toast: toast,
+    showScreen: showScreen,
+    currentScreen: currentScreen,
+    renderOnline: renderOnline,
+    renderNameButton: renderNameButton,
+    renderSoundButton: renderSoundButton,
+    setOnlineAvailable: setOnlineAvailable,
+    renderRooms: renderRooms,
+    renderRoom: renderRoom,
+    renderHud: renderHud,
+    renderDice: renderDice,
+    updateTimer: updateTimer,
+    renderLog: renderLog,
+    showWinner: showWinner,
+    hideWinner: hideWinner,
+    isWinnerVisible: isWinnerVisible,
+    bindNameModal: bindNameModal,
+    showNameModal: showNameModal,
+    hideNameModal: hideNameModal,
+    isNameModalVisible: isNameModalVisible,
+    setNameError: setNameError,
+    bindColorPicker: bindColorPicker,
+    setColorPicker: setColorPicker
+  };
+})();

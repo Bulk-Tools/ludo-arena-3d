@@ -1,0 +1,15 @@
+{
+  "description": "Ludo Arena 3D \u2014 online multiplayer 3D Ludo in the browser. Server-authoritative (Vercel functions + Firebase Realtime Database), no sign-in, spectate live games, bots fill empty seats.",
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "UNLICENSED",
+  "name": "ludo-arena-3d",
+  "private": true,
+  "scripts": {
+    "start": "python3 -m http.server 8765",
+    "test": "node tests/rules.test.js && node tests/bot-games.test.js && node tests/net-flow.test.js && node tests/api-cheating.test.js",
+    "test:live": "LUDO_LIVE=1 node tests/live-api.test.js"
+  },
+  "version": "1.0.0"
+}

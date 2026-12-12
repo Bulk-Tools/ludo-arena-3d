@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ludo Arena 3D — Play Ludo Online</title>
+<meta name="description" content="Play Ludo online in a polished 3D arena. Quick match, private rooms with invite links, spectating, or play vs the computer. No sign-in, free to play.">
+<meta name="theme-color" content="#171310">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='4' y='4' width='56' height='56' rx='14' fill='%23171310'/%3E%3Crect x='4' y='4' width='56' height='56' rx='14' fill='none' stroke='%23d9a441' stroke-width='3'/%3E%3Ccircle cx='20' cy='20' r='6' fill='%23d9a441'/%3E%3Ccircle cx='44' cy='20' r='6' fill='%23d9a441'/%3E%3Ccircle cx='32' cy='32' r='6' fill='%23f3ead8'/%3E%3Ccircle cx='20' cy='44' r='6' fill='%23d9a441'/%3E%3Ccircle cx='44' cy='44' r='6' fill='%23d9a441'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/style.css">
+<script type="importmap">
+{"imports":{"three":"./lib/three.module.js"}}
+</script>
+</head>
+<body>
+
+<!-- 3D board, always full-viewport behind the UI -->
+<div id="scene" aria-hidden="true"></div>
+<div id="vignette" aria-hidden="true"></div>
+
+<header class="topbar">
+  <div class="logo">
+    <svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true" focusable="false">
+      <rect x="5" y="5" width="54" height="54" rx="14" fill="none" stroke="currentColor" stroke-width="3.5"/>
+      <circle cx="20" cy="20" r="5.5" fill="currentColor"/>
+      <circle cx="44" cy="20" r="5.5" fill="currentColor"/>
+      <circle cx="32" cy="32" r="5.5" fill="#f3ead8"/>
+      <circle cx="20" cy="44" r="5.5" fill="currentColor"/>
+      <circle cx="44" cy="44" r="5.5" fill="currentColor"/>
+    </svg>
+    <span class="logo-text">LUDO&nbsp;ARENA&nbsp;<span class="logo-3d">3D</span></span>
+  </div>
+  <div class="topbar-actions">
+    <div id="online-pill" class="online-pill" title="Players online">
+      <span id="online-dot" class="online-dot" aria-hidden="true"></span>
+      <span id="online-count">— online</span>
+    </div>
+    <button id="sound-btn" class="icon-btn" type="button" aria-label="Toggle sound" aria-pressed="false">
+      <svg class="icon icon-sound-on" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor"/>
+        <path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+      </svg>
+      <svg class="icon icon-sound-off" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor"/>
+        <path d="M16 9l6 6M22 9l-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+      </svg>
+    </button>
+    <button id="name-btn" class="name-btn" type="button" aria-label="Change your name">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <circle cx="12" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/>
+        <path d="M4.5 20c1.4-3.4 4.2-5 7.5-5s6.1 1.6 7.5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+      </svg>
+      <span id="name-btn-label">Set name</span>
+    </button>
+  </div>
+</header>
+
+<!-- ============ LOBBY ============ -->
+<main id="screen-lobby" class="screen screen-lobby">
+  <div class="lobby-wrap">
+    <section class="hero">
+      <p class="hero-kicker">The classic race, in 3D</p>
+      <h1 class="hero-title">Ludo Arena <span class="hero-title-accent">3D</span></h1>
+      <p class="hero-tagline">Roll, race and capture your way home — against friends, strangers, or the computer.</p>
+    </section>
+
+    <p id="online-note" class="online-note" hidden>
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/>
+        <path d="M12 11v5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+        <circle cx="12" cy="8" r="1.3" fill="currentColor"/>
+      </svg>
+      <span>Online play is being set up — vs Computer works now.</span>
+    </p>
+
+    <div class="lobby-grid">
+      <section class="panel lobby-actions" aria-label="Start a game">
+        <div class="field">
+          <label class="field-label" for="lobby-name-input">Your name</label>
+          <input id="lobby-name-input" class="text-input" type="text" maxlength="16" autocomplete="nickname"
+                 placeholder="e.g. Saud" spellcheck="false">
+        </div>
+
+        <button id="btn-quick" class="btn btn-primary btn-big online-action" type="button">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M13 2 4.5 13.5H11L9.5 22 19 10h-6.5L13 2z" fill="currentColor"/>
+          </svg>
+          <span>Quick Match</span>
+        </button>
+        <p class="action-hint">Jump straight into a game with players waiting now.</p>
+
+        <div class="divider" role="separator"><span>or</span></div>
+
+        <div class="field">
+          <label class="field-label" for="room-name-input">Create a private room</label>
+          <div class="field-row">
+            <input id="room-name-input" class="text-input" type="text" maxlength="32"
+                   placeholder="Room name (optional)" spellcheck="false">
+            <button id="btn-create" class="btn btn-ghost online-action" type="button">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+              </svg>
+              <span>Create Room</span>
+            </button>
+          </div>
+        </div>
+        <p class="action-hint">Share the invite link and play with friends.</p>
+
+        <div class="divider" role="separator"><span>or</span></div>
+
+        <div class="field">
+          <span class="field-label" id="color-picker-label">Play vs Computer — pick your colour</span>
+          <div id="color-picker" class="color-picker" role="radiogroup" aria-labelledby="color-picker-label">
+            <button class="color-dot is-selected" type="button" role="radio" aria-checked="true"
+                    data-seat="0" data-color-name="Red" aria-label="Play as Red" title="Red"></button>
+            <button class="color-dot" type="button" role="radio" aria-checked="false"
+                    data-seat="1" data-color-name="Green" aria-label="Play as Green" title="Green"></button>
+            <button class="color-dot" type="button" role="radio" aria-checked="false"
+                    data-seat="2" data-color-name="Yellow" aria-label="Play as Yellow" title="Yellow"></button>
+            <button class="color-dot" type="button" role="radio" aria-checked="false"
+                    data-seat="3" data-color-name="Blue" aria-label="Play as Blue" title="Blue"></button>
+            <span id="color-picker-name" class="color-picker-name">Red</span>
+          </div>
+        </div>
+        <button id="btn-vs-computer" class="btn btn-primary btn-big" type="button">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <rect x="6" y="8" width="12" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/>
+            <path d="M12 8V4.5M12 4.5h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            <circle cx="9.5" cy="12.5" r="1.3" fill="currentColor"/>
+            <circle cx="14.5" cy="12.5" r="1.3" fill="currentColor"/>
+            <path d="M9.5 15.8h5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+          <span>Play vs Computer</span>
+        </button>
+        <p class="action-hint">Three computer rivals, no waiting. Works offline of the lobby.</p>
+      </section>
+
+      <section class="panel lobby-rooms" aria-label="Live rooms">
+        <div class="rooms-head">
+          <h2 class="panel-title">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <circle cx="9" cy="8" r="3.5" fill="none" stroke="currentColor" stroke-width="1.8"/>
+              <path d="M3 19c1-3 3.2-4.5 6-4.5s5 1.5 6 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+              <path d="M16 5.2a3.5 3.5 0 0 1 0 5.9M18.5 14.9c1.4.7 2.3 2 2.8 4.1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            </svg>
+            Live rooms
+          </h2>
+          <span id="rooms-count" class="rooms-count"></span>
+        </div>
+        <div id="rooms-list" class="rooms-list"></div>
+        <p id="rooms-empty" class="rooms-empty">
+          No rooms yet. Create one and share the invite link — or start a Quick Match.
+        </p>
+      </section>
+    </div>
+
+    <p class="lobby-footer">No sign-in. Free to play.</p>
+  </div>
+</main>
+
+<!-- ============ ROOM (waiting) ============ -->
+<section id="screen-room" class="screen screen-room" hidden aria-label="Game room">
+  <div class="panel room-panel">
+    <div class="room-head">
+      <div class="room-head-text">
+        <h2 id="room-title" class="room-title">Room</h2>
+        <p class="room-code-line">Room code <span id="room-code" class="room-code">—</span></p>
+      </div>
+      <span id="room-status" class="status-pill">Waiting</span>
+    </div>
+
+    <div class="field">
+      <label class="field-label" for="invite-link">Invite link</label>
+      <div class="field-row">
+        <input id="invite-link" class="text-input invite-input" type="text" readonly value="">
+        <button id="btn-copy-invite" class="btn btn-ghost" type="button">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <rect x="9" y="9" width="11" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/>
+            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+          <span>Copy</span>
+        </button>
+      </div>
+    </div>
+
+    <div id="seat-rows" class="seat-rows"></div>
+
+    <p id="spectator-line" class="spectator-line"></p>
+    <p id="room-hint" class="room-hint"></p>
+
+    <div class="room-actions">
+      <button id="btn-leave-room" class="btn btn-ghost" type="button">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l-4-4 4-4M6 12h11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span>Leave</span>
+      </button>
+      <button id="btn-ready" class="btn btn-ghost" type="button" hidden>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M4 12.5 9.5 18 20 6.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span id="btn-ready-label">Ready</span>
+      </button>
+      <button id="btn-start" class="btn btn-primary" type="button" hidden disabled>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M7 4.5v15l13-7.5-13-7.5z" fill="currentColor"/>
+        </svg>
+        <span>Start Game</span>
+      </button>
+    </div>
+  </div>
+</section>
+
+<!-- ============ HUD (playing) ============ -->
+<section id="hud" class="hud" hidden aria-label="Game">
+  <div id="hud-players" class="hud-players"></div>
+
+  <div class="turn-banner-wrap">
+    <div id="turn-banner" class="turn-banner">Waiting…</div>
+    <div id="timer-track" class="timer-track" aria-hidden="true">
+      <div id="timer-bar" class="timer-bar"></div>
+    </div>
+  </div>
+
+  <div id="spectator-banner" class="spectator-banner" hidden>
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" fill="none" stroke="currentColor" stroke-width="1.8"/>
+      <circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/>
+    </svg>
+    <span id="spectator-banner-text">Spectating</span>
+  </div>
+
+  <div id="move-log" class="move-log" aria-live="polite" aria-label="Move log"></div>
+
+  <button id="btn-leave-hud" class="btn btn-ghost btn-small hud-leave" type="button">
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l-4-4 4-4M6 12h11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <span>Leave</span>
+  </button>
+
+  <button id="dice-btn" class="dice-btn" type="button" aria-label="Roll the dice" disabled>
+    <span id="dice-face" class="dice-face" aria-hidden="true">
+      <span id="dice-pips" class="dice-pips"></span>
+    </span>
+    <span id="dice-label" class="dice-label">Dice</span>
+  </button>
+</section>
+
+<!-- ============ WINNER ============ -->
+<div id="winner-overlay" class="winner-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="winner-title">
+  <div class="panel winner-panel">
+    <svg class="trophy" viewBox="0 0 64 64" aria-hidden="true" focusable="false">
+      <path d="M18 8h28v10a14 14 0 0 1-28 0V8z" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/>
+      <path d="M18 12H9a9 9 0 0 0 10 11M46 12h9a9 9 0 0 1-10 11" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+      <path d="M32 32v8M24 52h16M27 40h10l2 12H25l2-12z" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/>
+      <path d="M32 14l2.2 4.6 5 .7-3.6 3.5.9 5-4.5-2.4-4.5 2.4.9-5-3.6-3.5 5-.7L32 14z" fill="currentColor"/>
+    </svg>
+    <h2 id="winner-title" class="winner-title">RED WINS</h2>
+    <p id="winner-name" class="winner-name"></p>
+    <p id="winner-stats" class="winner-stats"></p>
+    <div class="winner-actions">
+      <button id="btn-winner-lobby" class="btn btn-ghost" type="button">Back to Lobby</button>
+      <button id="btn-rematch" class="btn btn-primary" type="button">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span id="btn-rematch-label">Rematch</span>
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ NAME MODAL ============ -->
+<div id="name-modal" class="name-modal" hidden role="dialog" aria-modal="true" aria-labelledby="name-modal-title">
+  <div class="panel name-panel">
+    <svg class="name-mark" viewBox="0 0 64 64" aria-hidden="true" focusable="false">
+      <rect x="5" y="5" width="54" height="54" rx="14" fill="none" stroke="currentColor" stroke-width="3.5"/>
+      <circle cx="20" cy="20" r="5.5" fill="currentColor"/>
+      <circle cx="44" cy="20" r="5.5" fill="currentColor"/>
+      <circle cx="32" cy="32" r="5.5" fill="#f3ead8"/>
+      <circle cx="20" cy="44" r="5.5" fill="currentColor"/>
+      <circle cx="44" cy="44" r="5.5" fill="currentColor"/>
+    </svg>
+    <h2 id="name-modal-title" class="name-title">Welcome to the Arena</h2>
+    <p class="name-sub">Pick a name other players will see. No sign-in needed.</p>
+    <div class="field">
+      <label class="field-label" for="name-input">Your name</label>
+      <input id="name-input" class="text-input" type="text" maxlength="16" autocomplete="nickname"
+             placeholder="2–16 characters" spellcheck="false">
+      <p id="name-error" class="name-error" hidden></p>
+    </div>
+    <button id="btn-name-play" class="btn btn-primary btn-big" type="button">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path d="M7 4.5v15l13-7.5-13-7.5z" fill="currentColor"/>
+      </svg>
+      <span>Play</span>
+    </button>
+  </div>
+</div>
+
+<div id="toast-wrap" class="toast-wrap" aria-live="polite"></div>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script src="js/firebase-config.js"></script>
+<script src="js/ludo-rules.js"></script>
+<script src="js/bot.js"></script>
+<script src="js/sound.js"></script>
+<script src="js/net.js"></script>
+<script src="js/ui.js"></script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
