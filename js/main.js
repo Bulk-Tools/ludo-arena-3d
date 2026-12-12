@@ -272,6 +272,18 @@ let leaveConfirmResolve = null;
 let pendingUpdateWorker = null;
 let updateRefreshArmed = false;
 
+/* Local-first (v3.2.0): IndexedDB snapshot + intent queue.
+ * UI animates from local prediction instantly; intents sync in
+ * the background; server snapshot always wins on reconcile. */
+let localStore = null;
+let syncInFlight = false;
+let syncTimer = 0;
+let predictedMove = null; // {roomId,moveSeq,seat,piece,from,to,piecesAfter,key}
+let lastBoardPieces = null;
+let lastSnapshotSaveKey = '';
+const animQueueCore = window.LudoAnimCore
+  ? window.LudoAnimCore.createAnimQueue() : null;
+
 function resetRoomTracking() {
   lastSeen = { moveSeq: -1, diceSeq: -1 };
   firstSnapshot = true;
@@ -290,6 +302,8 @@ function resetRoomTracking() {
   lastHudRenderKey = '';
   cancelAutomation();
   prevStatus = null;
+  predictedMove = null;
+  lastBoardPieces = null;
   animGeneration++;
 }
 
@@ -375,6 +389,124 @@ function setUrlRoom(roomId) {
   } catch (e) { /* file:// etc. */ }
 }
 
+/* ---------------- local-first store + sync (v3.2.0) ---------------- */
+
+function initLocalStore() {
+  if (localStore || !window.LudoLocalStore) return;
+  try {
+    const adapter = window.LudoLocalStore.indexedDbAdapter('ludo-arena-local');
+    localStore = window.LudoLocalStore.createLocalStore(adapter);
+  } catch (e) {
+    localStore = window.LudoLocalStore.createLocalStore(
+      window.LudoLocalStore.memoryAdapter());
+  }
+  // Queued intents from before a reload sync as soon as the
+  // online session exists; server re-validates every one.
+  localStore.queue.load().then(() => scheduleSync(300));
+  window.addEventListener('online', () => scheduleSync(0));
+}
+function scheduleSync(delayMs) {
+  window.clearTimeout(syncTimer);
+  syncTimer = window.setTimeout(syncLocalQueue, delayMs || 0);
+}
+async function queueIntent(action, body) {
+  initLocalStore();
+  if (!localStore) return null;
+  const record = await localStore.queue.enqueue(action, body);
+  if (record) {
+    localStore.recordEvent({ type: 'intent-queued', action });
+    scheduleSync(0);
+  }
+  return record;
+}
+async function syncLocalQueue() {
+  if (syncInFlight || !localStore || !onlineSession) return;
+  syncInFlight = true;
+  try {
+    for (;;) {
+      const due = await localStore.queue.due();
+      if (!due.length) break;
+      const rec = due[0];
+      const body = { roomId: rec.roomId, idempotencyKey: rec.idempotencyKey };
+      if (rec.action === 'move') {
+        body.piece = rec.piece; body.moveSeq = rec.moveSeq;
+      }
+      if (rec.action === 'move') {
+    // No live prediction: snapshot already reconciled this move
+    // (response lost, retry met stale_move). Stay silent.
+    return;
+  }
+  if (rec.action === 'chat') {
+        if (rec.text) body.text = rec.text;
+        if (rec.emote) body.emote = rec.emote;
+      }
+      const res = await onlineSession.intent(rec.action, body);
+      if (res) {
+        await localStore.queue.ack(rec.idempotencyKey);
+        localStore.recordEvent({ type: 'intent-acked', action: rec.action });
+        continue;
+      }
+      const status = onlineSession.lastErrorStatus;
+      const permanent = status >= 400 && status < 500 && status !== 429;
+      const failed = await localStore.queue.fail(
+        rec.idempotencyKey, permanent);
+      if (permanent || (failed && failed.status === 'failed')) {
+        onIntentRejected(rec);
+      }
+      break; // backoff / next due handled by timer below
+    }
+  } catch (e) {
+    console.warn('[ludo] local sync failed', e);
+  } finally {
+    syncInFlight = false;
+    if (localStore) {
+      const pending = await localStore.queue.pending();
+      if (pending.length) {
+        const nextAt = Math.min(...pending.map((r) => r.nextAt || 0));
+        scheduleSync(Math.max(250, nextAt - Date.now()));
+      }
+    }
+  }
+}
+function onIntentRejected(rec) {
+  localStore.recordEvent({ type: 'intent-rejected', action: rec.action });
+  if (rec.action === 'roll') {
+    // Snapshot already shows a dice: the roll landed, only the
+    // response was lost. Nothing to correct or complain about.
+    if (currentRoom && currentRoom.state && currentRoom.state.dice) return;
+    previewRollKey = null;
+    boardCall('setDiceFace', lastDiceValue || 6);
+    UI.toast(friendlyError(onlineSession, t('rollTryAgain')));
+    lastHudRenderKey = '';
+    renderHudState();
+    return;
+  }
+  if (rec.action === 'move' && predictedMove &&
+      predictedMove.key === rec.idempotencyKey) {
+    const pred = predictedMove;
+    predictedMove = null;
+    // Animate back — never teleport — then resync from authority.
+    enqueue(async () => {
+      await boardAnim('animateRollback',
+        pred.seat, pred.piece, pred.to, pred.from);
+      if (currentRoom && currentRoom.state) snapToState(currentRoom);
+    });
+    UI.toast(friendlyError(onlineSession, t('moveNotAllowed')));
+    if (onlineSession && typeof onlineSession.resync === 'function') {
+      Promise.resolve(onlineSession.resync()).catch(() => {});
+    }
+    return;
+  }
+  if (rec.action === 'move') {
+    // No live prediction: snapshot already reconciled this move
+    // (response lost, retry met stale_move). Stay silent.
+    return;
+  }
+  if (rec.action === 'chat') {
+    UI.toast(friendlyError(onlineSession, t('messageFailed')), 'error');
+  }
+}
+
 /* ---------------- animation queue ---------------- */
 
 function enqueue(task) {
@@ -408,6 +540,7 @@ function snapToState(room) {
     attractBoard();
     return;
   }
+  lastBoardPieces = state.pieces.map((row) => row.slice());
   boardCall('setPieces', state.pieces);
   if (state.dice && state.dice.value) {
     lastDiceValue = state.dice.value;
@@ -478,7 +611,10 @@ function processStateSync(room) {
     }
   }
 
-  const shouldSnap = animBacklog > 2 || moveJump > 1 || document.hidden;
+  // v3.2.0: opponent moves queue and animate in order, speeding
+  // up when behind — never teleport. Snap only when the tab was
+  // hidden (animations could not have been seen anyway).
+  const shouldSnap = document.hidden;
   if (shouldSnap) {
     animGeneration++; // queued tasks become no-ops
     snapToState(room);
@@ -492,15 +628,20 @@ function processStateSync(room) {
     const value = state.dice.value;
     lastDiceValue = value;
     lastDiceSeat = state.dice.by != null ? state.dice.by : state.turn;
-    enqueue(async () => {
-      if (generation !== animGeneration) return;
-      // Own tap already played the clatter instantly (preview);
-      // opponent/bot rolls sound here. Animation is presentation
-      // only — authority is the snapshot value either way.
-      if (previewRollKey !== currentRoomId + ':' + moveSeq) sound('dice');
+    const ownPreview = previewRollKey === currentRoomId + ':' + moveSeq ||
+      boardCall('isDiceTumbling');
+    if (ownPreview) {
+      // Settle the already-tumbling dice NOW on the server face —
+      // never queue it behind move animations (that was the lag).
       previewRollKey = null;
-      await boardAnim('animateRoll', value);
-    });
+      boardAnim('animateRoll', value);
+    } else {
+      enqueue(async () => {
+        if (generation !== animGeneration) return;
+        sound('dice');
+        await boardAnim('animateRoll', value);
+      });
+    }
   }
 
   if (moveAdvanced) {
@@ -518,20 +659,48 @@ function processStateSync(room) {
         boardCall('focusPulse');
         sound('home');
       }
-      if (lastMove && lastMove.piece >= 0 && lastMove.from !== lastMove.to) {
+      const pred = predictedMove;
+      const predMatched = pred && lastMove &&
+        pred.roomId === room.id && pred.seat === lastMove.seat &&
+        pred.piece === lastMove.piece && pred.to === lastMove.to;
+      if (predMatched) {
+        // Optimistic animation already showed this exact move;
+        // server confirmed it. Reconcile = no correction.
+        predictedMove = null;
+        if (localStore) {
+          localStore.recordEvent({ type: 'prediction-confirmed' });
+        }
+      } else if (lastMove && lastMove.piece >= 0 &&
+          lastMove.from !== lastMove.to && moveJump === 1) {
+        const speed = animQueueCore ? animQueueCore.timeScale() : 1;
         await boardAnim(
           'animateMove',
           lastMove.seat,
           lastMove.piece,
           lastMove.from,
           lastMove.to,
-          lastMove.captured || []
+          lastMove.captured || [],
+          speed
         );
+      } else if (lastBoardPieces) {
+        // Missed several moves (reconnect/catch-up): animate the
+        // piece diffs smoothly instead of teleporting. Server
+        // pieces win; prediction (if any) is corrected here.
+        const rec = window.LudoLocalStore
+          ? window.LudoLocalStore.reconcile(state, lastBoardPieces)
+          : { diffs: [] };
+        predictedMove = null;
+        for (const diff of rec.diffs) {
+          if (generation !== animGeneration) break;
+          await boardAnim('animateMove', diff.seat, diff.piece,
+            diff.from, diff.to, [], 1.6);
+        }
       }
       // Forfeit/pass/auto resolutions need no piece animation; their
       // toast already fired in processStateSync.
       // Settle stacking, unless a newer move is already queued behind us.
       if (generation === animGeneration && lastSeen.moveSeq === moveSeq) {
+        lastBoardPieces = piecesAfter.map((row) => row.slice());
         boardCall('setPieces', piecesAfter);
       } else if (generation !== animGeneration && currentRoom) {
         snapToState(currentRoom);
@@ -1408,6 +1577,16 @@ function handleRoom(room, role, kind) {
   }
   currentRoom = room;
   currentRoomId = room.id;
+  if (kind === 'online') {
+    initLocalStore();
+    const saveKey = room.id + '|' + room.status + '|' +
+      (room.state ? room.state.moveSeq : '') + '|' +
+      (room.state && room.state.dice ? room.state.dice.seq : '');
+    if (localStore && saveKey !== lastSnapshotSaveKey) {
+      lastSnapshotSaveKey = saveKey;
+      localStore.saveSnapshot(room.id, room);
+    }
+  }
   currentRole = role ||
     (activeSession && typeof activeSession.role === 'function' ? activeSession.role() : null) ||
     { seat: null, spectator: true, host: false };
@@ -1728,7 +1907,12 @@ async function doRoll(fromAutomation) {
   lastHudRenderKey = '';
   renderHudState();
   try {
-    const ok = await activeSession.roll();
+    // Local-first online: intent lands in IndexedDB first and
+    // syncs in the background while the dice tumbles; the face
+    // settles only on the server snapshot value.
+    const ok = activeKind === 'online'
+      ? !!(await queueIntent('roll', { roomId: currentRoom.id }))
+      : await activeSession.roll();
     if (ok === false) {
       previewRollKey = null;
       boardCall('setDiceFace', lastDiceValue || 6);
@@ -1777,6 +1961,40 @@ async function onPieceTap(seat, piece, fromAutomation) {
   lastBoardUiKey = '';
   boardCall('clearHighlights');
   moveLockUntil = Date.now() + 900;
+  // Optimistic move (online): hop immediately along the predicted
+  // legal path from shared rules; intent queues locally and syncs
+  // behind. Server confirms via snapshot (no correction) or
+  // rejects (animate back + message). Client never decides the
+  // result — prediction is presentation only.
+  if (activeKind === 'online' && currentRoom && currentRoom.state) {
+    const move = legal.find((m) => m.piece === piece);
+    if (move && window.LudoRules) {
+      const piecesAfter = window.LudoRules.applyMove(
+        currentRoom.state.pieces, move.seat, move);
+      const record = await queueIntent('move', {
+        roomId: currentRoom.id, piece,
+        moveSeq: currentRoom.state.moveSeq || 0
+      });
+      if (record) {
+        predictedMove = {
+          roomId: currentRoom.id,
+          moveSeq: currentRoom.state.moveSeq || 0,
+          seat: move.seat, piece, from: move.from, to: move.to,
+          piecesAfter, key: record.idempotencyKey
+        };
+        if (move.captures && move.captures.length) {
+          boardCall('focusPulse');
+        }
+        if (move.to === 56) { boardCall('focusPulse'); sound('home'); }
+        enqueue(async () => {
+          await boardAnim('animateMove', move.seat, piece,
+            move.from, move.to, move.captures || []);
+          lastBoardPieces = piecesAfter.map((row) => row.slice());
+        });
+        return;
+      }
+    }
+  }
   try {
     const ok = await activeSession.move(piece);
     if (ok === false) {
@@ -2260,6 +2478,7 @@ function createOnlineSession() {
       else if (quality === 'new-room') UI.toast(t('matchNewRoom'));
     };
     onlineAvailable = true;
+    scheduleSync(500); // flush any queued intents from last visit
     // Connecting, not unavailable: buttons stay enabled and the
     // note says connecting until auth/presence settles.
     UI.setOnlineState('connecting');
@@ -3088,10 +3307,14 @@ function wireCommunity() {
   hooks.sendChat = async (payload) => {
     if (!activeSession || !currentRoom) return false;
     if (activeKind === 'online') {
+      // Chat queues locally first too; syncs in background with
+      // retry, appears from the authoritative snapshot.
       const body = Object.assign({ roomId: currentRoom.id }, payload);
-      const res = await onlineSession.intent('chat', body);
-      if (!res) UI.toast(friendlyError(onlineSession, t('messageFailed')), 'error');
-      return !!res;
+      const record = await queueIntent('chat', body);
+      if (!record) {
+        UI.toast(friendlyError(onlineSession, t('messageFailed')), 'error');
+      }
+      return !!record;
     }
     return activeSession.chat(payload);
   };
@@ -3116,6 +3339,7 @@ function hideLoading() {
 /* ---------------- boot ---------------- */
 
 function boot() {
+  initLocalStore();
   loadingProgress(25, t('buildingArena'));
   if (I18N) {
     I18N.setLang(I18N.detect());

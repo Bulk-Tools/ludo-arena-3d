@@ -103,3 +103,15 @@ p95 close to it, long frames near zero.
   extra network beyond one `replay-get`.
 - Honest limit: budgets are enforced by caps + static tests;
   real-device fps remains Saud's A16 proof.
+
+## Local-first animation (v3.2.0)
+
+- Dice/piece animation is local rAF from `js/core/anim-core.js`
+  timing/pose maths; network latency never gates a frame. Dice
+  tumble ~780 ms + 260 ms settle, transform/opacity only; piece
+  hops ~210 ms/square scaled by distance, capture flight 560 ms.
+- Intents write to IndexedDB first (`js/core/local-store.js`)
+  and sync in the background with backoff; snapshot saves are
+  keyed by moveSeq/diceSeq so unchanged snapshots never rewrite.
+- Opponent animation queue speeds up (×1.35/×1.7/×2.2) when
+  behind instead of teleporting; snap only for hidden tabs.

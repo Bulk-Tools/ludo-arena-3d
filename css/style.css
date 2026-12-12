@@ -2568,3 +2568,64 @@ html[lang="ur"] .log-line {
 }
 html[lang="ur"] .move-log { padding-bottom: 16px; }
 html[lang="ur"] .log-head { line-height: 1.9; margin-bottom: 8px; }
+
+/* ---------- v3.2.0 realistic dice + piece animation ---------- */
+/* 3D-look 2D dice (Ludo Star/King style, own art): shaded top and
+ * side faces, ground shadow that shrinks as the dice rises.
+ * Tumble pose is transform/opacity only, driven per-frame by
+ * anim-core; no layout work, A16-safe. */
+.dice-btn { perspective: 520px; }
+.dice-face {
+  position: relative;
+  transform-style: preserve-3d;
+  will-change: transform;
+  background:
+    radial-gradient(120% 90% at 30% 18%, #fffef8 0%, #fdf6e0 45%, #efe0ba 78%, #e2cf9e 100%);
+  border: 1px solid rgba(150, 108, 28, 0.65);
+  box-shadow:
+    inset 0 2px 3px rgba(255,255,255,0.95),
+    inset 0 -10px 16px rgba(169,122,36,0.30),
+    inset -8px 0 14px rgba(169,122,36,0.18),
+    0 10px 22px rgba(0,0,0,0.45);
+}
+.dice-side { position: absolute; pointer-events: none; }
+.dice-side-top {
+  left: 6%; right: 6%; top: -9px; height: 12px;
+  border-radius: 8px 8px 3px 3px;
+  background: linear-gradient(180deg, #fffdf2, #e9d9ae);
+  transform: rotateX(58deg);
+  transform-origin: bottom center;
+  opacity: 0.95;
+}
+.dice-side-right {
+  top: 6%; bottom: 6%; right: -9px; width: 12px;
+  border-radius: 3px 8px 8px 3px;
+  background: linear-gradient(90deg, #e6d3a2, #cbb276);
+  transform: rotateY(58deg);
+  transform-origin: center left;
+  opacity: 0.95;
+}
+.dice-shadow {
+  display: block;
+  width: 74px; height: 14px;
+  margin-top: -2px;
+  border-radius: 50%;
+  background: radial-gradient(50% 50% at 50% 50%, rgba(0,0,0,0.55), rgba(0,0,0,0) 72%);
+  opacity: 0.42;
+  transform-origin: center;
+  pointer-events: none;
+}
+.dice-pip {
+  background: radial-gradient(circle at 36% 30%, #6b5836, #1d1409 72%);
+  box-shadow: inset 0 2px 3px rgba(0,0,0,0.75), 0 1px 0 rgba(255,255,255,0.65);
+}
+/* Rolling: pose comes from JS physics; kill the old CSS wiggle
+ * and pulse so they never fight the tumble transform. */
+.dice-btn.is-rolling .dice-face { animation: none; }
+.dice-btn.can-roll.is-rolling .dice-face { animation: none; }
+/* Home-column glow while a piece travels the coloured lane. */
+.board2d-token.is-home-glow .board2d-ring-outer {
+  opacity: 1; stroke: #efc26a;
+}
+body.reduced-motion .dice-side { display: none; }
+body.reduced-motion .dice-shadow { opacity: 0.3; }

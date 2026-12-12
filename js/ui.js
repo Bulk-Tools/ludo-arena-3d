@@ -685,6 +685,18 @@
       window.I18N && window.I18N.lang()].join('|');
     if (renderKey === lastDiceRenderKey && pips.children.length === 9) return;
     lastDiceRenderKey = renderKey;
+    // v3.2.0: while the dice tumbles, board2d owns the pips
+    // (decelerating flips, settle on server face). HUD repaints
+    // still update label/disabled/aria below, never the face.
+    if (btn.classList.contains('is-rolling')) {
+      btn.classList.toggle('can-roll', !!canRoll);
+      btn.disabled = !canRoll;
+      btn.setAttribute('aria-label', canRoll ? t('rollDiceAria')
+        : (value ? t('diceRolledAria', { n: value }) : t('diceAria')));
+      if (labelEl) labelEl.textContent = label || (canRoll ? t('roll') : t('diceAria'));
+      lastDiceRenderKey = ''; // repaint settled face after tumble
+      return;
+    }
     clear(pips);
     var on = PIPS[value] || [];
     for (var i = 0; i < 9; i++) {

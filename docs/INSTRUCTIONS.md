@@ -376,6 +376,35 @@ Mobile · Performance · Process/Loop · Deferred/Cancelled
   `js/main.js` (scheduleAutomation), `js/net.js`, `js/community.js`
   (toggles), `tests/automation.test.js`, CHANGELOG 3.1.0.
 
+### 24. Realistic dice + animated pieces + local-first sync
+- **Date:** 12 Dec 2026, 22:50 PKT · **Category:** Gameplay/UX/Architecture
+- **His words:** "The dice roll so unrealistic. And the pieces
+  movement is so lagging and not animative... It shouldn't
+  directly talk to server. Make a local database first and then
+  add it to server on your own time... But secured... Remember
+  how online big Ludo game working as per animation movement
+  dice roll.. just add those."
+- **Status:** in progress — BUILT as v3.2.0 (one batch #19):
+  IndexedDB local store (snapshot + roll/move/chat intent queue
+  with idempotency keys + animation events; intents only, no
+  trusted results/secrets ever stored), background sync with
+  retry/backoff, queue survives reload, server snapshot always
+  wins on reconcile (smooth correction, rollback animation on
+  rejection). Optimistic animation: dice tumble starts on tap
+  and settles only on the server face; piece hops immediately
+  along the predicted legal path. Realistic big-Ludo dice
+  (3D-look shaded faces, decelerating tumble ~780 ms + settle
+  bounce, ground shadow, sound/haptic) and piece hops
+  (~210 ms/square scaled, arc + squash, capture spin home,
+  base pop, home-column glow). Opponent moves queue in order
+  and speed up when behind — never teleport. Server-authoritative
+  security unchanged: dice/move legality/winner server only.
+  Not live until the one push + browser play-test (#11); real
+  feel proof is Saud's A16.
+- **Where:** `js/core/local-store.js`, `js/core/anim-core.js`,
+  `js/board2d.js`, `js/main.js`, `css/style.css`,
+  `tests/local-first.test.js`, CHANGELOG 3.2.0.
+
 ## Deferred / cancelled (explicit)
 
 - **Voice chat/messages** — cancelled by Saud (#10). Text only.

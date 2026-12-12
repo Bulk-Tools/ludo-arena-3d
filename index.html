@@ -380,7 +380,7 @@
     </div>
     </div><!-- /me panel -->
 
-    <p class="lobby-footer"><span data-i18n="noSignIn">No sign-in. Free to play.</span> · <span id="app-version" class="app-version">v3.1.5</span></p>
+    <p class="lobby-footer"><span data-i18n="noSignIn">No sign-in. Free to play.</span> · <span id="app-version" class="app-version">v3.2.0</span></p>
     <p class="lobby-footer lobby-links">
       <button id="btn-privacy" class="link-btn" type="button" data-i18n="privacy">Privacy</button> ·
       <button id="btn-fairplay" class="link-btn" type="button" data-i18n="fairPlay">Fair Play</button>
@@ -518,9 +518,12 @@
        Initial state: disabled + neutral "Dice". -->
     <button id="dice-btn" class="dice-btn" type="button" aria-label="Dice" data-i18n-aria="diceAria" disabled>
       <span id="dice-face" class="dice-face" aria-hidden="true">
+        <span class="dice-side dice-side-top" aria-hidden="true"></span>
+        <span class="dice-side dice-side-right" aria-hidden="true"></span>
         <span id="dice-pips" class="dice-pips"></span>
         <span id="dice-idle" class="dice-idle">?</span>
       </span>
+      <span id="dice-shadow" class="dice-shadow" aria-hidden="true"></span>
       <span id="dice-label" class="dice-label" data-i18n="diceAria">Dice</span>
     </button>
   </div>
@@ -675,6 +678,8 @@
 <script src="js/core/board-geometry.js"></script>
 <script src="js/core/automation.js"></script>
 <script src="js/core/dice-random.js"></script>
+<script src="js/core/local-store.js"></script>
+<script src="js/core/anim-core.js"></script>
 <script src="js/services/error-manager.js"></script>
 <script src="js/sound.js"></script>
 <script src="js/net.js"></script>

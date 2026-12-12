@@ -4,6 +4,37 @@ All notable changes to Ludo Arena 3D are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [3.2.0] - 2026-12-12
+
+Local-first animation batch (Saud 22:50: dice unrealistic, piece
+movement lagging/not animated, local database first then sync
+to server in own time but secured, big online Ludo animation).
+
+### Added
+- **Local-first store** (`js/core/local-store.js`): IndexedDB
+  snapshot + intent queue (roll/move/chat only, idempotency
+  keys, retry/backoff, survives reload) + animation-event ring.
+  Queue holds intents only — forged dice/winner/pieces and every
+  secret-shaped field are stripped by whitelist; server still
+  decides dice, move legality and winner, snapshot always wins.
+- **Optimistic animation**: dice tumble starts on tap, settles
+  only on the server face (slow server = keep tumbling, never
+  freeze/guess); piece hops immediately along the predicted
+  legal path, confirmed silently by snapshot or animated back
+  with a clear message on rejection.
+- **Realistic dice**: 3D-look shaded faces, decelerating face
+  flips with real pips, physics bounce/rotation, ground shadow
+  scaling, settle bounce, sound/haptic (~780 ms + 260 ms).
+- **Piece movement**: hop per square (~210 ms scaled by
+  distance), arc + stretch + landing squash, capture spin
+  flight home, base-exit pop, home-column glow, finish
+  confetti. Opponent moves queue in order and speed up when
+  behind instead of teleporting; snap only for hidden tabs.
+- Pure timing/pose maths in `js/core/anim-core.js`;
+  transform/opacity only, reduced-motion respected.
+- Tests: `tests/local-first.test.js` (queue/idempotency/
+  reconcile/rollback/dice-settle/animation state machine).
+
 ## [3.1.5] - 2026-12-12
 
 URGENT connection fix (Saud + Muse browser both stuck on

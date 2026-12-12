@@ -177,7 +177,7 @@ check(G.clampPos(99) === 56 && G.clampPos(-9) === -1 &&
   check(index.includes('js/core/board-geometry.js'),
     'index loads board geometry');
   check(index.includes('home-profile-strip'), 'home profile strip in index');
-  check(index.includes('>v3.1.5<'), 'footer v3.1.5');
+  check(index.includes('>v3.2.0<'), 'footer v3.2.0');
 
   const community = read('js/community.js');
   check(community.includes("t('boardFast2d')") &&

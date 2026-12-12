@@ -19,6 +19,7 @@
 'use strict';
 
 const G = (typeof window !== 'undefined' && window.LudoBoardGeometry) || null;
+const AC = (typeof window !== 'undefined' && window.LudoAnimCore) || null;
 const TRACK = G.TRACK, HOME_COLS = G.HOME_COLS, BASE_SLOTS = G.BASE_SLOTS;
 const BASE_CENTERS = G.BASE_CENTERS, BASE_ORIGINS = G.BASE_ORIGINS;
 const SEAT_HEX = G.SEAT_HEX, SEAT_LIGHT = G.SEAT_LIGHT, SEAT_DARK = G.SEAT_DARK;
@@ -262,7 +263,7 @@ function buildStaticBoard() {
     }, bob);
     el('circle', { r: 22, fill: '#fffdf6' }, bob);
     symbolNode(seat, 14, SEAT_DARK[seat], bob);
-    return { outer, cacheKey: '' };
+    return { outer, bob, shadow: bob.querySelector('.board2d-token-shadow'), cacheKey: '' };
   }));
 
   // ONE dice only (v3.1.1 play-test fix): the DOM dice button is the
@@ -275,15 +276,65 @@ function buildStaticBoard() {
 
 /* ---------------- diff updates (only changed nodes) ---------------- */
 
+const DICE_PIPS = {
+  1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8],
+  5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8]
+};
 function showDiceFace(value) {
-  // Face pips live on the DOM dice button (UI.renderDice); here we
-  // only track the settled value for the roll animation lifecycle.
+  // v3.2.0: tumble faces are REAL pips on the DOM dice, updated
+  // per flip (decelerating schedule from anim-core). Previously
+  // only a CSS wiggle ran and pips never changed — the
+  // "unrealistic" roll Saud reported. UI.renderDice repaints the
+  // settled face/label from authority afterwards.
   diceShown = value;
+  if (typeof document === 'undefined') return;
+  const pips = document.getElementById('dice-pips');
+  const btn = document.getElementById('dice-btn');
+  if (!pips || !btn) return;
+  if (pips.children.length !== 9) {
+    pips.textContent = '';
+    for (let i = 0; i < 9; i++) {
+      const span = document.createElement('span');
+      span.className = 'dice-pip';
+      pips.appendChild(span);
+    }
+  }
+  const on = DICE_PIPS[value] || [];
+  for (let i = 0; i < 9; i++) {
+    pips.children[i].className = 'dice-pip' +
+      (on.includes(i) ? ' is-on' : '') +
+      (value === 1 && i === 4 ? ' is-center-red' : '');
+  }
+  btn.classList.remove('is-idle');
+}
+function applyDicePose(pose) {
+  if (typeof document === 'undefined' || !pose) return;
+  const face = document.getElementById('dice-face');
+  const shadow = document.getElementById('dice-shadow');
+  if (face) {
+    face.style.transform =
+      `translate(${pose.x.toFixed(1)}px, ${pose.y.toFixed(1)}px) ` +
+      `rotateX(${pose.rotateX.toFixed(1)}deg) ` +
+      `rotateY(${pose.rotateY.toFixed(1)}deg) ` +
+      `rotate(${pose.rotate.toFixed(1)}deg) scale(${pose.scale.toFixed(3)})`;
+  }
+  if (shadow) {
+    shadow.style.transform = `scaleX(${pose.shadowScale.toFixed(3)})`;
+    shadow.style.opacity = clamp(pose.shadowOpacity, 0.08, 0.5).toFixed(2);
+  }
+}
+function clearDicePose() {
+  if (typeof document === 'undefined') return;
+  const face = document.getElementById('dice-face');
+  const shadow = document.getElementById('dice-shadow');
+  if (face) face.style.transform = '';
+  if (shadow) { shadow.style.transform = ''; shadow.style.opacity = ''; }
 }
 function setDiceRolling(on) {
   if (typeof document === 'undefined') return;
   const btn = document.getElementById('dice-btn');
   if (btn) btn.classList.toggle('is-rolling', !!on);
+  if (!on) clearDicePose();
 }
 function syncTokens() {
   if (!tokenLayer) return;
@@ -294,8 +345,8 @@ function syncTokens() {
       const node = tokenNodes[seat][idx];
       const visible = idx < pieceCounts[seat];
       const anim = animPos.get(seat * 4 + idx);
-      let gx, gy, lift = 0;
-      if (anim) { gx = anim[0]; gy = anim[1]; lift = anim[2] || 0; }
+      let gx, gy, lift = 0, pose = null;
+      if (anim) { gx = anim[0]; gy = anim[1]; lift = anim[2] || 0; pose = anim[3] || null; }
       else {
         const g = G.gridPosFor(seat, piecesState[seat][idx], idx);
         const off = offsets[seat + ':' + idx] || [0, 0];
@@ -305,11 +356,23 @@ function syncTokens() {
       const highlighted = highlightSet.has(seat * 4 + idx);
       const x = (gx + 0.5) * CELL;
       const y = (gy + 0.5) * CELL - lift * CELL;
-      const key = [visible, x.toFixed(1), y.toFixed(1), scale, highlighted].join('|');
+      const poseKey = pose ? [pose.scaleX.toFixed(3), pose.scaleY.toFixed(3),
+        pose.rotate.toFixed(1)].join(',') : '';
+      const key = [visible, x.toFixed(1), y.toFixed(1), scale, highlighted, poseKey].join('|');
       if (key === node.cacheKey) continue; // unchanged pawn: no DOM write
       node.cacheKey = key;
+      const sx = scale * (pose ? pose.scaleX : 1);
+      const sy = scale * (pose ? pose.scaleY : 1);
+      const rot = pose ? pose.rotate : 0;
       node.outer.setAttribute('transform',
-        `translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(${scale})`);
+        `translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${rot.toFixed(1)}) scale(${sx.toFixed(3)} ${sy.toFixed(3)})`);
+      if (node.shadow) {
+        const ss = pose ? pose.shadowScale : 1;
+        node.shadow.setAttribute('transform',
+          `translate(0 ${(35 + lift * CELL * 0.82).toFixed(1)}) scale(${ss.toFixed(3)} 1) translate(0 -35)`);
+        node.shadow.setAttribute('opacity',
+          pose ? Math.max(0.05, pose.shadowOpacity / 0.35).toFixed(2) : '1');
+      }
       node.outer.setAttribute('visibility', visible ? 'visible' : 'hidden');
       node.outer.classList.toggle('is-highlighted', highlighted);
       // Highlighted tokens render on top.
@@ -358,22 +421,34 @@ function frame(now) {
   tweens = active;
   if (tweens.length || animPos.size) syncTokens();
 
-  if (diceAnim) {
-    if (now - diceAnim.lastFaceAt >= 70) {
-      diceAnim.lastFaceAt = now;
-      const settling = diceAnim.value !== null &&
-        now - diceAnim.start >= diceAnim.dur * 0.8;
-      showDiceFace(settling ? diceAnim.value
-        : 1 + Math.floor((now / 70) % 6));
+  if (diceAnim && AC) {
+    // v3.2.0 realistic tumble: decelerating face flips + physics
+    // pose every frame (transform/opacity only). Settles ONLY on
+    // the server value after the minimum tumble; a slow server
+    // keeps it tumbling naturally, never frozen, never guessed.
+    const elapsed = now - diceAnim.start;
+    if (!diceAnim.settling &&
+        AC.shouldSettle(elapsed, diceAnim.value)) {
+      diceAnim.settling = true;
+      diceAnim.settleStart = now;
+      showDiceFace(diceAnim.value);
     }
-    if (diceAnim.value !== null && now - diceAnim.start >= diceAnim.dur) {
-      const v = diceAnim.value;
-      diceAnim = null;
-      diceValue = v;
-      showDiceFace(v);
-      setDiceRolling(false);
-      if (opts.onDiceLand) opts.onDiceLand(v);
-      if (diceAnimDone) { const d = diceAnimDone; diceAnimDone = null; d(); }
+    if (diceAnim.settling) {
+      const k = clamp((now - diceAnim.settleStart) / AC.DICE_SETTLE_MS, 0, 1);
+      applyDicePose(AC.dicePose(elapsed, 'settle', k));
+      if (k >= 1) {
+        const v = diceAnim.value;
+        diceAnim = null;
+        diceValue = v;
+        showDiceFace(v);
+        setDiceRolling(false);
+        if (opts.onDiceLand) opts.onDiceLand(v);
+        if (diceAnimDone) { const d = diceAnimDone; diceAnimDone = null; d(); }
+      }
+    } else {
+      const face = AC.faceAt(elapsed, diceAnim.seed);
+      if (face !== diceShown) showDiceFace(face);
+      applyDicePose(AC.dicePose(elapsed, 'tumble', 0));
     }
   }
 
@@ -543,14 +618,18 @@ function setPieces(pieces) {
  * setDiceFace() cancels back if the roll intent fails. */
 function startRollPreview() {
   if (reducedMotion || !svg) return;
-  diceAnim = { value: null, start: performance.now(), dur: 0, lastFaceAt: 0 };
+  // Instant local tumble on tap (local-first): starts before any
+  // network round-trip; animateRoll(serverValue) settles it.
+  diceAnim = {
+    value: null, start: performance.now(), settling: false,
+    seed: 1 + Math.floor(Math.random() * 997)
+  };
   setDiceRolling(true);
-  showDiceFace(1 + Math.floor(Math.random() * 6));
   scheduleLoop();
 }
 function animateRoll(value) {
   const v = clamp(Math.round(value) || 1, 1, 6);
-  if (reducedMotion) {
+  if (reducedMotion || !AC) {
     cancelDiceAnim();
     diceValue = v;
     showDiceFace(v);
@@ -558,51 +637,86 @@ function animateRoll(value) {
     return Promise.resolve();
   }
   return new Promise((resolve) => {
-    diceAnim = { value: v, start: performance.now(), dur: 560, lastFaceAt: 0 };
+    if (diceAnim && !diceAnim.settling) {
+      // Own tap already tumbling: keep its start time so the
+      // whole throw is one continuous ~780 ms + settle bounce,
+      // landing exactly on the server face.
+      diceAnim.value = v;
+    } else {
+      diceAnim = {
+        value: v, start: performance.now(), settling: false,
+        seed: 1 + Math.floor(Math.random() * 997)
+      };
+    }
     diceAnimDone = resolve;
     setDiceRolling(true);
     scheduleLoop();
   });
 }
+function isDiceTumbling() { return !!diceAnim; }
 function setDiceFace(value) {
   diceValue = clamp(Math.round(value) || 1, 1, 6);
   cancelDiceAnim();
   showDiceFace(diceValue);
 }
-async function animateMove(seat, piece, from, to, captured) {
+async function animateMove(seat, piece, from, to, captured, speed) {
   const gen = generation;
   captured = Array.isArray(captured) ? captured : [];
-  const path = [];
-  if (to > from) for (let p = Math.max(0, from + 1); p <= to; p++) path.push(p);
-  else if (to !== from) path.push(to);
-  const hopMs = path.length > 8 ? 95 : 130;
+  const scale = speed && speed > 0 ? speed : 1;
+  const path = AC ? AC.pathPositions(from, to) : [to];
+  const distance = Math.max(1, path.length);
+  const hopMs = (AC ? AC.stepMs(distance) : 190) / scale;
   let cur = G.gridPosFor(seat, from, piece);
-  for (let i = 0; i < path.length; i++) {
-    if (gen !== generation) return;
-    const target = G.gridPosFor(seat, path[i], piece);
-    const sx = cur[0], sy = cur[1];
-    await tween(hopMs, (e, k) => {
+  // Leaving base: pop out of the socket onto the start square.
+  if (from === -1 && to === 0 && AC && !reducedMotion) {
+    const target = G.gridPosFor(seat, 0, piece);
+    await tween(300 / scale, (e, k) => {
+      const pose = AC.popPose(k);
       animPos.set(seat * 4 + piece, [
-        lerp(sx, target[0], e), lerp(sy, target[1], e),
-        Math.sin(Math.PI * k) * 0.45
+        lerp(cur[0], target[0], k), lerp(cur[1], target[1], k),
+        pose.lift, pose
       ]);
     });
     cur = target;
-    if (opts.onHop) opts.onHop(i);
+    if (opts.onHop) opts.onHop(0);
+  } else {
+    for (let i = 0; i < path.length; i++) {
+      if (gen !== generation) return;
+      const target = G.gridPosFor(seat, path[i], piece);
+      const sx = cur[0], sy = cur[1];
+      const homeGlow = path[i] >= 51 && path[i] <= 55;
+      await tween(hopMs, (e, k) => {
+        const pose = AC ? AC.hopPose(k) : null;
+        animPos.set(seat * 4 + piece, [
+          lerp(sx, target[0], k), lerp(sy, target[1], k),
+          pose ? pose.lift : Math.sin(Math.PI * k) * 0.45, pose
+        ]);
+      });
+      cur = target;
+      if (homeGlow && tokenNodes[seat] && tokenNodes[seat][piece]) {
+        const node = tokenNodes[seat][piece].outer;
+        node.classList.add('is-home-glow');
+        window.setTimeout(() => node.classList.remove('is-home-glow'), 700);
+      }
+      if (opts.onHop) opts.onHop(i);
+    }
   }
+  if (gen !== generation) return;
   animPos.delete(seat * 4 + piece);
   piecesState[seat][piece] = to;
   syncTokens();
   if (captured.length) {
     if (opts.onCapture) opts.onCapture();
     await Promise.all(captured.map(async ({ seat: cs, piece: cp }) => {
-      const start = G.gridPosFor(cs, piecesState[cs][cp], cp);
+      const startPos = G.gridPosFor(cs, piecesState[cs][cp], cp);
       const target = G.gridPosFor(cs, -1, cp);
       piecesState[cs][cp] = -1;
-      await tween(460, (e, k) => {
+      await tween((AC ? AC.CAPTURE_MS : 460) / scale, (e, k) => {
+        const pose = AC ? AC.capturePose(k) : null;
         animPos.set(cs * 4 + cp, [
-          lerp(start[0], target[0], e), lerp(start[1], target[1], e),
-          Math.sin(Math.PI * k) * 1.1
+          lerp(startPos[0], target[0], e),
+          lerp(startPos[1], target[1], e),
+          pose ? pose.lift : Math.sin(Math.PI * k) * 1.1, pose
         ]);
       });
       animPos.delete(cs * 4 + cp);
@@ -613,6 +727,26 @@ async function animateMove(seat, piece, from, to, captured) {
     const [cx, cy] = boardCentreView();
     spawnConfetti(cx, cy, seat, 90);
   }
+}
+/* Optimistic rollback: server rejected the predicted move —
+ * hop the piece back along the path (never teleport) so the
+ * player sees the correction. */
+async function animateRollback(seat, piece, fromPredicted, toOriginal) {
+  const gen = generation;
+  const startPos = G.gridPosFor(seat, fromPredicted, piece);
+  const target = G.gridPosFor(seat, toOriginal, piece);
+  await tween(420, (e, k) => {
+    if (gen !== generation) return;
+    const pose = AC ? AC.capturePose(k) : null;
+    animPos.set(seat * 4 + piece, [
+      lerp(startPos[0], target[0], e),
+      lerp(startPos[1], target[1], e),
+      pose ? pose.lift * 0.7 : 0.5, pose
+    ]);
+  });
+  animPos.delete(seat * 4 + piece);
+  piecesState[seat][piece] = toOriginal;
+  syncTokens();
 }
 function setHighlights(seat, pieceIndices) {
   highlightSet = new Set((pieceIndices || []).map((i) => seat * 4 + i));
@@ -698,6 +832,7 @@ function dispose() {
 
 export const Board2D = {
   init, setPieces, animateRoll, startRollPreview, setDiceFace, animateMove,
+  animateRollback, isDiceTumbling,
   setHighlights, clearHighlights, setTurnGlow, celebrate, nudgeWrongTap,
   setQuality, qualityState, setReducedMotion, setAutoRotate, focusPulse,
   setRenderMode, setLobbyScrolling,

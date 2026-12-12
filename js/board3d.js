@@ -1406,6 +1406,11 @@ function animateMove(seat, piece, from, to, captured) {
   if (!pieceObjs.length) return Promise.resolve();
   return runExclusive((gen) => doMove(seat, piece, from, to, captured, gen));
 }
+// v3.2.0 API parity with Board2D (optimistic rollback / tumble state).
+function animateRollback(seat, piece, fromPredicted, toOriginal) {
+  return animateMove(seat, piece, fromPredicted, toOriginal, []);
+}
+function isDiceTumbling() { return dicePreviewUntil > performance.now(); }
 // Apply highlight visuals synchronously (no fade-in, no waiting for
 // the next frame): ring visible + emissive floor the instant the
 // banner says to tap a piece, base sockets included.
@@ -1569,6 +1574,7 @@ function focusPulse() { focusPulseUntil = performance.now() + 900; }
 
 export const Board3D = {
   init, setPieces, animateRoll, startRollPreview, setDiceFace, animateMove,
+  animateRollback, isDiceTumbling,
   setHighlights, clearHighlights, setTurnGlow, celebrate, nudgeWrongTap,
   setQuality, qualityState, setReducedMotion, setAutoRotate, focusPulse,
   setRenderMode, setLobbyScrolling,
