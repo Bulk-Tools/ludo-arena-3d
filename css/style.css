@@ -1833,3 +1833,65 @@ html[lang="ur"] .dice-label { line-height: 1.7; padding-bottom: 5px; }
   .reconnect-banner { bottom: calc(138px + var(--safe-bottom)); }
   .update-banner { bottom: calc(54px + var(--safe-bottom)); }
 }
+
+/* ---------- Milestone 5 + round-6 fixes (v2.5.0) ---------- */
+/* Pause beside Leave in ONE actions row (round 6): the old Pause sat
+   at top:118px, exactly under the chat pill (z-60), so it was covered
+   and unreachable. The row owns positioning; buttons are static,
+   >=44px, focusable, and clear of chat (top:118px desktop /
+   bottom:134px phone), dice and toasts at every size. */
+.hud-actions {
+  position: absolute;
+  top: calc(64px + var(--safe-top));
+  inset-inline-end: calc(14px + var(--safe-right));
+  display: flex;
+  gap: 8px;
+  z-index: 30;
+  pointer-events: none;
+}
+.hud-actions .btn {
+  position: static;
+  min-height: 44px;
+  min-width: 44px;
+  pointer-events: auto;
+  background: var(--panel);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+.hud-actions .hud-pause[hidden] { display: none; }
+@media (max-width: 760px) {
+  .hud-actions {
+    top: auto;
+    bottom: calc(18px + var(--safe-bottom));
+    inset-inline-end: calc(12px + var(--safe-right));
+  }
+}
+@media (max-height: 500px) and (max-width: 900px) {
+  .hud-actions {
+    top: calc(58px + var(--safe-top));
+    bottom: auto;
+    inset-inline-end: calc(12px + var(--safe-right));
+  }
+}
+/* SW update toast (round 6): top-centre under the topbar, clear of
+   lobby sheets (bottom), game controls and dice; container never
+   blocks taps — only its buttons receive pointer events. */
+.update-banner {
+  top: calc(64px + var(--safe-top));
+  bottom: auto;
+  z-index: 96;
+  pointer-events: none;
+}
+.update-banner button {
+  pointer-events: auto;
+  min-height: 44px;
+}
+.update-banner .update-dismiss {
+  min-width: 44px;
+  padding: 8px 10px;
+}
+@media (max-width: 760px) {
+  .update-banner { top: calc(58px + var(--safe-top)); bottom: auto; }
+}
+/* Settings connection/latency readout (Milestone 5). */
+.connection-readout { line-height: 1.55; }

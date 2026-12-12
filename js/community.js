@@ -245,6 +245,20 @@
         row(pair[1], check);
       });
 
+      heading(body, t('connection'));
+      var connLine = el('p', 'connection-readout');
+      var sess = session();
+      var lat = sess && sess.latency ? sess.latency : null;
+      if (lat && lat.medianMs != null) {
+        var qualityKey = lat.quality === 'good' ? 'connGood'
+          : lat.quality === 'fair' ? 'connFair' : 'connPoor';
+        connLine.textContent = t('latencyMs', { n: lat.medianMs }) +
+          ' · ' + t(qualityKey) + ' · p95 ' + lat.p95Ms + ' ms';
+      } else {
+        connLine.textContent = t('latencyUnknown');
+      }
+      body.appendChild(connLine);
+
       heading(body, t('about'));
       para(body, t('versionLabel', {
         version: window.LudoVersion || ''

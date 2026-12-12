@@ -1,4 +1,4 @@
-# Ludo Arena 3D — Contracts (v2.2.0, Milestone 2)
+# Ludo Arena 3D — Contracts (v2.5.0, Milestone 5)
 
 The typed contracts between client, server and future offline modes.
 If code and this document disagree, the code + tests win and this
@@ -32,6 +32,13 @@ document must be fixed in the same change.
 | 413 | `payload_too_large` | body > 8192 chars |
 | 429 | `rate_limited` | rate bucket or reclaim throttle (see §4) |
 | 500 | `server_error` | unexpected; safe to retry with same idempotency key |
+
+Specific user-facing codes (`room_not_found`, `not_your_turn`,
+`illegal_move`, `stale_move`, `dice_already_rolled`, `roll_first`,
+`host_only`, `seat_taken`, `invalid_rejoin_code`, …) refine the
+generic rows above; the full catalogue with client behaviour is
+`docs/ERRORS.md`. Clients map codes to localised messages × 9
+languages and never branch on `error` text.
 
 ## 2. Shared types
 
@@ -226,7 +233,7 @@ to; `js/main.js` never touches Firebase or `/api` directly.
   snapshot must be idempotent (chat deduped by `id`).
 - Implementations: `online-transport.js` (server-authoritative,
   wraps `js/net.js`), `local-transport.js` (vs-computer on-device).
-  Pass-and-play (Milestone 5) implements the same contract.
+  Pass-and-play (Milestone 4) implements the same contract.
 - `assertTransport(session)` is the fail-closed structural check
   (never throws; returns `{ok:false, missing:[...]}`).
 
@@ -243,3 +250,34 @@ to; `js/main.js` never touches Firebase or `/api` directly.
 
 No rule logic may be reimplemented outside `js/ludo-rules.js`
 (capture/safe-square/bonus checks in UI or service code are defects).
+
+## 8. Room lifecycle cleanup (Milestone 5)
+
+Cleanup runs inside `tick` (any authenticated caller; clients in a
+room tick every 1.5 s). Deleting a room also removes its server-only
+secrets (`secrets/rooms`, `secrets/reclaimAttempts`,
+`secrets/idempotency` for that room).
+
+| Room state | Rule |
+| --- | --- |
+| waiting, no seated human present | deleted 5 min after creation |
+| waiting, someone present | hard cap: deleted 12 h after creation |
+| playing, no seated human present, no fresh spectator, no activity (last move/dice/chat) for 30 min | deleted (stuck-room sweep; judged on pre-tick activity so auto-act cannot keep a dead room alive) |
+| playing, anyone present or recently active | kept — rejoin/reclaim window |
+| finished | deleted 30 min after the last move |
+
+Presence freshness: heartbeat every 5 s; host "away" after 15 s;
+bot takeover after 60 s absent; presence counts as present for
+90 s. A returning player's own tick reclaims their taken-over seat
+before any sweep can fire (their presence is fresh by definition).
+
+## 9. Latency instrumentation (Milestone 5)
+
+No ping endpoint and no extra traffic: the online session times the
+fetch round-trip of EXISTING intents (the 1.5 s room `tick`, plus
+roll/move/chat/…) and keeps the last 30 samples
+(`session.latency` / `session.latencySamples()` in `js/net.js`).
+Reported: last, median, p95, sample count. Quality label from the
+median: **good ≤ 250 ms, fair ≤ 700 ms, poor > 700 ms** (turn-based
+play remains usable well past "fair"; the label is diagnostic only).
+Settings → Connection shows median + quality + p95, localised × 9.

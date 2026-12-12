@@ -164,7 +164,7 @@ sheets, board render modes full/lobby(~30fps, paused on scroll)/
 covered(~15fps), phone blur capped 4px, DPR auto 1.5/1.75,
 content-visibility lists, transform/opacity-only pulses.
 
-## Milestone 4 — Offline mode completeness `[x]` (v2.4.0, built; one push + browser play-test pending per loop rule)
+## Milestone 4 — Offline mode completeness `[x]` (v2.4.0 live; round-6 play-test done, fixes in v2.5.0)
 
 Saud's one-go order (register #19): M4 complete + round-5 fixes in a
 single batch/push, issues kept minimal.
@@ -202,14 +202,49 @@ first load (test-proven logic; real-device/browser proof after push);
 options parity tested; no `/api` calls in offline mode (asserted);
 `npm run test:all` green incl. new offline suite (179 checks).
 
-## Milestone 5 — Online reliability `[ ]`
+## Milestone 5 — Online reliability `[x]` (v2.5.0, built; one push + browser play-test pending per loop rule)
 
-Reconnect/recovery end-to-end (seat reclaim, presence, tick driving),
-room lifecycle cleanup audits, latency instrumentation, load/abuse
-simulations against a staging deployment, error-code catalogue.
+Saud's one-go order (register #19): M5 + play-test round-6 fixes in a
+single batch/push, issues kept minimal.
 
-Acceptance: simulated disconnect/reconnect matrix passes; no stuck
-rooms in soak test; live suites green on staging.
+- [x] Round-6 fixes: Pause beside Leave in one actions row (was covered
+  by the chat pill at the same position; ≥44px, focusable, clear of
+  chat/dice/toasts); Leave in an offline game = pause-and-exit (save
+  kept, Resume offered; only Discard/finished clears); pass-and-play
+  banner names the current human × 9 languages (Urdu natural);
+  SW update toast top-centre, dismissible, auto-hides, never blocks
+  taps (pointer-events on buttons only).
+- [x] Disconnect/reconnect matrix (mocked, `tests/reliability.test.js`):
+  drop mid-turn (takeover + host migration + reclaim on return), drop
+  mid-roll (tick auto-acts, never stuck), host drop in waiting room,
+  spectator drop (pruned; spectator roll/move/start/addBot/setReady
+  all rejected), reclaim wrong code / right code / rotation / expired
+  seat (deleted room) — generic `invalid_rejoin_code` throughout.
+- [x] Room lifecycle cleanup audit + stuck-room sweep: playing room
+  with no seated human present, no fresh spectator and 30 min
+  inactivity is deleted (pre-tick activity, so auto-act cannot keep
+  it alive); waiting 5 min absent / 12 h hard cap; finished 30 min.
+  Rules documented in `docs/CONTRACTS.md` §8.
+- [x] Latency instrumentation on existing intents (no ping endpoint,
+  no extra load): last-30 RTT samples, median/p95, quality thresholds
+  good ≤250 ms / fair ≤700 ms / poor above; Settings → Connection
+  readout localised × 9 (`docs/CONTRACTS.md` §9).
+- [x] Load/abuse simulations (mocked): concurrent duplicate roll/move
+  same key applied once; concurrent rolls different keys → one 200,
+  one 409 `dice_already_rolled`; stale `moveSeq` → `stale_move`;
+  50 spectator rolls rejected, state untouched; per-uid + per-IP
+  rate buckets cap and recover; idempotency records bounded.
+- [x] Error-code catalogue `docs/ERRORS.md` (dispatcher, generic,
+  specific `MESSAGE_CODES`, idempotency/reclaim, client
+  `network_error`); user-facing codes mapped to localised client
+  messages × 9 languages; catalogue completeness test-asserted.
+- [x] Soak: 30 concurrent room creates (unique codes), 24 full games
+  driven by tick alone to a winner, all swept after TTL, 30 abandoned
+  waiting rooms swept, zero rooms left, heap growth bounded.
+
+Acceptance: disconnect/reconnect matrix passes; no stuck rooms in
+soak; `npm run test:all` green incl. reliability suite. Live/staging
+suites run after the one push (loop rule) — not claimed until then.
 
 ## Milestone 6 — UX, accessibility, localisation `[ ]`
 

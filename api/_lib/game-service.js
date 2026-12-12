@@ -34,6 +34,15 @@ const PASS_DELAY_MS = 800; // let clients see the roll before a pass lands
 const PRESENCE_FRESH_MS = 90000;
 const SPECTATOR_PRUNE_MS = 180000;
 const WAITING_CLEANUP_MS = 5 * 60 * 1000;
+// Milestone 5 room lifecycle (docs/ERRORS.md has the error catalogue;
+// cleanup rules are documented in docs/CONTRACTS.md):
+// - waiting, nobody present: deleted after WAITING_CLEANUP_MS.
+// - waiting, someone present: hard cap WAITING_MAX_MS from creation.
+// - playing, no seated human present, no fresh spectator, and no
+//   activity for PLAYING_ABANDONED_MS: deleted (stuck-room sweep).
+// - finished: deleted FINISHED_CLEANUP_MS after the last move.
+const WAITING_MAX_MS = 12 * 60 * 60 * 1000;
+const PLAYING_ABANDONED_MS = 30 * 60 * 1000;
 const FINISHED_CLEANUP_MS = 30 * 60 * 1000;
 const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
 const CHAT_CAP = 30;
@@ -136,10 +145,49 @@ const ERROR_CODES = {
   429: 'rate_limited',
   500: 'server_error'
 };
+// Specific stable codes for user-facing failures (Milestone 5 error
+// catalogue, docs/ERRORS.md). Clients map these to localised messages;
+// anything unmapped falls back to the generic per-status code above.
+const MESSAGE_CODES = {
+  'Room not found': 'room_not_found',
+  'Not your turn': 'not_your_turn',
+  "Not that seat's turn": 'not_your_turn',
+  'Cannot act for another player': 'forbidden',
+  'Only a seated player can drive a bot': 'forbidden',
+  'Only the host can drive a bot right now': 'forbidden',
+  'Host only': 'host_only',
+  'Illegal move': 'illegal_move',
+  'Stale move, state has moved on': 'stale_move',
+  'Dice already rolled': 'dice_already_rolled',
+  'Roll first': 'roll_first',
+  'Game is not playing': 'game_not_playing',
+  'Game is finished': 'game_finished',
+  'Game already started': 'game_already_started',
+  'Game is not finished': 'game_not_finished',
+  'Need at least 2 players': 'need_two_players',
+  'Seat is taken': 'seat_taken',
+  'Turn seat is empty': 'turn_seat_empty',
+  'Invalid rejoin code': 'invalid_rejoin_code',
+  'Rejoin code needed': 'invalid_rejoin_code',
+  'That rejoin code does not match this room': 'invalid_rejoin_code',
+  'Invalid room code': 'invalid_room_code',
+  'Invalid name': 'invalid_name',
+  'Invalid profile': 'invalid_profile',
+  'Join the room to chat': 'join_to_chat',
+  'The host muted you in this room': 'muted',
+  'Slow mode: wait a few seconds': 'rate_limited',
+  'Invite expired': 'invite_expired',
+  'Player not found': 'player_not_found',
+  'Profile not found': 'player_not_found',
+  'No player with that code': 'player_not_found'
+};
 function fail(status, error, code) {
   return {
     status,
-    body: { ok: false, error, code: code || ERROR_CODES[status] || 'error' }
+    body: {
+      ok: false, error,
+      code: code || MESSAGE_CODES[error] || ERROR_CODES[status] || 'error'
+    }
   };
 }
 
@@ -1383,6 +1431,15 @@ function createService(opts) {
     const ticked = await transactRoom(roomId, (room) => {
       if (!room) return { error: fail(404, 'Room not found') };
       let acted = false;
+      // Activity BEFORE this tick mutates anything: the abandoned-room
+      // sweep must judge the room as found, not after auto-act refreshes
+      // lastMove and makes a dead room look alive forever.
+      const preActivity = Math.max(
+        room.createdAt || 0, room.startedAt || 0,
+        room.state && room.state.dice ? room.state.dice.ts || 0 : 0,
+        room.state && room.state.lastMove ? room.state.lastMove.ts || 0 : 0,
+        ...(room.chat || []).map((m) => m.ts || 0)
+      );
 
       // (1) Reclaim: a taken-over human seat whose player is back in
       // this room. Only the returning player's own tick reclaims them:
@@ -1441,6 +1498,25 @@ function createService(opts) {
         if (!ts || ts > t + MAX_CLOCK_SKEW_MS || t - ts > SPECTATOR_PRUNE_MS) {
           delete room.spectators[specUid];
           acted = true;
+        }
+      }
+
+      // Stuck-room sweep: a playing room with no seated human present,
+      // no fresh spectator and no activity for PLAYING_ABANDONED_MS is
+      // abandoned — delete it instead of auto-acting bots forever.
+      // A returning player ticking has fresh presence, so reclaim
+      // above already saved their seat and this cannot fire on them.
+      if (room.status === 'playing' &&
+          t - preActivity > PLAYING_ABANDONED_MS) {
+        const humanPresent = room.seats.some((seat) => seat &&
+          !isBotSeatUid(seat.uid) && isPresent(presence, seat.uid, t));
+        const freshSpectator = Object.keys(room.spectators).some(
+          (specUid) => t - (room.spectators[specUid].ts || 0) <=
+            SPECTATOR_PRUNE_MS);
+        if (!humanPresent && !freshSpectator) {
+          return {
+            result: ok({ roomId, acted: true, deleted: true }), room: null
+          };
         }
       }
 
@@ -1518,7 +1594,10 @@ function createService(opts) {
 
       // (6) Cleanup of abandoned rooms.
       let deleted = false;
-      if (room.status === 'waiting' && t - room.createdAt > WAITING_CLEANUP_MS) {
+      if (room.status === 'waiting' && t - room.createdAt > WAITING_MAX_MS) {
+        deleted = true; // hard cap even with someone present
+      } else if (room.status === 'waiting' &&
+          t - room.createdAt > WAITING_CLEANUP_MS) {
         const anyHumanPresent = room.seats.some(
           (s) => s && !s.bot && isPresent(presence, s.uid, t)
         );
@@ -2241,5 +2320,10 @@ module.exports = {
   EMOTES,
   filterProfanity,
   cleanIdempotencyKey,
-  _fail: fail
+  _fail: fail,
+  _messageCodes: MESSAGE_CODES,
+  _cleanup: {
+    WAITING_CLEANUP_MS, WAITING_MAX_MS,
+    PLAYING_ABANDONED_MS, FINISHED_CLEANUP_MS
+  }
 };

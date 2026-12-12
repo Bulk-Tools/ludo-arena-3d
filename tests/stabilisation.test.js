@@ -149,8 +149,9 @@ async function startedRoom(w) {
     check(start2.status === 200 && start2.body.idempotentReplay === true,
       'duplicate start replays original result');
     const start3 = await w.service.startGame('host1', { roomId });
-    check(start3.status === 409 && start3.body.code === 'conflict',
-      'start without key still conflicts after start');
+    check(start3.status === 409 &&
+      start3.body.code === 'game_already_started',
+      'start without key still conflicts after start (specific code)');
 
     w.diceQueue.push(6, 3);
     const roll1 = await w.service.roll('host1',

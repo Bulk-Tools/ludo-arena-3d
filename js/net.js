@@ -280,6 +280,39 @@
   // Listeners fire async (queueMicrotask) with a snapshot captured at write
   // time, so observers see every intermediate state, like the real network.
 
+  /*
+   * Latency instrumentation (Milestone 5): RTT is timed on EXISTING
+   * intents (tick every 1.5 s in a room, roll/move/chat otherwise) —
+   * no ping endpoint, no extra load. Quality thresholds (median of
+   * the last samples): good <= 250 ms, fair <= 700 ms, poor above.
+   * Turn-based Ludo stays playable well past "fair"; the label is a
+   * diagnostic, never a gate.
+   */
+  var LATENCY_GOOD_MS = 250;
+  var LATENCY_FAIR_MS = 700;
+  function latencyStats(samples) {
+    var list = (samples || []).filter(function (x) {
+      return x && typeof x.ms === "number" && isFinite(x.ms) && x.ms >= 0;
+    });
+    if (!list.length) {
+      return { samples: 0, lastMs: null, medianMs: null, p95Ms: null,
+        quality: "unknown" };
+    }
+    var sorted = list.map(function (x) { return x.ms; })
+      .sort(function (a, b) { return a - b; });
+    var median = sorted[Math.floor((sorted.length - 1) / 2)];
+    var p95 = sorted[Math.min(sorted.length - 1,
+      Math.floor(sorted.length * 0.95))];
+    return {
+      samples: list.length,
+      lastMs: Math.round(list[list.length - 1].ms),
+      medianMs: Math.round(median),
+      p95Ms: Math.round(p95),
+      quality: median <= LATENCY_GOOD_MS ? "good"
+        : median <= LATENCY_FAIR_MS ? "fair" : "poor"
+    };
+  }
+
   function memoryTransport() {
     var tree = {};
     var listeners = []; // {path, parts, cb, active}
@@ -514,6 +547,7 @@
     var connectionState = "connecting";
     var wasConnected = false;
     var listSubs = []; // {cb, raw, ref, handler}
+    var latencySamples = []; // {action, ms, ok, at}, newest last, cap 30
     var pendingBotKey = null;
     var pendingBotTimer = null;
     var rollInFlight = false;
@@ -676,9 +710,11 @@
         session.lastError = "Online play is unavailable in this browser";
         return Promise.resolve(null);
       }
+      var fetchStartedAt = null;
       return ensureAuth().then(function (user) {
         return user.getIdToken();
       }).then(function (token) {
+        fetchStartedAt = now();
         return fetchImpl(apiBase + "/api/" + action, {
           method: "POST",
           headers: {
@@ -694,6 +730,16 @@
           return { status: res.status, data: null }; // e.g. static preview 404 page
         });
       }).then(function (result) {
+        if (fetchStartedAt != null) {
+          latencySamples.push({
+            action: action, ms: Math.max(0, now() - fetchStartedAt),
+            ok: !!(result.data && result.data.ok === true), at: now()
+          });
+          if (latencySamples.length > 30) {
+            latencySamples.splice(0, latencySamples.length - 30);
+          }
+          session.latency = latencyStats(latencySamples);
+        }
         var data = result.data;
         session.lastErrorStatus = result.status;
         session.lastErrorCode = data && typeof data.code === "string"
@@ -709,6 +755,16 @@
           : "Online server unavailable — try again in a moment";
         return null;
       }).catch(function () {
+        if (fetchStartedAt != null) {
+          latencySamples.push({
+            action: action, ms: Math.max(0, now() - fetchStartedAt),
+            ok: false, at: now()
+          });
+          if (latencySamples.length > 30) {
+            latencySamples.splice(0, latencySamples.length - 30);
+          }
+          session.latency = latencyStats(latencySamples);
+        }
         session.lastErrorStatus = 0; // network-level failure
         session.lastErrorCode = "network_error";
         session.lastError = "Connection lost — check your internet and try again";
@@ -993,6 +1049,8 @@
       lastErrorCode: null,
       connected: true,
       connectionState: "connecting",
+      latency: latencyStats([]),
+      latencySamples: function () { return clone(latencySamples); },
 
       setName: function (newName) {
         name = String(newName);
@@ -2277,6 +2335,7 @@
     createSession: createSession,
     createOnlineSession: createOnlineSession,
     // Exposed for the UI/tests; not part of the transport/session contract.
+    _latencyStats: latencyStats,
     _normalizeRoom: normalizeRoom,
     _normalizeState: normalizeState
   };

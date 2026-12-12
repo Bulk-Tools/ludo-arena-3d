@@ -219,7 +219,19 @@ function refreshConnectionIndicators() {
 }
 
 // Prefer a human-readable server error; never surface raw error codes.
+const ERROR_MESSAGE_KEYS = {
+  network_error: 'errNetwork', unauthorized: 'errUnauthorized',
+  rate_limited: 'errRateLimited', reclaim_rate_limited: 'errRateLimited',
+  room_not_found: 'errRoomNotFound', not_your_turn: 'errNotYourTurn',
+  illegal_move: 'errIllegalMove', stale_move: 'errStaleMove',
+  dice_already_rolled: 'errDiceRolled', roll_first: 'errRollFirst',
+  game_not_playing: 'errGameNotPlaying', game_finished: 'errGameFinished',
+  host_only: 'errHostOnly', seat_taken: 'errSeatTaken',
+  invalid_rejoin_code: 'errRejoinCode', server_error: 'errServer'
+};
 function friendlyError(session, fallback) {
+  const code = session && session.lastErrorCode;
+  if (code && ERROR_MESSAGE_KEYS[code]) return t(ERROR_MESSAGE_KEYS[code]);
   const err = session && session.lastError;
   if (typeof err === 'string' && err.indexOf(' ') !== -1 && err.indexOf('_') === -1) {
     return err;
@@ -497,14 +509,25 @@ function computeTurn() {
     banner = state.winner != null
       ? t('wins', { name: UI.seatName(state.winner) }) : t('gameOver');
   } else if (isMyTurn) {
+    // Pass-and-play: several humans share this device, so "your turn"
+    // is ambiguous — name the current human in every banner state.
+    const passMode = activeKind === 'local' && currentOfflineSetup &&
+      currentOfflineSetup.mode === 'pass';
+    const myNameNow = room.seats && room.seats[seat] && room.seats[seat].name
+      ? room.seats[seat].name : UI.seatName(seat);
     if (rulesFailed) banner = t('resyncing');
-    else if (!state.dice) banner = t('yourTurn');
-    else if (legal.length > 0) {
-      banner = t('youRolled', { n: state.dice.value }) + ' — ' + t('tapPiece');
+    else if (!state.dice) {
+      banner = passMode ? t('passYourTurn', { name: myNameNow }) : t('yourTurn');
+    } else if (legal.length > 0) {
+      banner = passMode
+        ? t('passRolledTap', { name: myNameNow, n: state.dice.value })
+        : t('youRolled', { n: state.dice.value }) + ' — ' + t('tapPiece');
     } else {
       // No legal move: say so atomically from this snapshot; never
       // tell the player to tap a piece when the turn has passed.
-      banner = t('youRolled', { n: state.dice.value }) + ' — ' + t('noMoves');
+      banner = passMode
+        ? t('passRolledNoMoves', { name: myNameNow, n: state.dice.value })
+        : t('youRolled', { n: state.dice.value }) + ' — ' + t('noMoves');
     }
   } else if (playing) {
     const seatData = room.seats && room.seats[state.turn];
@@ -976,8 +999,18 @@ async function leaveGame() {
   leaving = true;
   const session = activeSession;
   const kind = activeKind;
-  if (kind === 'local' && !pausingOffline) {
-    storageRemove(OFFLINE_SAVE_KEY);
+  if (kind === 'local') {
+    // Round 6: Leave in an offline game is pause-and-exit — the save
+    // is KEPT so Play → Offline offers Resume. Only an explicit
+    // Discard (or a finished game) clears it.
+    const roomNow = currentRoom;
+    if (roomNow && roomNow.status === 'finished') {
+      storageRemove(OFFLINE_SAVE_KEY);
+    } else if (localSession &&
+        typeof localSession.exportSave === 'function') {
+      const save = localSession.exportSave();
+      if (save) storageSet(OFFLINE_SAVE_KEY, JSON.stringify(save));
+    }
     currentOfflineSetup = null;
   }
   activeSession = null;
@@ -1877,10 +1910,19 @@ function boot() {
         if (!worker || !navigator.serviceWorker.controller) return;
         const banner = document.getElementById('update-banner');
         const refresh = document.getElementById('btn-update-refresh');
+        const dismiss = document.getElementById('btn-update-dismiss');
         if (!banner || !refresh) return;
         banner.hidden = false;
-        refresh.onclick = () => {
+        // Round 6: dismissible + auto-hide; the banner never blocks
+        // taps (pointer-events only on its buttons, see CSS).
+        const hideTimer = window.setTimeout(() => { banner.hidden = true; }, 20000);
+        const hide = () => {
+          window.clearTimeout(hideTimer);
           banner.hidden = true;
+        };
+        if (dismiss) dismiss.onclick = hide;
+        refresh.onclick = () => {
+          hide();
           worker.postMessage({ type: 'SKIP_WAITING' });
         };
       };

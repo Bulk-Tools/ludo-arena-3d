@@ -685,7 +685,7 @@ function makeWorld() {
       path.join(__dirname, '..', 'vercel.json'), 'utf8');
 
     // 1: visible version, one synced constant (footer + Settings).
-    check(pkg.version === '2.4.0' &&
+    check(pkg.version === '2.5.0' &&
       require('../js/core/version.js') === pkg.version &&
       versionJs.includes("return '" + pkg.version + "';") &&
       html.includes('id="app-version"') && html.includes('>v' + pkg.version + '<') &&
@@ -773,7 +773,8 @@ function makeWorld() {
     check(mainJs.includes('const legal = legalMovesNow();') &&
       !mainJs.includes('animBacklog > 0 || legal.length') &&
       !/canMove[\s\S]{0,160}animBacklog/.test(mainJs) &&
-      mainJs.includes("banner = t('youRolled', { n: state.dice.value }) + ' — ' + t('noMoves')"),
+      mainJs.includes("t('youRolled', { n: state.dice.value }) + ' — ' + t('noMoves')") &&
+      mainJs.includes("t('passRolledNoMoves'"),
       'V4/V5: legal + banner from snapshot only, no-move state atomic');
     check(mainJs.includes('lastTurnSnapshotKey') &&
       mainJs.includes('snapshotKey !== lastTurnSnapshotKey') &&
@@ -845,8 +846,8 @@ function makeWorld() {
         .every((w) => urText.includes(w)),
       'V9: Urdu uses پاسا/گوٹی/باری/کاٹنا/گھر/جیت/کمرہ/کھلاڑی only');
     check(Object.keys(I3.STRINGS).every((code) =>
-      Object.keys(I3.STRINGS[code]).length === 359),
-      'V9: 359 keys in all 9 languages (M3 + cycle 1 + M4 offline)');
+      Object.keys(I3.STRINGS[code]).length === 383),
+      'V9: 383 keys in all 9 languages (M3 + cycle 1 + M4 + M5)');
   }
 
   // ---- Milestone 3: menu-first UX + smoothness (v2.3.0) ----

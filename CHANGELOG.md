@@ -4,6 +4,57 @@ All notable changes to Ludo Arena 3D are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.5.0] - 2026-12-12
+
+Milestone 5 — online reliability + play-test round-6 fixes, in ONE
+batch per Saud's order (register #19). Built and tested locally; not
+live until pushed and browser play-tested. Security model unchanged:
+server-authoritative, intents only, no new client writes, CSP
+untouched, no new endpoint (latency rides existing intents).
+
+### Fixed (play-test round 6)
+- Pause button invisible/covered in offline games: it sat at the same
+  top-right position as the chat pill. Pause + Leave now share one
+  actions row (Pause beside Leave, >=44px, focusable, clear of chat,
+  dice and toasts at every size; layout regression-tested).
+- Leaving an offline game destroyed the resume save: Leave is now
+  pause-and-exit (save kept, Resume offered in Play → Offline); only
+  explicit Discard or a finished game clears it.
+- Pass-and-play banner now names the current human ("{name} — your
+  turn, roll the dice" / rolled / no-moves) in all 9 languages, Urdu
+  natural; vs-computer banner unchanged.
+- Service-worker update toast overlapped sheets: now top-centre,
+  dismissible, auto-hides after 20 s, and never blocks taps
+  (pointer-events only on its buttons).
+
+### Added (online reliability)
+- Disconnect/reconnect matrix tests: drop mid-turn (bot takeover,
+  host migration, reclaim on return), drop mid-roll (tick auto-acts),
+  host drop in waiting room, spectator drop (pruned; spectator
+  roll/move/start/addBot/setReady rejected), reclaim wrong/right/
+  rotated/expired codes.
+- Room lifecycle cleanup: stuck-room sweep deletes a playing room
+  with no seated human present, no fresh spectator and 30 min
+  inactivity (judged on pre-tick activity); waiting rooms 5 min
+  absent / 12 h hard cap; finished 30 min. Documented in
+  docs/CONTRACTS.md §8.
+- Latency instrumentation: RTT timed on existing intents (tick,
+  roll, move, chat — no ping endpoint, no extra load), last-30
+  samples with median/p95; quality good <=250 ms, fair <=700 ms,
+  poor above; Settings → Connection readout in 9 languages.
+- Load/abuse simulations: concurrent duplicate roll/move (same key
+  applied once; different keys one 200 one 409), stale moveSeq,
+  spectator flood, per-uid/per-IP rate-limit behaviour.
+- Error-code catalogue docs/ERRORS.md; specific stable codes for
+  user-facing failures (room_not_found, not_your_turn, illegal_move,
+  stale_move, dice_already_rolled, roll_first, host_only, seat_taken,
+  invalid_rejoin_code, …) mapped to localised client messages in
+  9 languages (24 new keys each, 383 per language).
+- Soak test: 30 concurrent creates, 24 full tick-driven games to a
+  winner, all rooms swept after TTL, zero left behind, bounded heap.
+- New tests/reliability.test.js (419 checks) wired into npm test and
+  test:security; validate script requires docs/ERRORS.md.
+
 ## [2.4.0] - 2026-12-12
 
 Milestone 4 — offline completeness + play-test round-5 fixes, in ONE

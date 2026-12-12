@@ -167,8 +167,9 @@ Mobile · Performance · Process/Loop · Deferred/Cancelled
   `main` deployable after each. M0 + M1 done/live (v2.1.0); M2
   (shared core hardening + fix pack) = v2.2.0; v2.2.1 = round-2
   fix pack; v2.2.2 = round-3 fix pack + #18 (live, round-4
-  play-test ALL PASS); M3 (menu-first + smoothness) = v2.3.0
-  built, awaiting push + play-test.
+  play-test ALL PASS); M3 (menu-first + smoothness) = v2.3.0 live;
+  M4 (offline completeness) = v2.4.0 live; M5 (online reliability)
+  = v2.5.0 built, awaiting the one push + play-test.
 - **Where:** `docs/BASELINE-3.0.md`, `docs/ROADMAP-3.0.md`.
 
 ### 14. Menu-first UI + smoothness top priority
@@ -276,7 +277,13 @@ Mobile · Performance · Process/Loop · Deferred/Cancelled
 - **Date:** 12 Dec 2026, 17:16 PKT · **Category:** Process/Loop
 - **His words:** *"Create all the changes in one go... And then fix
   the problem. But try to keep less issues"*
-- **Status:** in progress — applied to Milestone 4 + play-test
+- **Status:** in progress — applied again to Milestone 5 + play-test
+  round-6 fixes as a single v2.5.0 batch (disconnect/reconnect
+  matrix, stuck-room sweep, latency instrumentation, error-code
+  catalogue, soak; round-6: Pause beside Leave, Leave keeps offline
+  save, named pass-and-play banner, non-blocking update toast),
+  built + thoroughly tested locally, awaiting the one push.
+  First applied to Milestone 4 + play-test
   round-5 fixes as a single v2.4.0 batch (offline completeness:
   vs-computer option parity incl. timer-off, pass-and-play 2–4
   humans with bot fill, pause/resume autosave, separated local

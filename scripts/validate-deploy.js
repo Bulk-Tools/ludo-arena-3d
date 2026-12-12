@@ -186,7 +186,7 @@ if (manifest) {
       'js/i18n.js: dynamic Noto Nastaliq Urdu loader missing');
   }
   for (const doc of ['docs/CONTRACTS.md', 'docs/INSTRUCTIONS.md',
-    'docs/ROADMAP-3.0.md', 'docs/BASELINE-3.0.md']) {
+    'docs/ROADMAP-3.0.md', 'docs/BASELINE-3.0.md', 'docs/ERRORS.md']) {
     check(fs.existsSync(path.join(root, doc)), doc + ' missing');
   }
   check((scripts.test || '').includes('tests/fuzz.test.js'),
