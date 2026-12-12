@@ -4,6 +4,27 @@ All notable changes to Ludo Arena 3D are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.0.1] - 2026-12-12
+
+### Fixed (phone + PC responsive hardening)
+- Top bar fits 360px phones (online pill / how-to / fullscreen hidden
+  on small screens, name becomes icon-only, logo collapses under
+  380px); language + settings always reachable.
+- Room chat starts closed on phones/short landscape, collapsed pill
+  sits clear of dice and Leave, expanded chat replaces the move log
+  instead of overlapping it, and the panel lifts above the on-screen
+  keyboard (visualViewport).
+- 100dvh layout so mobile browser chrome never cuts the game;
+  modals/winner/name panels scroll internally on short screens;
+  room panel scrolls instead of clipping in landscape.
+- Touch targets at least 44px on coarse pointers; inputs/selects
+  16px so iOS does not auto-zoom; player-card sub-line cannot spill.
+- Camera framing margin widened (board clears HUD overlays);
+  auto quality caps DPR at 1.75 on phone-sized screens and the FPS
+  monitor now drops to 1.35 then 1.0.
+- PWA orientation is `any` (portrait + landscape install); service
+  worker cache bumped so phones pick up the new shell.
+
 ## [2.0.0] - 2026-12-12
 
 ### Fixed (play-test polish)

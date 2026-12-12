@@ -1,7 +1,7 @@
 /* Ludo Arena 3D service worker: caches the static shell so vs-Computer
  * works offline and the game installs to the home screen.
  * NEVER caches /api responses (game state is server-authoritative). */
-const CACHE = 'ludo-arena-v2';
+const CACHE = 'ludo-arena-v2.0.1';
 const SHELL = [
   './', './index.html', './css/style.css', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png',

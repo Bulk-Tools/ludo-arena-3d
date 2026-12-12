@@ -13,5 +13,5 @@
     "test:live-http": "LUDO_LIVE_HTTP=1 node tests/live-http.test.js",
     "test:live-v2": "LUDO_LIVE_HTTP=1 node tests/live-v2.test.js"
   },
-  "version": "2.0.0"
+  "version": "2.0.1"
 }

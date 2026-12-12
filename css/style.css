@@ -1367,3 +1367,93 @@ body.reduced-motion *, body.reduced-motion *::before, body.reduced-motion *::aft
   .lang-select { max-width: 74px; font-size: 12px; }
   .profile-stats { gap: 6px; }
 }
+
+/* ---------- v2.0.1: phone + PC responsive hardening ---------- */
+/* dvh: mobile browser chrome / keyboard must not cut the game. */
+html, body { height: 100vh; height: 100dvh; overflow-x: hidden; }
+.screen, #scene, #vignette, .hud, .loading-screen { height: 100vh; height: 100dvh; }
+.rooms-list { max-height: min(52dvh, 520px); }
+.modal-panel { max-height: min(86dvh, 760px); }
+.modal-backdrop { padding: calc(14px + var(--safe-top)) calc(14px + var(--safe-right)) calc(14px + var(--safe-bottom)) calc(14px + var(--safe-left)); }
+.winner-panel, .name-panel { max-height: calc(100dvh - 36px); overflow-y: auto; }
+.room-panel { margin: auto; } /* centres when it fits, scrolls when not */
+.player-sub { overflow: hidden; }
+.chat-panel { max-height: calc(100dvh - 24px); overflow-y: auto; }
+
+/* Touch: every tap target at least 44px, inputs 16px (no iOS zoom). */
+@media (pointer: coarse) {
+  .btn, .icon-btn, .name-btn, .lb-tab, .chat-toggle, .emote-btn,
+  .link-btn, .lang-select { min-height: 44px; }
+  .icon-btn, .name-btn, .emote-btn { min-width: 44px; }
+  .color-dot { width: 44px; height: 44px; }
+  .text-input, select, textarea { font-size: 16px; }
+  .invite-input { font-size: 16px; }
+  .options-box summary {
+    min-height: 44px; display: flex; align-items: center;
+  }
+  .options-grid select, .settings-row select { min-height: 44px; }
+  .settings-row input[type="checkbox"],
+  .options-grid input[type="checkbox"] { width: 24px; height: 24px; flex: none; }
+  .chat-name { padding: 10px 2px; }
+  .friend-row, .lb-row { min-height: 44px; }
+}
+
+/* Tablet / small laptop: banner must clear the player cards. */
+@media (min-width: 761px) and (max-width: 900px) {
+  .turn-banner-wrap { width: min(380px, calc(100vw - 440px)); min-width: 220px; }
+}
+
+/* Phone: top bar fits 360px; chat never covers dice/leave. */
+@media (max-width: 760px) {
+  #btn-fullscreen { display: none; }
+  .chat-panel {
+    right: calc(10px + var(--safe-right));
+    bottom: calc(134px + var(--safe-bottom));
+    width: min(300px, calc(100vw - 20px));
+    max-height: calc(100dvh - 150px);
+  }
+  [dir="rtl"] .chat-panel { right: auto; left: calc(10px + var(--safe-left)); }
+  /* Collapsed chat is a compact pill above the Leave button. */
+  .chat-panel:has(#chat-body[hidden]) { width: auto; }
+  .chat-toggle { padding: 10px 16px; gap: 10px; }
+  .chat-body .chat-lines { height: min(130px, 24dvh); }
+  .move-log { width: min(200px, 52vw); }
+  /* Expanded chat replaces the log instead of overlapping it. */
+  body:has(#chat-body:not([hidden])) .move-log { display: none; }
+  .toast-wrap { width: calc(100vw - 24px); }
+}
+@media (max-width: 640px) {
+  .online-pill, #btn-howto { display: none; }
+}
+@media (max-width: 480px) {
+  #name-btn-label { display: none; }
+  .name-btn { padding: 8px; }
+  .lang-select { max-width: 68px; }
+  .logo-text { font-size: 13px; }
+}
+@media (max-width: 380px) {
+  .logo-text { display: none; }
+  .logo-mark { display: block; width: 28px; height: 28px; }
+  .lang-select { max-width: 62px; }
+}
+
+/* Short landscape phones (e.g. 844x390): compact HUD, chat clear of dice. */
+@media (max-height: 500px) and (max-width: 900px) {
+  .hud-leave {
+    top: calc(58px + var(--safe-top));
+    bottom: auto;
+    right: calc(12px + var(--safe-right));
+  }
+  .chat-panel {
+    right: calc(10px + var(--safe-right));
+    bottom: calc(10px + var(--safe-bottom));
+    width: min(270px, 42vw);
+    max-height: calc(100dvh - 20px);
+  }
+  [dir="rtl"] .chat-panel { right: auto; left: calc(10px + var(--safe-left)); }
+  .chat-body .chat-lines { height: min(84px, 22dvh); }
+  .dice-btn { bottom: calc(10px + var(--safe-bottom)); }
+  .lobby-wrap { padding-top: calc(64px + var(--safe-top)); }
+  .hero { padding: 12px 18px; margin-bottom: 14px; }
+  .screen-room { padding-top: calc(58px + var(--safe-top)); }
+}

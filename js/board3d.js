@@ -903,7 +903,7 @@ function fitDistance(aspect) {
       if (depth <= 1) { ok = false; break; }
       const ndcX = Math.abs(rx) / (depth * tanH);
       const ndcY = Math.abs(-rz * cp) / (depth * tanV);
-      if (ndcX > 0.97 || ndcY > 0.97) { ok = false; break; }
+      if (ndcX > 0.93 || ndcY > 0.93) { ok = false; break; }
     }
     if (ok) return d;
   }
@@ -1057,7 +1057,7 @@ function frame(now) {
       if (fpsLowSeconds >= 3 && pixelRatioStep < 2) {
         pixelRatioStep++;
         fpsLowSeconds = 0;
-        renderer.setPixelRatio(pixelRatioStep === 1 ? 1.5 : 1.2);
+        renderer.setPixelRatio(pixelRatioStep === 1 ? 1.35 : 1);
         onResize();
       }
     } else fpsLowSeconds = 0;
@@ -1216,7 +1216,7 @@ function init(containerEl, options) {
   container = containerEl;
   opts = options || {};
   renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(autoPixelRatio());
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -1353,6 +1353,11 @@ function dispose() {
   pointers.clear(); downInfo = null;
 }
 
+function autoPixelRatio() {
+  // Cap DPR harder on phone-sized screens; FPS monitor drops further.
+  const cap = window.innerWidth < 760 ? 1.75 : 2;
+  return Math.min(window.devicePixelRatio || 1, cap);
+}
 function setQuality(mode) {
   qualityMode = ['auto', 'high', 'low'].includes(mode) ? mode : 'auto';
   if (!renderer) return;
@@ -1363,7 +1368,7 @@ function setQuality(mode) {
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.shadowMap.enabled = true;
   } else {
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(autoPixelRatio());
     renderer.shadowMap.enabled = true;
     pixelRatioStep = 0;
   }

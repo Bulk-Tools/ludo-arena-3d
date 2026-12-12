@@ -32,7 +32,10 @@
   var profileCreds = null; // {playerId, profileToken}
   var lbMode = 'wins';
   var chatSeenCount = 0;
-  var chatOpen = true;
+  // Chat starts closed on phones / short landscape so it never covers
+  // the board, dice or Leave button; the badge still shows new messages.
+  var chatOpen = typeof window === 'undefined' ||
+    (window.innerWidth > 900 && window.innerHeight > 500);
   var dmTimer = null;
   var inviteTimer = null;
   var started = false;
@@ -934,6 +937,9 @@
     });
     var chatToggle = $('chat-toggle');
     if (chatToggle) {
+      var chatBodyInit = $('chat-body');
+      if (chatBodyInit) chatBodyInit.hidden = !chatOpen;
+      chatToggle.setAttribute('aria-expanded', chatOpen ? 'true' : 'false');
       chatToggle.addEventListener('click', function () {
         chatOpen = !chatOpen;
         var bodyEl = $('chat-body');
@@ -973,6 +979,19 @@
       chatInput.addEventListener('keydown', function (e) {
         if (e.key === 'Enter') doChatSend();
       });
+    }
+    // On-screen keyboard: lift the chat panel above it (iOS Safari
+    // overlays the keyboard on fixed elements instead of resizing).
+    if (window.visualViewport) {
+      var liftChat = function () {
+        var panel = $('chat-panel');
+        if (!panel) return;
+        var vv = window.visualViewport;
+        var kb = window.innerHeight - vv.height - vv.offsetTop;
+        panel.style.bottom = kb > 80 ? (kb + 10) + 'px' : '';
+      };
+      window.visualViewport.addEventListener('resize', liftChat);
+      window.visualViewport.addEventListener('scroll', liftChat);
     }
     var rejoinOpen = $('btn-rejoin-open');
     if (rejoinOpen) rejoinOpen.addEventListener('click', showRejoinModal);

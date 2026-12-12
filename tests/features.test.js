@@ -440,6 +440,38 @@ function makeWorld() {
   check(rulesJson.rules.players['.read'] === true, 'players/ public read');
   check(rulesJson.rules.lobbyChat['.read'] === true, 'lobbyChat/ public read');
 
+  // ------------------------------------------- responsive static checks
+  const css = fs.readFileSync(
+    path.join(__dirname, '..', 'css', 'style.css'), 'utf8');
+  const html = fs.readFileSync(
+    path.join(__dirname, '..', 'index.html'), 'utf8');
+  check(html.includes('width=device-width, initial-scale=1, viewport-fit=cover'),
+    'viewport meta with viewport-fit=cover');
+  check(css.includes('100dvh'), 'dvh layout for mobile browser chrome');
+  check(css.includes('env(safe-area-inset'), 'safe-area insets used');
+  check(/@media \(pointer: coarse\)/.test(css) && css.includes('min-height: 44px'),
+    'touch targets at least 44px on coarse pointers');
+  check(/@media \(pointer: coarse\)[\s\S]*?font-size: 16px/.test(css),
+    'inputs 16px on touch (no iOS auto-zoom)');
+  check(css.includes('@media (max-width: 760px)') &&
+    css.includes('@media (max-width: 480px)') &&
+    css.includes('@media (max-width: 380px)'),
+    'phone breakpoints present');
+  check(css.includes('@media (max-height: 500px)'),
+    'short landscape breakpoint present');
+  check(css.includes('grid-template-columns: 1fr 1fr'),
+    'player cards 2x2 on portrait phones');
+  const manifest2 = JSON.parse(fs.readFileSync(
+    path.join(__dirname, '..', 'manifest.webmanifest'), 'utf8'));
+  check(manifest2.orientation === 'any' && manifest2.display === 'standalone',
+    'PWA installable portrait + landscape');
+  const communityJs = fs.readFileSync(
+    path.join(__dirname, '..', 'js', 'community.js'), 'utf8');
+  check(communityJs.includes('visualViewport'),
+    'chat lifts above on-screen keyboard');
+  check(/chatOpen = typeof window[\s\S]*?innerWidth > 900/.test(communityJs),
+    'room chat starts closed on phones');
+
   console.log('features: ' + (checks - failures) + '/' + checks + ' checks passed');
   if (failures > 0) process.exit(1);
 })().catch((err) => {
