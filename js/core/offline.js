@@ -16,7 +16,7 @@
 })(typeof self !== 'undefined' ? self : this, function (GameConfig) {
   'use strict';
 
-  var SAVE_VERSION = 1;
+  var SAVE_VERSION = 2; // v2: checksum + tab stamp (M6 integrity)
   var SEAT_TYPES = ['human', 'bot', 'empty'];
   var MODES = ['computer', 'pass'];
 
@@ -127,33 +127,69 @@
     return true;
   }
 
-  function makeSave(setup, room, savedAt) {
+  /* FNV-1a checksum over the save payload: detects corruption/tamper
+   * truncation in storage. Not a security MAC (device-local data). */
+  function checksum(text) {
+    var h = 0x811c9dc5;
+    for (var i = 0; i < text.length; i++) {
+      h ^= text.charCodeAt(i);
+      h = (h * 0x01000193) >>> 0;
+    }
+    return ('0000000' + h.toString(16)).slice(-8);
+  }
+  function saveChecksum(save) {
+    return checksum(JSON.stringify([save.savedAt, save.setup, save.room]));
+  }
+  function makeSave(setup, room, savedAt, tabId) {
     var cleanSetup = normalizeSetup(setup);
     if (!cleanSetup || !validRoomSnapshot(room, cleanSetup) ||
         room.status === 'finished') return null;
-    return {
+    var save = {
       version: SAVE_VERSION,
       savedAt: typeof savedAt === 'number' ? savedAt : Date.now(),
+      tabId: typeof tabId === 'string' ? tabId.slice(0, 32) : '',
       setup: cleanSetup,
       room: clone(room)
     };
+    save.checksum = saveChecksum(save);
+    return save;
   }
 
+  /* Parse + migrate. v1 saves (pre-2.6.0, no checksum) migrate to v2
+   * so a saved game survives the app update. A v2 save whose checksum
+   * mismatches is corrupt: rejected, never partially restored. */
   function parseSave(raw) {
     var value = raw;
     if (typeof raw === 'string') {
       try { value = JSON.parse(raw); } catch (e) { return null; }
     }
-    if (!isObj(value) || value.version !== SAVE_VERSION) return null;
+    if (!isObj(value) || (value.version !== 1 && value.version !== 2)) {
+      return null;
+    }
     var setup = normalizeSetup(value.setup);
     if (!setup || !validRoomSnapshot(value.room, setup) ||
         value.room.status === 'finished') return null;
-    return {
+    var save = {
       version: SAVE_VERSION,
       savedAt: typeof value.savedAt === 'number' ? value.savedAt : 0,
+      tabId: typeof value.tabId === 'string' ? value.tabId.slice(0, 32) : '',
       setup: setup,
       room: clone(value.room)
     };
+    if (value.version === 2) {
+      if (value.checksum !== saveChecksum(save)) return null;
+      save.checksum = value.checksum;
+    } else {
+      save.checksum = saveChecksum(save); // migrated v1 -> v2
+    }
+    return save;
+  }
+  /* Distinguish "no save" from "corrupt save" so the UI can discard
+   * with a message instead of silently vanishing (M6). */
+  function parseSaveDetailed(raw) {
+    if (raw == null || raw === '') return { save: null, corrupt: false };
+    var save = parseSave(raw);
+    return { save: save, corrupt: !save };
   }
 
   /*
@@ -275,6 +311,8 @@
     validRoomSnapshot: validRoomSnapshot,
     makeSave: makeSave,
     parseSave: parseSave,
+    parseSaveDetailed: parseSaveDetailed,
+    checksum: checksum,
     prepareRestore: prepareRestore,
     emptyStats: emptyStats,
     normalizeStats: normalizeStats,

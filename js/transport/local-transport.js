@@ -9,11 +9,12 @@
 (function (root, factory) {
   'use strict';
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('../net.js'), require('../core/offline.js'));
+    module.exports = factory(require('../net.js'), require('../core/offline.js'),
+      require('../core/events.js'));
   } else {
-    root.LocalTransport = factory(root.Net, root.LudoOffline);
+    root.LocalTransport = factory(root.Net, root.LudoOffline, root.GameEvents);
   }
-})(typeof self !== 'undefined' ? self : this, function (Net, Offline) {
+})(typeof self !== 'undefined' ? self : this, function (Net, Offline, GameEvents) {
   'use strict';
   function assertNet() {
     if (!Net || typeof Net.createSession !== 'function' ||
@@ -85,11 +86,13 @@
         }
       });
       return tree.set('rooms/' + roomId, {
-        name: setup.mode === 'pass' ? 'Pass and Play' : 'Play vs Computer',
+        name: (typeof window !== 'undefined' && window.I18N)
+          ? window.I18N.t(setup.mode === 'pass' ? 'passPlay' : 'vsComputer')
+          : (setup.mode === 'pass' ? 'Pass and Play' : 'Play vs Computer'),
         host: uidForSeat(hostSeat), options: clone(setup.options),
         chat: [], muted: {}, status: 'waiting', createdAt: Date.now(),
         startedAt: null, seats: seats, spectators: {}, state: null,
-        log: ['Room created']
+        log: [GameEvents.make('roomCreated')]
       });
     }
     var ready = seedRoom().then(function () {

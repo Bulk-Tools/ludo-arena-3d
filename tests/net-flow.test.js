@@ -156,7 +156,7 @@ async function main() {
   checkEq(A.role(), { seat: 0, spectator: false, host: true }, "creator is host at seat 0");
   check(A.room().status === "waiting" && A.room().seats[0].ready === true,
     "new room waiting, host ready");
-  check(A.room().log.includes("Room created"), "log has 'Room created'");
+  check(A.room().log.some((l) => l && l.e === "roomCreated"), "log has roomCreated event");
   check(roomSummaries.length === 1 && roomSummaries[0].id === roomId &&
         roomSummaries[0].spectatorCount === 0, "listRooms shows the new room");
   unsubList();
@@ -233,7 +233,7 @@ async function main() {
   checkEq(A.room().state.pieces,
     [[-1, -1, -1, -1], [-1, -1, -1, -1], [-1, -1, -1, -1], [-1, -1, -1, -1]],
     "all pieces in base at start");
-  check(A.room().log.includes("Game started"), "log has 'Game started'");
+  check(A.room().log.some((l) => l && l.e === "gameStarted"), "log has gameStarted event");
 
   // ------------------------------------------------------------- autoplay
   const humanRng = makeRng(999);

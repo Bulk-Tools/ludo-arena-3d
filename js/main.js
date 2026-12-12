@@ -34,6 +34,31 @@ function storageRemove(key) {
   try { window.localStorage.removeItem(key); } catch (e) { /* private mode */ }
 }
 const OFFLINE_SAVE_KEY = 'ludoOfflineSaveV1';
+const TAB_ID = 'tab-' + Date.now().toString(36) + '-' +
+  Math.random().toString(36).slice(2, 8);
+let lastSaveStampSeen = 0;
+let saveGuardToastShown = false;
+/* Two-tab guard (M6): never silently overwrite a newer save written
+ * by another tab. Own writes stamp TAB_ID + savedAt. */
+function writeOfflineSave(save) {
+  if (!save) return false;
+  const Offline = window.LudoOffline;
+  const existing = Offline
+    ? Offline.parseSave(storageGet(OFFLINE_SAVE_KEY)) : null;
+  if (existing && existing.tabId && existing.tabId !== TAB_ID &&
+      existing.savedAt > lastSaveStampSeen &&
+      existing.savedAt >= (save.savedAt || 0)) {
+    if (!saveGuardToastShown) {
+      saveGuardToastShown = true;
+      UI.toast(t('saveOtherTab'), 'error');
+    }
+    return false;
+  }
+  save.tabId = TAB_ID;
+  storageSet(OFFLINE_SAVE_KEY, JSON.stringify(save));
+  lastSaveStampSeen = save.savedAt || Date.now();
+  return true;
+}
 let currentOfflineSetup = null;
 let pausingOffline = false;
 
@@ -160,6 +185,8 @@ let animGeneration = 0;
 let winnerShownKey = null;
 let turnSoundKey = null;
 let lastLogKey = '';
+let lastAnnouncedSeq = -1;
+let lastSemanticKey = '';
 let lastToastMoveSeq = -1;
 let lastTurnSnapshotKey = null;
 let lastTickSecond = null;
@@ -174,6 +201,8 @@ function resetRoomTracking() {
   winnerShownKey = null;
   turnSoundKey = null;
   lastLogKey = '';
+  lastAnnouncedSeq = -1;
+  lastSemanticKey = '';
   lastToastMoveSeq = -1;
   lastTurnSnapshotKey = null;
   lastTickSecond = null;
@@ -514,7 +543,7 @@ function computeTurn() {
     const passMode = activeKind === 'local' && currentOfflineSetup &&
       currentOfflineSetup.mode === 'pass';
     const myNameNow = room.seats && room.seats[seat] && room.seats[seat].name
-      ? room.seats[seat].name : UI.seatName(seat);
+      ? (I18N ? I18N.bidi(room.seats[seat].name) : room.seats[seat].name) : UI.seatName(seat);
     if (rulesFailed) banner = t('resyncing');
     else if (!state.dice) {
       banner = passMode ? t('passYourTurn', { name: myNameNow }) : t('yourTurn');
@@ -531,7 +560,8 @@ function computeTurn() {
     }
   } else if (playing) {
     const seatData = room.seats && room.seats[state.turn];
-    const who = seatData && seatData.name ? seatData.name : UI.seatName(state.turn);
+    const who = seatData && seatData.name
+      ? (I18N ? I18N.bidi(seatData.name) : seatData.name) : UI.seatName(state.turn);
     banner = state.dice
       ? t('nameRolled', { name: who, n: state.dice.value })
       : t('isPlaying', { name: who });
@@ -865,6 +895,81 @@ async function copyInvite() {
   }
 }
 
+/* Screen-reader board summary (M6): whose turn, dice, legal pieces —
+ * the 3D canvas is aria-hidden, so this text is the board for SR users. */
+function boardSummaryText() {
+  const room = currentRoom;
+  if (!room || !room.state || room.status === 'waiting') {
+    return t('summaryWaiting');
+  }
+  const state = room.state;
+  const seatData = room.seats && room.seats[state.turn];
+  const who = seatData && seatData.name
+    ? (I18N ? I18N.bidi(seatData.name) : seatData.name)
+    : UI.seatName(state.turn);
+  const parts = [t('summaryTurn', { name: who })];
+  if (state.dice) parts.push(t('summaryDice', { n: state.dice.value }));
+  const legal = legalMovesNow();
+  if (legal.length) {
+    parts.push(t('summaryLegal', {
+      pieces: legal.map((m) => m.piece + 1).join(', ')
+    }));
+  }
+  return parts.join('. ');
+}
+function pieceDesc(pos) {
+  if (pos === -1) return t('pieceBase');
+  if (pos === 56) return t('pieceFinished');
+  if (pos >= 51) return t('pieceHomeCol');
+  return t('pieceTrack', { n: pos + 1 });
+}
+function renderSemanticBoard() {
+  const list = document.getElementById('semantic-players');
+  const movesEl = document.getElementById('semantic-moves');
+  if (!list || !movesEl) return;
+  const room = currentRoom;
+  const legal = legalMovesNow();
+  const key = JSON.stringify([
+    room && room.id, room && room.status,
+    room && room.state && room.state.turn,
+    room && room.state && room.state.dice && room.state.dice.value,
+    room && room.state && room.state.pieces,
+    legal.map((m) => m.piece), mySeat(), I18N && I18N.lang()
+  ]);
+  if (key === lastSemanticKey) return; // preserve focus while unchanged
+  lastSemanticKey = key;
+  list.textContent = '';
+  movesEl.textContent = '';
+  if (!room || !room.state) return;
+  const symbols = ['★', '●', '▲', '◆'];
+  room.seats.forEach((seat, i) => {
+    if (!seat) return;
+    const li = document.createElement('li');
+    const name = I18N ? I18N.bidi(seat.name || UI.seatName(i)) : seat.name;
+    const pieces = (room.state.pieces[i] || [])
+      .map((pos, pi) => (pi + 1) + ': ' + pieceDesc(pos)).join('; ');
+    li.textContent = symbols[i] + ' ' + UI.seatName(i) + ' ' + name +
+      ' — ' + pieces;
+    list.appendChild(li);
+  });
+  const seat = mySeat();
+  if (seat != null && room.state.turn === seat) {
+    legal.forEach((m) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-ghost btn-small';
+      btn.textContent = t('movePieceBtn', { piece: m.piece + 1 });
+      btn.addEventListener('click', () => onPieceTap(seat, m.piece));
+      movesEl.appendChild(btn);
+    });
+  }
+}
+function updateBoardSummary() {
+  const el = document.getElementById('board-summary');
+  if (el) el.textContent = boardSummaryText();
+  renderSemanticBoard();
+}
+
 function handleRoom(room, role, kind) {
   if (!room) {
     // Room closed under us (not our own Leave — that clears activeSession first).
@@ -898,7 +1003,7 @@ function handleRoom(room, role, kind) {
       typeof localSession.exportSave === 'function' &&
       room.status !== 'finished') {
     const save = localSession.exportSave();
-    if (save) storageSet(OFFLINE_SAVE_KEY, JSON.stringify(save));
+    if (save) writeOfflineSave(save);
   }
 
   if (window.Community) {
@@ -912,11 +1017,31 @@ function handleRoom(room, role, kind) {
   }
   const announcer = document.getElementById('sr-announcer');
   if (announcer) {
-    announcer.textContent =
-      room.status === 'playing' && room.state ? computeTurn().bannerText : '';
+    // Concise live announcements: banner (turn/dice) plus capture,
+    // win and timeout events exactly once per moveSeq.
+    let text = room.status === 'playing' && room.state
+      ? computeTurn().bannerText : '';
+    const st2 = room.state;
+    if (st2 && st2.moveSeq !== lastAnnouncedSeq) {
+      lastAnnouncedSeq = st2.moveSeq;
+      const lm = st2.lastMove;
+      if (st2.winner != null && I18N) {
+        text = I18N.renderEvent({ e: 'won', s: st2.winner });
+      } else if (lm && lm.captured && lm.captured.length && I18N) {
+        text = I18N.renderEvent({
+          e: 'captured', s: lm.seat,
+          v: lm.captured.map((c) => c.seat)
+        }) + '. ' + text;
+      } else if (lm && lm.auto && lm.piece >= 0 && I18N) {
+        text = I18N.renderEvent({ e: 'timeoutAuto', s: lm.seat }) +
+          '. ' + text;
+      }
+    }
+    announcer.textContent = text;
   }
+  updateBoardSummary();
   const logLines = room.log || [];
-  const logKey = logLines.join('\n');
+  const logKey = JSON.stringify(logLines);
   if (logKey !== lastLogKey) {
     lastLogKey = logKey;
     UI.renderLog(logLines);
@@ -1009,7 +1134,7 @@ async function leaveGame() {
     } else if (localSession &&
         typeof localSession.exportSave === 'function') {
       const save = localSession.exportSave();
-      if (save) storageSet(OFFLINE_SAVE_KEY, JSON.stringify(save));
+      if (save) writeOfflineSave(save);
     }
     currentOfflineSetup = null;
   }
@@ -1029,7 +1154,7 @@ function pauseOfflineGame() {
   if (activeKind !== 'local' || !localSession ||
       typeof localSession.pause !== 'function') return;
   const save = localSession.pause();
-  if (save) storageSet(OFFLINE_SAVE_KEY, JSON.stringify(save));
+  if (save) writeOfflineSave(save);
   pausingOffline = true;
   const session = activeSession;
   activeSession = null;
@@ -1330,9 +1455,16 @@ function renderResumeCard() {
   const card = document.getElementById('resume-card');
   if (!card) return;
   const Offline = window.LudoOffline;
-  const save = Offline ? Offline.parseSave(storageGet(OFFLINE_SAVE_KEY)) : null;
+  const detailed = Offline && Offline.parseSaveDetailed
+    ? Offline.parseSaveDetailed(storageGet(OFFLINE_SAVE_KEY))
+    : { save: null, corrupt: false };
+  const save = detailed.save;
   card.hidden = !save;
-  if (!save && storageGet(OFFLINE_SAVE_KEY)) storageRemove(OFFLINE_SAVE_KEY);
+  if (detailed.corrupt) {
+    // Corrupted save fails safely: discard + tell the player, no crash.
+    storageRemove(OFFLINE_SAVE_KEY);
+    UI.toast(t('saveCorrupt'), 'error');
+  }
 }
 
 async function startOfflineGame(setup, restoredRoom, ownerSeat) {
@@ -1669,6 +1801,16 @@ function bindUi() {
     } else if (['1', '2', '3', '4'].includes(event.key)) {
       const piece = parseInt(event.key, 10) - 1;
       if (mySeat() != null) onPieceTap(mySeat(), piece);
+    }
+  });
+
+  window.addEventListener('storage', (event) => {
+    if (event.key !== OFFLINE_SAVE_KEY) return;
+    const Offline = window.LudoOffline;
+    const incoming = Offline ? Offline.parseSave(event.newValue) : null;
+    if (incoming && incoming.tabId && incoming.tabId !== TAB_ID) {
+      lastSaveStampSeen = Math.max(lastSaveStampSeen, incoming.savedAt || 0);
+      if (activeKind !== 'local') renderResumeCard();
     }
   });
 

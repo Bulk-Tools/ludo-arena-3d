@@ -383,8 +383,9 @@ async function startedRoom(w) {
       'validate-deploy passes on the repo');
     const ci = fs.readFileSync(
       path.join(__dirname, '..', '.github', 'workflows', 'ci.yml'), 'utf8');
-    check(ci.includes('node-version: 20') && ci.includes('npm run validate'),
-      'CI workflow: Node 20 + validate + tests, no live suites');
+    check(ci.includes('node-version: 20') && ci.includes('npm run test:all') &&
+      !ci.includes('test:live'),
+      'CI workflow: Node 20 + full suite incl i18n/a11y gates, no live suites');
     check(!ci.includes('test:live'), 'CI excludes live tests');
   }
 

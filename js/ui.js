@@ -366,10 +366,8 @@
     });
     clear(list);
     if (count) {
-      count.textContent = rooms.length
-        ? (rooms.length === 1 ? t('roomCountOne')
-           : t('roomCountMany', { n: rooms.length }))
-        : '';
+      count.textContent = rooms.length && window.I18N
+        ? window.I18N.tPlural('roomCount', rooms.length) : '';
     }
     if (empty) empty.hidden = rooms.length > 0;
 
@@ -786,8 +784,12 @@
     var list = $('#log-lines');
     if (!wrap || !list) return;
     var deduped = (lines || []).filter(function (line, i, arr) {
-      return !(i > 0 && line === arr[i - 1] &&
-        String(line).indexOf('ran out of time') !== -1);
+      if (i === 0) return true;
+      var prev = arr[i - 1];
+      var same = JSON.stringify(line) === JSON.stringify(prev);
+      var timeout = (line && line.e && line.e.indexOf('timeout') === 0) ||
+        String(line).indexOf('ran out of time') !== -1;
+      return !(same && timeout);
     });
     var shown = deduped.slice(-6);
     wrap.classList.toggle('is-empty', shown.length === 0);

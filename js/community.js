@@ -99,26 +99,32 @@
 
   // ------------------------------------------------------------- settings
   function loadSettings() {
-    var defaults = {
-      volume: 0.9, quality: 'auto', autoRotate: true,
-      largeText: false, reducedMotion:
-        !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches),
-      highContrast: false, showFps: false
-    };
-    try {
-      var raw = JSON.parse(storageGet('ludoSettings') || 'null');
-      if (raw && typeof raw === 'object') {
-        Object.keys(defaults).forEach(function (k) {
-          if (raw[k] !== undefined) defaults[k] = raw[k];
-        });
-      }
-    } catch (e) { /* defaults */ }
-    return defaults;
+    var prefersReduced = !!(window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    var raw = null;
+    try { raw = JSON.parse(storageGet('ludoSettings') || 'null'); }
+    catch (e) { raw = null; }
+    // Versioned schema + migration (M6): v1 unversioned blobs and
+    // corrupt/future shapes validate to canonical settings.
+    return window.SettingsCore
+      ? window.SettingsCore.migrate(raw, prefersReduced)
+      : { volume: 0.9, quality: 'auto', autoRotate: true, largeText: false,
+          reducedMotion: prefersReduced, highContrast: false, showFps: false };
   }
   var settings = loadSettings();
   function saveSettings() {
-    storageSet('ludoSettings', JSON.stringify(settings));
+    storageSet('ludoSettings', window.SettingsCore
+      ? window.SettingsCore.serialize(settings) : JSON.stringify(settings));
     if (hooks.applySettings) hooks.applySettings(settings);
+  }
+  function resetSettings() {
+    var prefersReduced = !!(window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    settings = window.SettingsCore
+      ? window.SettingsCore.defaults(prefersReduced) : loadSettings();
+    saveSettings();
+    toast(t('settingsReset'));
+    showSettings(); // re-render controls at default values
   }
 
   // ---------------------------------------------------------------- modal
@@ -127,22 +133,54 @@
   // language at once (play-test round 4 minor defect). Stateful modals
   // (DM/report/invite) pass no reopen and are left untouched.
   var modalReopen = null;
+  var modalReturnFocus = null;
+  function modalFocusables() {
+    var backdrop = $('modal-backdrop');
+    if (!backdrop) return [];
+    return Array.prototype.filter.call(
+      backdrop.querySelectorAll('button,input,select,textarea,a[href],[tabindex]'),
+      function (n) {
+        return !n.disabled && n.tabIndex >= 0 && n.offsetParent !== null;
+      });
+  }
   function openModal(title, buildBody, reopen) {
     var backdrop = $('modal-backdrop');
     var titleEl = $('modal-title');
     var body = $('modal-body');
     if (!backdrop || !body) return;
+    if (backdrop.hidden) modalReturnFocus = document.activeElement;
     modalReopen = reopen || null;
     titleEl.textContent = title;
     body.textContent = '';
     buildBody(body);
     backdrop.hidden = false;
+    var close = $('modal-close');
+    if (close) close.focus();
   }
   function closeModal() {
     var backdrop = $('modal-backdrop');
+    var wasOpen = backdrop && !backdrop.hidden;
     if (backdrop) backdrop.hidden = true;
     modalReopen = null;
     if (dmTimer) { window.clearInterval(dmTimer); dmTimer = null; }
+    if (wasOpen && modalReturnFocus &&
+        typeof modalReturnFocus.focus === 'function') {
+      modalReturnFocus.focus();
+    }
+    modalReturnFocus = null;
+  }
+  function trapModalTab(e) {
+    var backdrop = $('modal-backdrop');
+    if (!backdrop || backdrop.hidden || e.key !== 'Tab') return;
+    var items = modalFocusables();
+    if (!items.length) return;
+    var first = items[0];
+    var last = items[items.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault(); last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault(); first.focus();
+    }
   }
   function refreshOpenModal() {
     var backdrop = $('modal-backdrop');
@@ -244,6 +282,11 @@
         });
         row(pair[1], check);
       });
+
+      var resetBtn = el('button', 'btn btn-ghost', t('resetSettings'));
+      resetBtn.type = 'button';
+      resetBtn.addEventListener('click', resetSettings);
+      body.appendChild(resetBtn);
 
       heading(body, t('connection'));
       var connLine = el('p', 'connection-readout');
@@ -1152,6 +1195,7 @@
     }
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') closeModal();
+      trapModalTab(e);
     });
     var settingsBtn = $('btn-settings');
     if (settingsBtn) settingsBtn.addEventListener('click', showSettings);

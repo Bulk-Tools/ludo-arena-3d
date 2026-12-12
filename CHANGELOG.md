@@ -4,6 +4,41 @@ All notable changes to Ludo Arena 3D are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.6.0] - 2026-12-12
+
+Milestone 6 — UX, accessibility, localisation + ChatGPT cycle-2
+suggestions, in ONE batch per Saud's order (register #19). Built and
+tested locally; not live until pushed and browser play-tested.
+Security model unchanged: server-authoritative, intents only, no new
+client writes, CSP untouched.
+
+### Added
+- Structured log events: server and offline engine emit
+  language-neutral events (`js/core/events.js`); the move log renders
+  in the viewer's language in all 9 languages (Urdu natural Nastaliq).
+  Legacy English log lines from older rooms are pattern-translated.
+- Semantic board interface: players/pieces/legal-moves list with real
+  buttons that execute moves without the 3D canvas; board-summary
+  live region; concise aria-live turn/dice/capture/win announcements;
+  skip link; modal focus trap + return focus; chat log regions.
+- Localisation gate: 419 keys x9 with placeholder parity — a missing
+  key in any language fails tests/CI; fallback never shows a raw key;
+  plural rules (Intl.PluralRules) + locale number formatting.
+- Settings schema v2 with migration/validation and
+  reset-to-defaults; settings survive reloads and app updates.
+- Offline-save integrity: save schema v2 with checksum, v1 saves
+  migrate (survive update), corrupt saves discarded with a message,
+  two-tab overwrite guard (storage event + timestamp/tab stamp).
+- RTL structural pass: UI mirrors, board geometry never does; bidi
+  isolation for names/room codes/numbers; directional icons mirror.
+- Motion/contrast audit: reduced-motion honoured everywhere,
+  WCAG AA text contrast computed in tests, large-text Nastaliq.
+- CI runs the full suite (`npm run test:all`) incl. the new
+  accessibility/i18n suite (workflow file needs browser upload).
+  Device matrix + Vercel rollback procedure in docs/DEVICE-MATRIX.md.
+- Roadmap reorder: 2v2 team mode before advanced AI; Android nearby
+  stays a later native milestone.
+
 ## [2.5.0] - 2026-12-12
 
 Milestone 5 — online reliability + play-test round-6 fixes, in ONE

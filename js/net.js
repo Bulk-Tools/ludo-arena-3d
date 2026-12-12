@@ -32,11 +32,12 @@
 (function (root, factory) {
   if (typeof module === "object" && module.exports) {
     module.exports = factory(
-      require("./core/game-config.js"), require("./core/validation.js"));
+      require("./core/game-config.js"), require("./core/validation.js"),
+      require("./core/events.js"));
   } else {
-    root.Net = factory(root.GameConfig, root.Validation);
+    root.Net = factory(root.GameConfig, root.Validation, root.GameEvents);
   }
-})(typeof self !== "undefined" ? self : this, function (gameConfig, validation) {
+})(typeof self !== "undefined" ? self : this, function (gameConfig, validation, gameEvents) {
   "use strict";
 
   // ---------------------------------------------------------------- helpers
@@ -130,9 +131,7 @@
   }
 
   function normalizeLog(raw) {
-    return toArray(raw)
-      .filter(function (x) { return typeof x === "string"; })
-      .slice(-30);
+    return gameEvents.normalizeLog(raw, 30);
   }
 
   function normalizeState(raw, options) {
@@ -1475,7 +1474,7 @@
         return cur;
       }).then(function (res) {
         if (res.committed) {
-          appendLog(id, colorName(seat) + " rolled " + value);
+          appendLog(id, gameEvents.make("rolled", { s: seat, n: value }));
         }
         return !!res.committed;
       });
@@ -1532,19 +1531,18 @@
         if (!res.committed) return false;
         var written = normalizeState(res.value);
         var lm = written ? written.lastMove : null;
-        if (auto) appendLog(id, colorName(seat) + " ran out of time — auto-moved");
+        if (auto) appendLog(id, gameEvents.make("timeoutAuto", { s: seat }));
         if (written && written.winner !== null) {
           transport.update("rooms/" + id, { status: "finished" });
-          appendLog(id, colorName(seat) + " won the game");
+          appendLog(id, gameEvents.make("won", { s: seat }));
         } else if (lm && lm.captured.length) {
-          var victims = lm.captured.map(function (c) { return colorName(c.seat); });
-          appendLog(id, colorName(seat) + " captured " + victims.join(" and "));
+          appendLog(id, gameEvents.make("captured", { s: seat, v: lm.captured.map(function (c) { return c.seat; }) }));
         } else if (lm && lm.to === 56) {
-          appendLog(id, colorName(seat) + " reached home");
+          appendLog(id, gameEvents.make("reachedHome", { s: seat }));
         } else if (lm && lm.from === -1) {
-          appendLog(id, colorName(seat) + " entered the track");
+          appendLog(id, gameEvents.make("enteredTrack", { s: seat }));
         } else {
-          appendLog(id, colorName(seat) + " moved");
+          appendLog(id, gameEvents.make("moved", { s: seat }));
         }
         return true;
       });
@@ -1603,13 +1601,13 @@
         };
       }).then(function (res) {
         if (!res.committed) return false;
-        if (autoPass) appendLog(id, colorName(seat) + " ran out of time");
+        if (autoPass) appendLog(id, gameEvents.make("timeout", { s: seat }));
         if (forfeit) {
-          appendLog(id, colorName(seat) + " rolled three 6s — turn forfeited");
+          appendLog(id, gameEvents.make("threeSixes", { s: seat }));
         } else if (diceValue === 6 && sixBonusOn()) {
-          appendLog(id, colorName(seat) + " rolled 6 but has no move — rolls again");
+          appendLog(id, gameEvents.make("noMoveRollAgain", { s: seat }));
         } else {
-          appendLog(id, colorName(seat) + " has no move — turn passes");
+          appendLog(id, gameEvents.make("noMove", { s: seat }));
         }
         return true;
       });
@@ -1772,7 +1770,7 @@
         transport.transaction("rooms/" + id + "/host", function (current) {
           return current === oldHost ? uid : undefined;
         }).then(function (res) {
-          if (res.committed) appendLog(id, name + " is now the host");
+          if (res.committed) appendLog(id, gameEvents.make("hostChanged", { name: name }));
         });
       }
 
@@ -1784,7 +1782,7 @@
           if (takeoverAttemptAt[i] && t - takeoverAttemptAt[i] < 10000) return;
           takeoverAttemptAt[i] = t;
           transport.update("rooms/" + id + "/seats/" + i, { bot: true });
-          appendLog(id, s.name + " disconnected — bot took over");
+          appendLog(id, gameEvents.make("disconnectedBot", { name: s.name }));
         });
       }
     }
@@ -1927,7 +1925,7 @@
             },
             spectators: {},
             state: null,
-            log: ["Room created"]
+            log: [gameEvents.make("roomCreated")]
           };
           return transport.transaction("rooms/" + id, function (current) {
             return current ? undefined : clone(roomObj);
@@ -2089,7 +2087,7 @@
             if (norm.host === uid) {
               jobs.push(transport.update("rooms/" + id, { host: nextHuman.uid }));
             }
-            jobs.push(appendLog(id, name + " left — bot took over"));
+            jobs.push(appendLog(id, gameEvents.make("leftBot", { name: name })));
           }
         } else {
           // waiting / finished: free the seat.
@@ -2170,7 +2168,7 @@
           status: "playing",
           startedAt: now(),
           state: initialState(firstFilled, norm.options),
-          log: norm.log.concat([isRematch ? "Rematch" : "Game started"]).slice(-30)
+          log: norm.log.concat([gameEvents.make(isRematch ? "rematch" : "gameStarted")]).slice(-30)
         }).then(function () { return true; });
       });
     }

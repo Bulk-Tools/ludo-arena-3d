@@ -219,6 +219,21 @@ Mobile · Performance · Process/Loop · Deferred/Cancelled
   rate limiting (no Redis account — Milestone 9), tournaments/
   seasons (Phase 2, core match smoothness first), physical-device
   FPS proof (Saud's A16 after push — meter now reports p95/long).
+- **ChatGPT cycle 2 (12 Dec 2026, after v2.5.0 play-test round 7
+  ALL PASS):** suggestions adopted into Milestone 6 (v2.6.0) —
+  semantic board interface (players/pieces/legal-moves list with
+  buttons, concise aria-live announcements) as an M6 acceptance
+  criterion; RTL structural mirroring (UI only, never board
+  geometry) + bidi isolation for names/codes/numbers;
+  localisation coverage gate (missing key in any of 9 languages
+  fails tests/CI, fallback never shows a raw key, plurals + locale
+  numbers); offline-save integrity hardening (versioned schema +
+  migration, corrupt save discarded with message, two-tab
+  overwrite guard); CI runs the full suite incl. i18n/accessibility
+  (workflow file updated locally, needs browser upload — GitHub App
+  lacks workflows permission) + rollback note (Vercel promote
+  previous deployment); roadmap reorder — 2v2 before advanced AI,
+  Android nearby stays a later native milestone.
 
 ### 16. Mobile-first; game screen primary; room chat role tags
 - **Date:** 12 Dec 2026, 14:33 PKT (from playing on his phone) ·

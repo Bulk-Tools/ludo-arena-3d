@@ -180,7 +180,7 @@ const vsSetup = (over) => Object.assign({
     /* ---- pause / save / resume after "reload" ---- */
     const before = pass.room();
     const save = pass.pause();
-    check(!!save && save.version === 1 && save.setup.mode === 'pass',
+    check(!!save && save.version === 2 && !!save.checksum && save.setup.mode === 'pass',
       'pause produces a versioned save');
     check(Offline.parseSave(JSON.stringify(save)).room.state.moveSeq ===
       before.state.moveSeq, 'save round-trips through JSON');
@@ -354,8 +354,8 @@ const vsSetup = (over) => Object.assign({
     'offline choices live in Play menu (<=2 taps)');
   const codes = Object.keys(I18N.STRINGS);
   check(codes.length === 9 &&
-    codes.every((c) => Object.keys(I18N.STRINGS[c]).length === 383),
-    '383 i18n keys in all 9 languages');
+    codes.every((c) => Object.keys(I18N.STRINGS[c]).length === 419),
+    '419 i18n keys in all 9 languages');
   for (const key of ['offlinePlay', 'passPlay', 'resumeGame', 'timerOff',
     'connectionLostOffline', 'updateAvailable', 'pauseGame']) {
     check(codes.every((c) => typeof I18N.STRINGS[c][key] === 'string' &&

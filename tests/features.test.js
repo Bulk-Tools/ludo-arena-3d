@@ -231,7 +231,7 @@ function makeWorld() {
     check(reclaimed.body.rejoinCode !== joined.body.rejoinCode, 'code rotates after reclaim');
     const room = await w.db.get('rooms/' + roomId);
     check(room.seats[1].uid === 'newphone' && room.seats[1].bot === false, 'seat uid transferred');
-    check(room.log.some((l) => l.includes('rejoined')), 'rejoin logged');
+    check(room.log.some((l) => l && l.e === 'rejoined'), 'rejoin logged (structured event)');
     // old code dead
     const oldCode = await w.service.reclaimSeat('thirdphone', {
       roomId, code: joined.body.rejoinCode
@@ -685,7 +685,7 @@ function makeWorld() {
       path.join(__dirname, '..', 'vercel.json'), 'utf8');
 
     // 1: visible version, one synced constant (footer + Settings).
-    check(pkg.version === '2.5.0' &&
+    check(pkg.version === '2.6.0' &&
       require('../js/core/version.js') === pkg.version &&
       versionJs.includes("return '" + pkg.version + "';") &&
       html.includes('id="app-version"') && html.includes('>v' + pkg.version + '<') &&
@@ -764,8 +764,7 @@ function makeWorld() {
     }
     if (scanHits.length) console.error('count/Lv literals: ' + scanHits.join(' | '));
     check(scanHits.length === 0 &&
-      uiJs.includes("t('roomCountOne')") &&
-      uiJs.includes("t('roomCountMany'") &&
+      uiJs.includes("tPlural('roomCount'") &&
       communityJs.includes("t('levelShort'"),
       'V3: scan catches hardcoded Lv / room-count strings');
 
@@ -846,8 +845,8 @@ function makeWorld() {
         .every((w) => urText.includes(w)),
       'V9: Urdu uses پاسا/گوٹی/باری/کاٹنا/گھر/جیت/کمرہ/کھلاڑی only');
     check(Object.keys(I3.STRINGS).every((code) =>
-      Object.keys(I3.STRINGS[code]).length === 383),
-      'V9: 383 keys in all 9 languages (M3 + cycle 1 + M4 + M5)');
+      Object.keys(I3.STRINGS[code]).length === 419),
+      'V9: 419 keys in all 9 languages (M3 + cycle 1 + M4 + M5 + M6)');
   }
 
   // ---- Milestone 3: menu-first UX + smoothness (v2.3.0) ----

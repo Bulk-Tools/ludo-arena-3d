@@ -246,15 +246,43 @@ Acceptance: disconnect/reconnect matrix passes; no stuck rooms in
 soak; `npm run test:all` green incl. reliability suite. Live/staging
 suites run after the one push (loop rule) — not claimed until then.
 
-## Milestone 6 — UX, accessibility, localisation `[ ]`
+## Milestone 6 — UX, accessibility, localisation `[x]` (v2.6.0, built; one push + browser play-test pending per loop rule)
 
-Real-device phone/tablet/desktop verification matrix, RTL visual
-verification, screen-reader pass, full log/chat localisation (structured
-events), settings persistence, motion/contrast audit.
+Saud's one-go order (#19) + ChatGPT review cycle-2 suggestions folded in.
 
-Acceptance: device matrix signed off with evidence; i18n completeness
-test covers all user-facing strings; accessibility checks in CI where
-automatable.
+- [x] Structured log events (`js/core/events.js`): server + offline
+  engine emit language-neutral events; client renders in viewer's
+  language ×9 (Urdu natural Nastaliq); legacy English lines
+  pattern-translated for back-compat rooms.
+- [x] Semantic board interface: players/pieces/legal-moves list with
+  real buttons executing moves without the canvas; board-summary live
+  region; concise aria-live turn/dice/capture/win announcements;
+  skip link; modal focus trap + return focus; keyboard full play
+  (R / 1–4 / Enter) documented in How to Play.
+- [x] Motion/contrast audit: reduced-motion honoured everywhere
+  (sway/pulse/confetti off), WCAG AA text contrast computed in tests
+  (normal + high-contrast), colour-blind seat symbols, large-text
+  Nastaliq line-height.
+- [x] RTL structural: UI mirrors, board geometry/logic never does;
+  bidi isolation for names/codes/numbers; directional icons mirror.
+- [x] Settings persistence: versioned schema v2 + migration,
+  validation/clamping, reset-to-defaults.
+- [x] Localisation gate: build/test fails on any missing key in any
+  of 9 languages (419 keys, placeholder parity); fallback never shows
+  a raw key; plural rules + locale number formatting for counts.
+- [x] Offline-save integrity: save schema v2 + checksum, v1→v2
+  migration (survives app update), corrupt save discarded with a
+  message, two-tab overwrite guard (storage event + timestamp/tab).
+- [x] CI quality gate: workflow runs full `npm run test:all` incl.
+  i18n/accessibility suites (`.github/workflows/ci.yml` updated
+  locally — workflow file needs browser upload, GitHub App lacks
+  workflows permission). Rollback procedure in docs/DEVICE-MATRIX.md.
+- [x] Device matrix doc with honest gaps (real A16 = Saud).
+
+Acceptance: i18n completeness + accessibility checks in CI
+(tests/accessibility.test.js); device matrix documented with
+evidence/gaps; `npm run test:all` green. Real-device/SR proof after
+the one push — not claimed until then.
 
 ## Milestone 7 — Community & social `[ ]`
 
@@ -270,7 +298,12 @@ green; moderation runbook documented.
 Rating/season design, achievements expansion, leaderboards integrity
 (anti-farming), ranked matchmaking quality, optional team mode 2v2 and
 host-approve recovery re-evaluated with full test coverage before
-shipping either.
+shipping either. **Order (ChatGPT cycle 2, adopted): 2v2 team mode
+before advanced AI** — 2v2 reuses the existing rules/transport core
+and is a visible player feature, while advanced AI is invisible
+polish that should be tuned against final modes (incl. team play).
+Android nearby play stays a later native milestone (needs a native
+shell/Bluetooth/Wi-Fi Direct; not a web milestone).
 
 Acceptance: rating maths property-tested; no client-submittable score
 path; any new mode ships only with turn/winner correctness tests.

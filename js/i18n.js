@@ -3,8 +3,8 @@
  * English (default), Urdu, Hindi, Arabic, Bengali, Indonesian, Spanish,
  * Portuguese, French. Urdu + Arabic are RTL. Choice saved in localStorage;
  * first visit auto-detects navigator.language.
- * Server log lines are English templates; translateLog() renders the common
- * patterns in the player's language client-side.
+ * Log entries are structured events (js/core/events.js) rendered in the
+ * viewer's language; legacy English lines are pattern-translated.
  */
 (function (root, factory) {
   'use strict';
@@ -346,7 +346,43 @@
       errServer: "Server problem — try again in a moment",
       savedGameFound: "Saved offline game found",
       offlineStatsLine: "Offline: {played} played · {won} won · Pass-and-play {passPlayed}",
-      localProfiles: "Local players"
+      localProfiles: "Local players",
+      logRoomCreated: "Room created",
+      logGameStarted: "Game started",
+      logRematch: "Rematch",
+      logJoined: "{name} joined",
+      logLeftBot: "{name} left — bot took over",
+      logDisconnectedBot: "{name} disconnected — bot took over",
+      logReconnected: "{name} reconnected",
+      logRejoined: "{name} rejoined",
+      logHostChanged: "{name} is now the host",
+      logBotAdded: "{color} Bot added",
+      logMoved: "{color} moved",
+      logCaptured: "{color} captured {victims}",
+      logAnd: " and ",
+      logReachedHome: "{color} reached home",
+      logEnteredTrack: "{color} entered the track",
+      logTimeoutAuto: "{color} ran out of time — auto-moved",
+      logNoMoveRollAgain: "{color} rolled 6 but has no move — rolls again",
+      logNoMove: "{color} has no move — turn passes",
+      logMuted: "{name} was muted by the host",
+      logUnmuted: "{name} was unmuted",
+      skipToContent: "Skip to main content",
+      boardSummary: "Board summary",
+      summaryTurn: "{name} to play",
+      summaryDice: "Dice shows {n}",
+      summaryLegal: "Pieces that can move: {pieces}",
+      summaryWaiting: "Waiting for the game to start",
+      resetSettings: "Reset settings to defaults",
+      settingsReset: "Settings reset",
+      boardControls: "Board controls",
+      movePieceBtn: "Move piece {piece}",
+      pieceBase: "in base",
+      pieceTrack: "on track {n}",
+      pieceHomeCol: "in home column",
+      pieceFinished: "finished",
+      saveCorrupt: "Saved game was damaged and has been discarded",
+      saveOtherTab: "Saved game changed in another tab"
     },
     ur: {
       tagline: 'پاسا پھینکیں، گوٹیاں دوڑائیں، مخالف کی گوٹی کاٹیں اور گھر پہنچیں — دوستوں، نئے کھلاڑیوں یا کمپیوٹر کے خلاف۔',
@@ -664,7 +700,43 @@
       errServer: "سرور میں خرابی ہے — تھوڑی دیر بعد دوبارہ کوشش کریں",
       savedGameFound: "محفوظ آف لائن میچ مل گیا",
       offlineStatsLine: "آف لائن: {played} میچ کھیلے · {won} جیتے · باری باری {passPlayed}",
-      localProfiles: "اس فون کے کھلاڑی"
+      localProfiles: "اس فون کے کھلاڑی",
+      logRoomCreated: "کمرہ بن گیا",
+      logGameStarted: "کھیل شروع ہو گیا",
+      logRematch: "دوبارہ مقابلہ",
+      logJoined: "{name} شامل ہو گئے",
+      logLeftBot: "{name} چلے گئے — بوٹ نے جگہ لے لی",
+      logDisconnectedBot: "{name} کا رابطہ ٹوٹ گیا — بوٹ نے جگہ لے لی",
+      logReconnected: "{name} دوبارہ جڑ گئے",
+      logRejoined: "{name} واپس آ گئے",
+      logHostChanged: "{name} اب میزبان ہیں",
+      logBotAdded: "{color} بوٹ شامل ہو گیا",
+      logMoved: "{color} نے گوٹی چلائی",
+      logCaptured: "{color} نے {victims} کی گوٹی کاٹ دی",
+      logAnd: " اور ",
+      logReachedHome: "{color} کی گوٹی گھر پہنچ گئی",
+      logEnteredTrack: "{color} کی گوٹی میدان میں آ گئی",
+      logTimeoutAuto: "{color} کا وقت ختم — گوٹی خود چل گئی",
+      logNoMoveRollAgain: "{color} کو چھکا آیا مگر کوئی چال نہیں — دوبارہ پاسا پھینکیں گے",
+      logNoMove: "{color} کی کوئی چال نہیں — باری آگے بڑھ گئی",
+      logMuted: "میزبان نے {name} کی چیٹ بند کر دی",
+      logUnmuted: "{name} کی چیٹ کھول دی گئی",
+      skipToContent: "اصل مواد پر جائیں",
+      boardSummary: "بورڈ کی حالت",
+      summaryTurn: "{name} کی باری ہے",
+      summaryDice: "پاسے پر {n} آیا ہے",
+      summaryLegal: "چل سکنے والی گوٹیاں: {pieces}",
+      summaryWaiting: "کھیل شروع ہونے کا انتظار ہے",
+      resetSettings: "ترتیبات اصل حالت پر واپس لائیں",
+      settingsReset: "ترتیبات اصل حالت پر آ گئیں",
+      boardControls: "بورڈ کے بٹن",
+      movePieceBtn: "گوٹی {piece} چلائیں",
+      pieceBase: "گھر کے اندر",
+      pieceTrack: "میدان میں {n} پر",
+      pieceHomeCol: "گھر والی قطار میں",
+      pieceFinished: "مکمل ہو گئی",
+      saveCorrupt: "محفوظ کھیل خراب تھا، اسے ہٹا دیا گیا ہے",
+      saveOtherTab: "محفوظ کھیل دوسرے ٹیب میں بدل گیا ہے"
     },
     hi: {
       tagline: 'पासा फेंकें, दौड़ें और घर पहुँचें — दोस्तों, अजनबियों या कंप्यूटर के खिलाफ।',
@@ -982,7 +1054,43 @@
       errServer: "सर्वर समस्या — थोड़ी देर बाद कोशिश करें",
       savedGameFound: "सहेजा ऑफ़लाइन खेल मिला",
       offlineStatsLine: "ऑफ़लाइन: {played} खेले · {won} जीते · बारी-बारी {passPlayed}",
-      localProfiles: "स्थानीय खिलाड़ी"
+      localProfiles: "स्थानीय खिलाड़ी",
+      logRoomCreated: "रूम बन गया",
+      logGameStarted: "खेल शुरू हो गया",
+      logRematch: "फिर से मैच",
+      logJoined: "{name} शामिल हुए",
+      logLeftBot: "{name} चले गए — बॉट ने जगह ली",
+      logDisconnectedBot: "{name} का कनेक्शन टूटा — बॉट ने जगह ली",
+      logReconnected: "{name} फिर जुड़ गए",
+      logRejoined: "{name} वापस आ गए",
+      logHostChanged: "{name} अब होस्ट हैं",
+      logBotAdded: "{color} बॉट जोड़ा गया",
+      logMoved: "{color} ने मोहरा चलाया",
+      logCaptured: "{color} ने {victims} का मोहरा काटा",
+      logAnd: " और ",
+      logReachedHome: "{color} घर पहुँचा",
+      logEnteredTrack: "{color} मैदान में आया",
+      logTimeoutAuto: "{color} का समय खत्म — मोहरा खुद चला",
+      logNoMoveRollAgain: "{color} को 6 आया पर कोई चाल नहीं — फिर पासा",
+      logNoMove: "{color} की कोई चाल नहीं — बारी आगे बढ़ी",
+      logMuted: "होस्ट ने {name} को म्यूट किया",
+      logUnmuted: "{name} का म्यूट हटा",
+      skipToContent: "मुख्य सामग्री पर जाएँ",
+      boardSummary: "बोर्ड की स्थिति",
+      summaryTurn: "{name} की बारी",
+      summaryDice: "पासे पर {n}",
+      summaryLegal: "चल सकने वाले मोहरे: {pieces}",
+      summaryWaiting: "खेल शुरू होने का इंतज़ार",
+      resetSettings: "सेटिंग्स डिफ़ॉल्ट पर रीसेट करें",
+      settingsReset: "सेटिंग्स रीसेट हो गईं",
+      boardControls: "बोर्ड बटन",
+      movePieceBtn: "मोहरा {piece} चलाएँ",
+      pieceBase: "घर में",
+      pieceTrack: "मैदान में {n} पर",
+      pieceHomeCol: "घर वाली कतार में",
+      pieceFinished: "पूरा हो गया",
+      saveCorrupt: "सहेजा खेल खराब था, हटा दिया गया",
+      saveOtherTab: "सहेजा खेल दूसरे टैब में बदला"
     },
     ar: {
       tagline: 'ارمِ النرد واركض واقبض على طريقك إلى البيت — ضد الأصدقاء أو الغرباء أو الكمبيوتر.',
@@ -1300,7 +1408,43 @@
       errServer: "مشكلة في الخادم — حاول بعد قليل",
       savedGameFound: "تم العثور على لعبة محفوظة",
       offlineStatsLine: "دون اتصال: {played} لُعبت · {won} فازت · بالتناوب {passPlayed}",
-      localProfiles: "اللاعبون المحليون"
+      localProfiles: "اللاعبون المحليون",
+      logRoomCreated: "تم إنشاء الغرفة",
+      logGameStarted: "بدأت اللعبة",
+      logRematch: "مباراة إعادة",
+      logJoined: "انضم {name}",
+      logLeftBot: "غادر {name} — تولى الروبوت مكانه",
+      logDisconnectedBot: "انقطع اتصال {name} — تولى الروبوت مكانه",
+      logReconnected: "أعاد {name} الاتصال",
+      logRejoined: "عاد {name}",
+      logHostChanged: "{name} هو المضيف الآن",
+      logBotAdded: "أُضيف روبوت {color}",
+      logMoved: "حرّك {color} قطعة",
+      logCaptured: "أسر {color} قطعة {victims}",
+      logAnd: " و",
+      logReachedHome: "وصل {color} إلى البيت",
+      logEnteredTrack: "دخل {color} إلى المسار",
+      logTimeoutAuto: "انتهى وقت {color} — تحركت القطعة تلقائيًا",
+      logNoMoveRollAgain: "رمى {color} ستة بلا حركة ممكنة — يرمي مجددًا",
+      logNoMove: "لا حركة لدى {color} — ينتقل الدور",
+      logMuted: "كتم المضيف {name}",
+      logUnmuted: "أُلغي كتم {name}",
+      skipToContent: "تخطَّ إلى المحتوى الرئيسي",
+      boardSummary: "ملخص اللوحة",
+      summaryTurn: "دور {name}",
+      summaryDice: "النرد يُظهر {n}",
+      summaryLegal: "القطع القابلة للتحرك: {pieces}",
+      summaryWaiting: "بانتظار بدء اللعبة",
+      resetSettings: "إعادة تعيين الإعدادات",
+      settingsReset: "أُعيد تعيين الإعدادات",
+      boardControls: "أزرار اللوحة",
+      movePieceBtn: "حرّك القطعة {piece}",
+      pieceBase: "في القاعدة",
+      pieceTrack: "على المسار {n}",
+      pieceHomeCol: "في عمود البيت",
+      pieceFinished: "انتهت",
+      saveCorrupt: "كانت اللعبة المحفوظة تالفة وتم حذفها",
+      saveOtherTab: "تغيّرت اللعبة المحفوظة في علامة تبويب أخرى"
     },
     bn: {
       tagline: 'ছক্কা ফেলুন, দৌড়ান আর ঘরে পৌঁছান — বন্ধু, অপরিচিত বা কম্পিউটারের বিরুদ্ধে।',
@@ -1618,7 +1762,43 @@
       errServer: "সার্ভার সমস্যা — একটু পরে চেষ্টা করুন",
       savedGameFound: "সংরক্ষিত অফলাইন খেলা পাওয়া গেছে",
       offlineStatsLine: "অফলাইন: {played} খেলা · {won} জয় · পালা করে {passPlayed}",
-      localProfiles: "স্থানীয় খেলোয়াড়"
+      localProfiles: "স্থানীয় খেলোয়াড়",
+      logRoomCreated: "রুম তৈরি হয়েছে",
+      logGameStarted: "খেলা শুরু হয়েছে",
+      logRematch: "আবার ম্যাচ",
+      logJoined: "{name} যোগ দিয়েছেন",
+      logLeftBot: "{name} চলে গেছেন — বট জায়গা নিয়েছে",
+      logDisconnectedBot: "{name}-এর সংযোগ বিচ্ছিন্ন — বট জায়গা নিয়েছে",
+      logReconnected: "{name} আবার যুক্ত হয়েছেন",
+      logRejoined: "{name} ফিরে এসেছেন",
+      logHostChanged: "{name} এখন হোস্ট",
+      logBotAdded: "{color} বট যোগ হয়েছে",
+      logMoved: "{color} গুটি চালিয়েছে",
+      logCaptured: "{color} {victims}-এর গুটি কেটেছে",
+      logAnd: " ও ",
+      logReachedHome: "{color} ঘরে পৌঁছেছে",
+      logEnteredTrack: "{color} মাঠে নেমেছে",
+      logTimeoutAuto: "{color}-এর সময় শেষ — গুটি নিজে চলেছে",
+      logNoMoveRollAgain: "{color} ৬ পেয়েছে কিন্তু চাল নেই — আবার ছক্কা",
+      logNoMove: "{color}-এর কোনো চাল নেই — পালা এগিয়ে গেছে",
+      logMuted: "হোস্ট {name}-কে মিউট করেছেন",
+      logUnmuted: "{name}-এর মিউট তোলা হয়েছে",
+      skipToContent: "মূল বিষয়ে যান",
+      boardSummary: "বোর্ডের অবস্থা",
+      summaryTurn: "{name}-এর পালা",
+      summaryDice: "ছক্কায় {n}",
+      summaryLegal: "চলতে পারা গুটি: {pieces}",
+      summaryWaiting: "খেলা শুরুর অপেক্ষা",
+      resetSettings: "সেটিংস ডিফল্টে ফেরান",
+      settingsReset: "সেটিংস রিসেট হয়েছে",
+      boardControls: "বোর্ড বোতাম",
+      movePieceBtn: "গুটি {piece} চালান",
+      pieceBase: "ঘরে",
+      pieceTrack: "মাঠে {n}-এ",
+      pieceHomeCol: "ঘরের সারিতে",
+      pieceFinished: "শেষ হয়েছে",
+      saveCorrupt: "সংরক্ষিত খেলা নষ্ট ছিল, মুছে ফেলা হয়েছে",
+      saveOtherTab: "সংরক্ষিত খেলা অন্য ট্যাবে বদলেছে"
     },
     id: {
       tagline: 'Lempar dadu, balapan, dan tangkap jalan pulangmu — melawan teman, orang asing, atau komputer.',
@@ -1936,7 +2116,43 @@
       errServer: "Masalah server — coba lagi sebentar lagi",
       savedGameFound: "Permainan offline tersimpan ditemukan",
       offlineStatsLine: "Offline: {played} dimainkan · {won} menang · Bergantian {passPlayed}",
-      localProfiles: "Pemain lokal"
+      localProfiles: "Pemain lokal",
+      logRoomCreated: "Ruang dibuat",
+      logGameStarted: "Permainan dimulai",
+      logRematch: "Tanding ulang",
+      logJoined: "{name} bergabung",
+      logLeftBot: "{name} keluar — bot mengambil alih",
+      logDisconnectedBot: "{name} terputus — bot mengambil alih",
+      logReconnected: "{name} tersambung lagi",
+      logRejoined: "{name} kembali",
+      logHostChanged: "{name} kini menjadi tuan rumah",
+      logBotAdded: "Bot {color} ditambahkan",
+      logMoved: "{color} bergerak",
+      logCaptured: "{color} menangkap {victims}",
+      logAnd: " dan ",
+      logReachedHome: "{color} sampai rumah",
+      logEnteredTrack: "{color} masuk lintasan",
+      logTimeoutAuto: "Waktu {color} habis — bergerak otomatis",
+      logNoMoveRollAgain: "{color} dapat 6 tapi tak bisa bergerak — lempar lagi",
+      logNoMove: "{color} tak bisa bergerak — giliran lewat",
+      logMuted: "{name} dibisukan tuan rumah",
+      logUnmuted: "{name} tidak dibisukan lagi",
+      skipToContent: "Lewati ke konten utama",
+      boardSummary: "Ringkasan papan",
+      summaryTurn: "Giliran {name}",
+      summaryDice: "Dadu menunjukkan {n}",
+      summaryLegal: "Bidak yang bisa bergerak: {pieces}",
+      summaryWaiting: "Menunggu permainan dimulai",
+      resetSettings: "Atur ulang pengaturan",
+      settingsReset: "Pengaturan diatur ulang",
+      boardControls: "Tombol papan",
+      movePieceBtn: "Gerakkan bidak {piece}",
+      pieceBase: "di markas",
+      pieceTrack: "di lintasan {n}",
+      pieceHomeCol: "di kolom rumah",
+      pieceFinished: "selesai",
+      saveCorrupt: "Permainan tersimpan rusak dan telah dihapus",
+      saveOtherTab: "Permainan tersimpan berubah di tab lain"
     },
     es: {
       tagline: 'Tira, corre y captura tu camino a casa — contra amigos, desconocidos o la computadora.',
@@ -2254,7 +2470,43 @@
       errServer: "Problema del servidor — inténtalo en un momento",
       savedGameFound: "Partida guardada encontrada",
       offlineStatsLine: "Sin conexión: {played} jugadas · {won} ganadas · Por turnos {passPlayed}",
-      localProfiles: "Jugadores locales"
+      localProfiles: "Jugadores locales",
+      logRoomCreated: "Sala creada",
+      logGameStarted: "Partida iniciada",
+      logRematch: "Revancha",
+      logJoined: "{name} se unió",
+      logLeftBot: "{name} salió — un bot ocupó su lugar",
+      logDisconnectedBot: "{name} se desconectó — un bot ocupó su lugar",
+      logReconnected: "{name} se reconectó",
+      logRejoined: "{name} volvió",
+      logHostChanged: "{name} es ahora el anfitrión",
+      logBotAdded: "Bot {color} añadido",
+      logMoved: "{color} movió",
+      logCaptured: "{color} capturó a {victims}",
+      logAnd: " y ",
+      logReachedHome: "{color} llegó a casa",
+      logEnteredTrack: "{color} entró al tablero",
+      logTimeoutAuto: "{color} se quedó sin tiempo — movimiento automático",
+      logNoMoveRollAgain: "{color} sacó 6 sin movimiento posible — tira otra vez",
+      logNoMove: "{color} no tiene movimiento — pasa el turno",
+      logMuted: "{name} fue silenciado por el anfitrión",
+      logUnmuted: "{name} ya no está silenciado",
+      skipToContent: "Saltar al contenido principal",
+      boardSummary: "Resumen del tablero",
+      summaryTurn: "Turno de {name}",
+      summaryDice: "El dado muestra {n}",
+      summaryLegal: "Fichas que pueden moverse: {pieces}",
+      summaryWaiting: "Esperando el inicio",
+      resetSettings: "Restablecer ajustes",
+      settingsReset: "Ajustes restablecidos",
+      boardControls: "Controles del tablero",
+      movePieceBtn: "Mover ficha {piece}",
+      pieceBase: "en base",
+      pieceTrack: "en la pista {n}",
+      pieceHomeCol: "en la columna de casa",
+      pieceFinished: "terminada",
+      saveCorrupt: "La partida guardada estaba dañada y se descartó",
+      saveOtherTab: "La partida guardada cambió en otra pestaña"
     },
     pt: {
       tagline: 'Role, corra e capture seu caminho para casa — contra amigos, estranhos ou o computador.',
@@ -2572,7 +2824,43 @@
       errServer: "Problema do servidor — tente daqui a pouco",
       savedGameFound: "Jogo offline guardado encontrado",
       offlineStatsLine: "Offline: {played} jogados · {won} ganhos · Por turnos {passPlayed}",
-      localProfiles: "Jogadores locais"
+      localProfiles: "Jogadores locais",
+      logRoomCreated: "Sala criada",
+      logGameStarted: "Jogo iniciado",
+      logRematch: "Revanche",
+      logJoined: "{name} entrou",
+      logLeftBot: "{name} saiu — um bot assumiu",
+      logDisconnectedBot: "{name} desconectou — um bot assumiu",
+      logReconnected: "{name} reconectou",
+      logRejoined: "{name} voltou",
+      logHostChanged: "{name} é agora o anfitrião",
+      logBotAdded: "Bot {color} adicionado",
+      logMoved: "{color} moveu",
+      logCaptured: "{color} capturou {victims}",
+      logAnd: " e ",
+      logReachedHome: "{color} chegou em casa",
+      logEnteredTrack: "{color} entrou no tabuleiro",
+      logTimeoutAuto: "{color} ficou sem tempo — movimento automático",
+      logNoMoveRollAgain: "{color} tirou 6 sem movimento — joga de novo",
+      logNoMove: "{color} não tem movimento — passa a vez",
+      logMuted: "{name} foi silenciado pelo anfitrião",
+      logUnmuted: "{name} não está mais silenciado",
+      skipToContent: "Pular para o conteúdo principal",
+      boardSummary: "Resumo do tabuleiro",
+      summaryTurn: "Vez de {name}",
+      summaryDice: "O dado mostra {n}",
+      summaryLegal: "Peças que podem mover: {pieces}",
+      summaryWaiting: "Aguardando o início",
+      resetSettings: "Redefinir configurações",
+      settingsReset: "Configurações redefinidas",
+      boardControls: "Controles do tabuleiro",
+      movePieceBtn: "Mover peça {piece}",
+      pieceBase: "na base",
+      pieceTrack: "na pista {n}",
+      pieceHomeCol: "na coluna de casa",
+      pieceFinished: "terminada",
+      saveCorrupt: "O jogo salvo estava danificado e foi descartado",
+      saveOtherTab: "O jogo salvo mudou em outra aba"
     },
     fr: {
       tagline: 'Lancez, courez et capturez votre chemin vers la maison — contre des amis, des inconnus ou l’ordinateur.',
@@ -2890,7 +3178,43 @@
       errServer: "Problème de serveur — réessaie dans un instant",
       savedGameFound: "Partie hors ligne sauvegardée trouvée",
       offlineStatsLine: "Hors ligne : {played} jouées · {won} gagnées · À tour de rôle {passPlayed}",
-      localProfiles: "Joueurs locaux"
+      localProfiles: "Joueurs locaux",
+      logRoomCreated: "Salle créée",
+      logGameStarted: "Partie commencée",
+      logRematch: "Revanche",
+      logJoined: "{name} a rejoint",
+      logLeftBot: "{name} est parti — un bot a pris sa place",
+      logDisconnectedBot: "{name} déconnecté — un bot a pris sa place",
+      logReconnected: "{name} reconnecté",
+      logRejoined: "{name} est revenu",
+      logHostChanged: "{name} est maintenant l'hôte",
+      logBotAdded: "Bot {color} ajouté",
+      logMoved: "{color} a bougé",
+      logCaptured: "{color} a capturé {victims}",
+      logAnd: " et ",
+      logReachedHome: "{color} est rentré à la maison",
+      logEnteredTrack: "{color} est entré sur le plateau",
+      logTimeoutAuto: "{color} à court de temps — mouvement automatique",
+      logNoMoveRollAgain: "{color} a fait 6 sans coup possible — relance",
+      logNoMove: "{color} n'a aucun coup — le tour passe",
+      logMuted: "{name} a été rendu muet par l'hôte",
+      logUnmuted: "{name} n'est plus muet",
+      skipToContent: "Aller au contenu principal",
+      boardSummary: "Résumé du plateau",
+      summaryTurn: "Au tour de {name}",
+      summaryDice: "Le dé montre {n}",
+      summaryLegal: "Pions pouvant bouger : {pieces}",
+      summaryWaiting: "En attente du début",
+      resetSettings: "Réinitialiser les réglages",
+      settingsReset: "Réglages réinitialisés",
+      boardControls: "Contrôles du plateau",
+      movePieceBtn: "Bouger le pion {piece}",
+      pieceBase: "à la base",
+      pieceTrack: "sur la piste {n}",
+      pieceHomeCol: "dans la colonne maison",
+      pieceFinished: "terminé",
+      saveCorrupt: "La partie sauvegardée était endommagée et a été supprimée",
+      saveOtherTab: "La partie sauvegardée a changé dans un autre onglet"
     }
   };
 
@@ -2940,8 +3264,19 @@
     return current;
   }
   function lang() { return current; }
+  var missingWarned = {};
   function t(key, vars) {
-    var text = (STRINGS[current] && STRINGS[current][key]) || STRINGS.en[key] || key;
+    // Fallback chain: current language -> English -> empty. A raw key
+    // must never reach the player (M6 localisation gate); the test
+    // suite fails the build on any missing key in any language.
+    var text = (STRINGS[current] && STRINGS[current][key]) || STRINGS.en[key];
+    if (text == null) {
+      if (!missingWarned[key] && typeof console !== 'undefined') {
+        missingWarned[key] = true;
+        console.warn('[i18n] missing key: ' + key);
+      }
+      text = '';
+    }
     if (vars) {
       Object.keys(vars).forEach(function (k) {
         text = text.replace('{' + k + '}', String(vars[k]));
@@ -2966,22 +3301,93 @@
     });
   }
   var COLOR_KEYS = { Red: 'Red', Green: 'Green', Yellow: 'Yellow', Blue: 'Blue' };
-  /** Pattern-translate common server log templates. */
+  var SEAT_COLOR_KEYS = ['colorRed', 'colorGreen', 'colorYellow', 'colorBlue'];
+  function seatColorName(seat) { return t(SEAT_COLOR_KEYS[seat] || 'colorRed'); }
+  /** Bidi-isolate a user name so mixed-script names cannot reorder
+   *  surrounding localised text (Milestone 6 RTL audit). */
+  function bidi(name) { return '\u2068' + String(name == null ? '' : name) + '\u2069'; }
+  var EVENT_KEYS = {
+    roomCreated: 'logRoomCreated', gameStarted: 'logGameStarted',
+    rematch: 'logRematch', joined: 'logJoined', leftBot: 'logLeftBot',
+    disconnectedBot: 'logDisconnectedBot', reconnected: 'logReconnected',
+    rejoined: 'logRejoined', hostChanged: 'logHostChanged',
+    botAdded: 'logBotAdded', moved: 'logMoved', captured: 'logCaptured',
+    reachedHome: 'logReachedHome', enteredTrack: 'logEnteredTrack',
+    timeoutAuto: 'logTimeoutAuto', noMoveRollAgain: 'logNoMoveRollAgain',
+    noMove: 'logNoMove', muted: 'logMuted', unmuted: 'logUnmuted'
+  };
+  /** Render a structured log event in the viewer's language. */
+  function renderEvent(ev) {
+    if (!ev || typeof ev !== 'object') return translateLog(ev);
+    var color = seatColorName(ev.s);
+    var name = bidi(ev.name || color);
+    if (ev.e === 'rolled') return t('nameRolled', { name: color, n: ev.n });
+    if (ev.e === 'won') return t('wins', { name: color });
+    if (ev.e === 'timeout') return t('ranOut', { color: color });
+    if (ev.e === 'threeSixes') return t('threeSixes', { color: color });
+    var key = EVENT_KEYS[ev.e];
+    if (!key) return '';
+    var victims = (ev.v || []).map(seatColorName).join(t('logAnd'));
+    return t(key, { color: color, name: name, victims: victims, n: ev.n });
+  }
+  /** Pattern-translate legacy (pre-2.6.0) English log templates. */
   function translateLog(line) {
-    if (current === 'en' || typeof line !== 'string') return line;
+    if (line && typeof line === 'object') return renderEvent(line);
+    if (typeof line !== 'string') return '';
     function colorName(c) {
       return t({ Red: 'colorRed', Green: 'colorGreen',
                  Yellow: 'colorYellow', Blue: 'colorBlue' }[c]);
     }
-    var m = line.match(/^(Red|Green|Yellow|Blue) rolled (\d)$/);
+    var m;
+    if (line === 'Room created') return t('logRoomCreated');
+    if (line === 'Game started') return t('logGameStarted');
+    if (line === 'Rematch') return t('logRematch');
+    m = line.match(/^(Red|Green|Yellow|Blue) rolled (\d)$/);
     if (m) return t('nameRolled', { name: colorName(m[1]), n: m[2] });
     m = line.match(/^(Red|Green|Yellow|Blue) rolled three 6s/);
     if (m) return t('threeSixes', { color: colorName(m[1]) });
+    m = line.match(/^(Red|Green|Yellow|Blue) rolled 6 but has no move/);
+    if (m) return t('logNoMoveRollAgain', { color: colorName(m[1]) });
+    m = line.match(/^(Red|Green|Yellow|Blue) has no move/);
+    if (m) return t('logNoMove', { color: colorName(m[1]) });
+    m = line.match(/^(Red|Green|Yellow|Blue) ran out of time — auto-moved$/);
+    if (m) return t('logTimeoutAuto', { color: colorName(m[1]) });
     m = line.match(/^(Red|Green|Yellow|Blue) ran out of time/);
     if (m) return t('ranOut', { color: colorName(m[1]) });
     m = line.match(/^(Red|Green|Yellow|Blue) won the game$/);
     if (m) return t('wins', { name: colorName(m[1]) });
-    return line; // names/captures etc. stay as written (limitation noted)
+    m = line.match(/^(Red|Green|Yellow|Blue) captured (.+)$/);
+    if (m) {
+      var victims = m[2].split(' and ').map(function (c) {
+        return COLOR_KEYS[c] ? colorName(c) : bidi(c);
+      }).join(t('logAnd'));
+      return t('logCaptured', { color: colorName(m[1]), victims: victims });
+    }
+    m = line.match(/^(Red|Green|Yellow|Blue) reached home$/);
+    if (m) return t('logReachedHome', { color: colorName(m[1]) });
+    m = line.match(/^(Red|Green|Yellow|Blue) entered the track$/);
+    if (m) return t('logEnteredTrack', { color: colorName(m[1]) });
+    m = line.match(/^(Red|Green|Yellow|Blue) moved$/);
+    if (m) return t('logMoved', { color: colorName(m[1]) });
+    m = line.match(/^(Red|Green|Yellow|Blue) Bot added$/);
+    if (m) return t('logBotAdded', { color: colorName(m[1]) });
+    m = line.match(/^(.+) left — bot took over$/);
+    if (m) return t('logLeftBot', { name: bidi(m[1]) });
+    m = line.match(/^(.+) disconnected — bot took over$/);
+    if (m) return t('logDisconnectedBot', { name: bidi(m[1]) });
+    m = line.match(/^(.+) is now the host$/);
+    if (m) return t('logHostChanged', { name: bidi(m[1]) });
+    m = line.match(/^(.+) was muted by the host$/);
+    if (m) return t('logMuted', { name: bidi(m[1]) });
+    m = line.match(/^(.+) was unmuted$/);
+    if (m) return t('logUnmuted', { name: bidi(m[1]) });
+    m = line.match(/^(.+) reconnected$/);
+    if (m) return t('logReconnected', { name: bidi(m[1]) });
+    m = line.match(/^(.+) rejoined$/);
+    if (m) return t('logRejoined', { name: bidi(m[1]) });
+    m = line.match(/^(.+) joined$/);
+    if (m) return t('logJoined', { name: bidi(m[1]) });
+    return line; // unknown legacy line: show as written
   }
   function formatNumber(n) {
     try {
@@ -2989,6 +3395,18 @@
     } catch (e) {
       return String(n);
     }
+  }
+  /** Plural-aware count string: tPlural('roomCount', n) picks
+   *  roomCountOne / roomCountMany via Intl.PluralRules, with the
+   *  count locale-formatted and bidi-isolated for RTL. */
+  function tPlural(baseKey, n, vars) {
+    var category = 'other';
+    try { category = new Intl.PluralRules(current).select(n); }
+    catch (e) { category = n === 1 ? 'one' : 'other'; }
+    var key = baseKey + (category === 'one' ? 'One' : 'Many');
+    var all = { n: bidi(formatNumber(n)) };
+    if (vars) Object.keys(vars).forEach(function (k) { all[k] = vars[k]; });
+    return t(key, all);
   }
 
   return {
@@ -3002,6 +3420,9 @@
     t: t,
     applyStatic: applyStatic,
     translateLog: translateLog,
-    formatNumber: formatNumber
+    renderEvent: renderEvent,
+    bidi: bidi,
+    formatNumber: formatNumber,
+    tPlural: tPlural
   };
 });

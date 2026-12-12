@@ -22,6 +22,7 @@ const bot = require('../../js/bot.js');
 // Milestone 2: shared pure core — single source of truth with the client.
 const gameConfig = require('../../js/core/game-config.js');
 const validation = require('../../js/core/validation.js');
+const gameEvents = require('../../js/core/events.js');
 
 const {
   ROOM_CODE_ALPHABET, ROOM_ID_RE, UID_RE, PLAYER_ID_RE,
@@ -305,9 +306,7 @@ function normalizeSeats(raw) {
   return out;
 }
 function normalizeLog(raw) {
-  return toArray(raw)
-    .filter((x) => typeof x === 'string')
-    .slice(-LOG_CAP);
+  return gameEvents.normalizeLog(raw, LOG_CAP);
 }
 function normalizeState(raw, options) {
   if (!isObj(raw)) return null;
@@ -504,12 +503,15 @@ function initialState(turn, options) {
     sixStreak: 0
   };
 }
-function pushLog(room, line) {
+function pushLog(room, event) {
+  // Structured, language-neutral events (M6); clients localise.
   // A timeout resolved by two drivers must not double-log (play-test J).
-  if (line.includes('ran out of time') &&
-      room.log[room.log.length - 1] === line) return;
-  room.log = room.log.concat([line]).slice(-LOG_CAP);
+  const last = room.log[room.log.length - 1];
+  if (gameEvents.isTimeout(event) && last &&
+      gameEvents.key(last) === gameEvents.key(event)) return;
+  room.log = room.log.concat([event]).slice(-LOG_CAP);
 }
+const ev = gameEvents.make;
 function findSeat(room, uid) {
   for (let i = 0; i < 4; i++) {
     if (room.seats[i] && room.seats[i].uid === uid) return i;
@@ -717,23 +719,19 @@ function createService(opts) {
     };
     if (auto) state.lastMove.auto = true;
     if (auto) {
-      pushLog(room, rules.COLORS[seat] + ' ran out of time — auto-moved');
+      pushLog(room, ev('timeoutAuto', { s: seat }));
     }
     if (winner !== null) {
       room.status = 'finished';
-      pushLog(room, rules.COLORS[seat] + ' won the game');
+      pushLog(room, ev('won', { s: seat }));
     } else if (move.captures && move.captures.length > 0) {
-      const victims = move.captures.map((c) => rules.COLORS[c.seat]);
-      pushLog(
-        room,
-        rules.COLORS[seat] + ' captured ' + victims.join(' and ')
-      );
+      pushLog(room, ev('captured', { s: seat, v: move.captures.map((c) => c.seat) }));
     } else if (move.reachesHome) {
-      pushLog(room, rules.COLORS[seat] + ' reached home');
+      pushLog(room, ev('reachedHome', { s: seat }));
     } else if (move.leavesBase) {
-      pushLog(room, rules.COLORS[seat] + ' entered the track');
+      pushLog(room, ev('enteredTrack', { s: seat }));
     } else {
-      pushLog(room, rules.COLORS[seat] + ' moved');
+      pushLog(room, ev('moved', { s: seat }));
     }
     return winner;
   }
@@ -760,23 +758,20 @@ function createService(opts) {
     state.dice = null;
     state.moveSeq += 1;
     if (auto) {
-      pushLog(room, rules.COLORS[seat] + ' ran out of time');
+      pushLog(room, ev('timeout', { s: seat }));
     }
     if (forfeit) {
       state.turn = nextActiveSeat(room, seat);
       state.sixStreak = 0;
       state.stats.forfeits[seat] += 1;
-      pushLog(room, rules.COLORS[seat] + ' rolled three 6s — turn forfeited');
+      pushLog(room, ev('threeSixes', { s: seat }));
     } else if (diceValue === 6 && sixBonus) {
       state.sixStreak += 1; // same seat rolls again
-      pushLog(
-        room,
-        rules.COLORS[seat] + ' rolled 6 but has no move — rolls again'
-      );
+      pushLog(room, ev('noMoveRollAgain', { s: seat }));
     } else {
       state.turn = nextActiveSeat(room, seat);
       state.sixStreak = 0;
-      pushLog(room, rules.COLORS[seat] + ' has no move — turn passes');
+      pushLog(room, ev('noMove', { s: seat }));
     }
   }
 
@@ -929,7 +924,7 @@ function createService(opts) {
         ],
         spectators: {},
         state: null,
-        log: ['Room created']
+        log: [ev('roomCreated')]
       };
       const res = await db.transact('rooms/' + code, (raw) =>
         normalizeRoom(raw) ? undefined : serializeRoom(room)
@@ -976,7 +971,7 @@ function createService(opts) {
               seatProfileFields(prof.profile)
             );
             delete room.spectators[uid];
-            pushLog(room, name + ' joined');
+            pushLog(room, ev('joined', { name }));
             return { result: ok(roleBody(roomId, room, uid)), room };
           }
         }
@@ -1008,7 +1003,7 @@ function createService(opts) {
       if (mySeat !== -1 && room.status === 'playing') {
         // Seat becomes a bot so the game continues without the leaver.
         room.seats[mySeat].bot = true;
-        pushLog(room, room.seats[mySeat].name + ' left — bot took over');
+        pushLog(room, ev('leftBot', { name: room.seats[mySeat].name }));
       } else if (mySeat !== -1) {
         room.seats[mySeat] = null; // waiting / finished: free the seat
       }
@@ -1140,7 +1135,7 @@ function createService(opts) {
         bot: true,
         ready: true
       };
-      pushLog(room, rules.COLORS[body.seat] + ' Bot added');
+      pushLog(room, ev('botAdded', { s: body.seat }));
       return { result: ok({ roomId: body.roomId, seat: body.seat }), room };
     });
   }
@@ -1170,13 +1165,13 @@ function createService(opts) {
     });
   }
 
-  function freshGame(room, t, logLine) {
+  function freshGame(room, t, logEvent) {
     room.status = 'playing';
     room.startedAt = t;
     room.resultRecorded = false;
     room.resultSummary = null;
     room.state = initialState(firstFilledSeat(room), room.options);
-    pushLog(room, logLine);
+    pushLog(room, logEvent);
   }
 
   async function startGame(uid, input) {
@@ -1200,7 +1195,7 @@ function createService(opts) {
       if (filledCount(room) < 2) {
         return { error: fail(409, 'Need at least 2 players') };
       }
-      freshGame(room, t, 'Game started');
+      freshGame(room, t, ev('gameStarted'));
       const result = ok({ roomId: body.roomId, status: 'playing' });
       storeIdempotent(room, uid, 'start-game', idemKey, '', result.body, t);
       return { result, room };
@@ -1228,7 +1223,7 @@ function createService(opts) {
       if (filledCount(room) < 2) {
         return { error: fail(409, 'Need at least 2 players') };
       }
-      freshGame(room, t, 'Rematch');
+      freshGame(room, t, ev('rematch'));
       const result = ok({ roomId: body.roomId, status: 'playing' });
       storeIdempotent(room, uid, 'rematch', idemKey, '', result.body, t);
       return { result, room };
@@ -1320,7 +1315,7 @@ function createService(opts) {
         ts: t
       };
       if (value === 6) room.state.stats.sixes[authz.seat] += 1;
-      pushLog(room, rules.COLORS[authz.seat] + ' rolled ' + value);
+      pushLog(room, ev('rolled', { s: authz.seat, n: value }));
       // Pass/forfeit resolution is deliberately left to tick(), after
       // clients have had a moment to see the roll.
       const result = ok({
@@ -1457,7 +1452,7 @@ function createService(opts) {
         ) {
           seat.bot = false;
           acted = true;
-          pushLog(room, seat.name + ' reconnected');
+          pushLog(room, ev('reconnected', { name: seat.name }));
         }
       }
 
@@ -1468,7 +1463,7 @@ function createService(opts) {
         if (candidate !== -1 && room.seats[candidate].uid !== room.host) {
           room.host = room.seats[candidate].uid;
           acted = true;
-          pushLog(room, room.seats[candidate].name + ' is now the host');
+          pushLog(room, ev('hostChanged', { name: room.seats[candidate].name }));
         }
       }
 
@@ -1488,7 +1483,7 @@ function createService(opts) {
           }
           seat.bot = true;
           acted = true;
-          pushLog(room, seat.name + ' disconnected — bot took over');
+          pushLog(room, ev('disconnectedBot', { name: seat.name }));
         }
       }
 
@@ -1569,7 +1564,7 @@ function createService(opts) {
           const isHumanSeat = room.seats[seat] && !room.seats[seat].bot;
           if (state.dice.value === 6 && state.dice.by === 'server') {
             state.stats.sixes[seat] += 1;
-            pushLog(room, rules.COLORS[seat] + ' rolled 6');
+            pushLog(room, ev('rolled', { s: seat, n: 6 }));
           }
           if (passIsDue(room)) {
             applyPassToRoom(room, t, isHumanSeat);
@@ -1699,7 +1694,7 @@ function createService(opts) {
       room.muted = room.muted || {};
       if (body.muted) room.muted[target.uid] = true;
       else delete room.muted[target.uid];
-      pushLog(room, target.name + (body.muted ? ' was muted by the host' : ' was unmuted'));
+      pushLog(room, ev(body.muted ? 'muted' : 'unmuted', { name: target.name }));
       return { result: ok({ roomId: body.roomId, seat: body.seat, muted: body.muted }), room };
     });
   }
@@ -1856,7 +1851,7 @@ function createService(opts) {
       seat.bot = false;
       delete room.spectators[uid];
       if (room.host === oldUid) room.host = uid;
-      pushLog(room, seat.name + ' rejoined');
+      pushLog(room, ev('rejoined', { name: seat.name }));
       return { result: ok(roleBody(roomId, room, uid)), room };
     });
     if (result.status !== 200) {
