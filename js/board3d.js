@@ -1175,14 +1175,14 @@ function frame(now) {
 
   // Highlight rings + bob. CONSTANT white/cyan double ring, no pulse,
   // no off phase, screenshot-proof in base and on track. Emissive is a
-  // soft 0.45 floor (round-4: 0.9 bleached the pawn colour white);
+  // faint 0.12 floor (round-5: 0.45 still bleached red to pale pink);
   // the ring, not the glow, carries visibility.
   if (pieceObjs.length) {
     for (let seat = 0; seat < 4; seat++) for (let idx = 0; idx < 4; idx++) {
       const o = pieceObjs[seat][idx];
       const active = highlightSet.has(seat * 4 + idx);
       o.ring.visible = active;
-      if (o.mat) o.mat.emissiveIntensity = active ? 0.45 : 0;
+      if (o.mat) o.mat.emissiveIntensity = active ? 0.12 : 0;
       if (active) {
         o.ring.position.x = o.group.position.x;
         o.ring.position.y = 0.2;
@@ -1400,7 +1400,7 @@ function syncHighlightVisuals() {
   for (const row of pieceObjs) for (const o of row) {
     const active = highlightSet.has(o.seat * 4 + o.idx);
     o.ring.visible = active;
-    if (o.mat) o.mat.emissiveIntensity = active ? 0.45 : 0;
+    if (o.mat) o.mat.emissiveIntensity = active ? 0.12 : 0;
     if (active) {
       o.ring.position.set(o.group.position.x, 0.2, o.group.position.z);
       o.ring.scale.setScalar(Math.max(1, o.group.scale.x));

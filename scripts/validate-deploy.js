@@ -191,6 +191,11 @@ if (manifest) {
   }
   check((scripts.test || '').includes('tests/fuzz.test.js'),
     'package.json: npm test must include the fuzz suite');
+  check((scripts.test || '').includes('tests/offline.test.js'),
+    'package.json: npm test must include the offline suite');
+  check(sw.includes("'./js/core/offline.js'") &&
+    sw.includes("event.data.type === 'SKIP_WAITING'"),
+    'sw.js: offline shell + update-prompt SKIP_WAITING required');
 }
 
 // -------------------------------------------------------- secret scan

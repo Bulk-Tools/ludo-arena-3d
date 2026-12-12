@@ -1733,3 +1733,103 @@ body.reduced-motion .conn-dot.is-reconnecting { animation: none; }
 /* Empty states always explain the next step, never a blank panel. */
 .empty-state { margin: 6px 2px; line-height: 1.55; }
 .invites-empty { margin: 8px 2px 0; line-height: 1.55; }
+
+/* ---------- Milestone 4 offline + round-5 fixes (v2.4.0) ---------- */
+/* FPS meter: bottom-left, small, never covers Leave/controls (round 5). */
+.fps-meter {
+  top: auto;
+  inset-inline-end: auto;
+  left: calc(12px + var(--safe-left));
+  bottom: calc(12px + var(--safe-bottom));
+  font-size: 11.5px;
+  padding: 3px 8px;
+  pointer-events: none;
+}
+[dir="rtl"] .fps-meter { left: calc(12px + var(--safe-left)); right: auto; }
+.move-log { bottom: calc(54px + var(--safe-bottom)); }
+@media (max-width: 760px) {
+  .move-log { bottom: calc(132px + var(--safe-bottom)); }
+}
+/* ROLL label must never clip at the viewport bottom (round 5):
+   extra safe-area clearance + label line box that cannot be cut. */
+.dice-btn {
+  bottom: calc(26px + var(--safe-bottom));
+  padding-bottom: 4px;
+  overflow: visible;
+}
+.dice-label {
+  line-height: 1.35;
+  padding: 1px 4px 3px;
+  overflow: visible;
+}
+html[lang="ur"] .dice-label { line-height: 1.7; padding-bottom: 5px; }
+@media (max-width: 760px) {
+  .dice-btn { bottom: calc(20px + var(--safe-bottom)); }
+}
+@media (max-height: 500px) and (max-width: 900px) {
+  .dice-btn { bottom: calc(14px + var(--safe-bottom)); }
+}
+/* Pause (offline only): clear of Leave, dice and chat. */
+.hud-pause {
+  position: absolute;
+  top: calc(118px + var(--safe-top));
+  right: calc(14px + var(--safe-right));
+  background: var(--panel);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+@media (max-width: 760px) {
+  .hud-pause {
+    top: auto;
+    bottom: calc(72px + var(--safe-bottom));
+    right: calc(12px + var(--safe-right));
+  }
+}
+@media (max-height: 500px) and (max-width: 900px) {
+  .hud-pause { top: calc(112px + var(--safe-top)); bottom: auto; }
+}
+/* Spectator count in game: compact 👁 n pill under the banner. */
+.spectator-banner { padding: 5px 12px; font-size: 12.5px; }
+/* Offline sheet: mode tabs, resume card, pass-and-play seat rows. */
+.offline-mode-tabs { display: flex; gap: 8px; margin: 10px 0 14px; }
+.offline-mode-tabs .lb-tab { flex: 1; min-height: 44px; }
+.resume-card {
+  border: 1px solid var(--border); border-radius: 14px;
+  padding: 12px 14px; margin: 10px 0;
+  background: rgba(217, 164, 65, 0.1);
+}
+.pass-seats { display: flex; flex-direction: column; gap: 9px; margin: 10px 0; }
+.pass-seat-row {
+  display: grid; grid-template-columns: 28px 64px minmax(104px, 1fr) minmax(104px, 1.2fr);
+  align-items: center; gap: 8px; font-size: 14px; font-weight: 600;
+}
+.pass-seat-row select {
+  background: rgba(0,0,0,.35); color: var(--ivory);
+  border: 1px solid var(--border); border-radius: 8px;
+  padding: 8px; font-size: 14px; min-height: 44px; min-width: 0;
+}
+.pass-seat-row .text-input { min-height: 44px; min-width: 0; }
+.pass-seat-row input:disabled { opacity: .35; }
+@media (max-width: 480px) {
+  .pass-seat-row { grid-template-columns: 26px 52px 1fr; }
+  .pass-seat-row .text-input { grid-column: 2 / -1; }
+  html[lang="ur"] .pass-seat-row { line-height: 1.7; }
+}
+/* SW update prompt + offline fallback button in reconnect banner. */
+.update-banner {
+  position: fixed; z-index: 95; left: 50%; transform: translateX(-50%);
+  bottom: calc(54px + var(--safe-bottom));
+  display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+  justify-content: center; max-width: calc(100vw - 24px);
+  background: var(--panel-solid); border: 1px solid var(--gold);
+  color: var(--ivory); border-radius: 999px; padding: 8px 14px;
+  box-shadow: var(--shadow); font-size: 14px;
+}
+.reconnect-banner { pointer-events: none; }
+.reconnect-banner button { pointer-events: auto; }
+
+@media (max-width: 760px) {
+  /* Reconnect/offline offer sits above the dice zone, never on ROLL. */
+  .reconnect-banner { bottom: calc(138px + var(--safe-bottom)); }
+  .update-banner { bottom: calc(54px + var(--safe-bottom)); }
+}

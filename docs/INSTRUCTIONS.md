@@ -179,14 +179,14 @@ Mobile · Performance · Process/Loop · Deferred/Cancelled
   any Ludo game, everything under menus; categorize strategically
   as per human psychology. Scrolling feels laggy, not smooth — work
   most on this. Incorporate into the milestones.
-- **Status:** in progress — built in v2.3.0 (Milestone 3):
+- **Status:** done/live in v2.3.0 (Milestone 3), round-5 checked:
   Play/Social/Compete/Me bottom nav (phone) / side rail (PC), one
   primary Play action, 4 primary choices, Create/vs-Computer
   sheets, everything ≤2 taps (`docs/MENU-MAP.md`); smoothness:
   board render modes (paused while lobby scrolls), phone blur
   capped, DPR caps, content-visibility, FPS meter in Settings.
-  Not done/live until pushed + browser play-test + Saud's phone
-  check (loop rule #11).
+  Live; real-phone scroll/FPS feel remains Saud's A16 check
+  (loop rule #11).
 - **Where:** `index.html` nav/panels, `js/ui.js` menu,
   `js/board3d.js` render modes, `css/style.css`, MENU-MAP.md.
 
@@ -271,6 +271,25 @@ Mobile · Performance · Process/Loop · Deferred/Cancelled
   font fallback offline); Nastaliq font-family + tall
   line-height in `css/style.css`; CSP font origins in
   `vercel.json`, guarded by `scripts/validate-deploy.js`.
+
+### 19. All changes in one go, one push, then fix problems
+- **Date:** 12 Dec 2026, 17:16 PKT · **Category:** Process/Loop
+- **His words:** *"Create all the changes in one go... And then fix
+  the problem. But try to keep less issues"*
+- **Status:** in progress — applied to Milestone 4 + play-test
+  round-5 fixes as a single v2.4.0 batch (offline completeness:
+  vs-computer option parity incl. timer-off, pass-and-play 2–4
+  humans with bot fill, pause/resume autosave, separated local
+  stats, PWA update prompt, graceful offline offer; round-5:
+  ROLL-label clipping, highlight emissive 0.12, in-game 👁 count,
+  FPS meter bottom-left, bot green dot, desktop primary-action
+  check). Thoroughly tested before the one push (new offline suite
+  179 checks, full `test:all` green); fixes after push per #11.
+  Standing working style from now: batch a milestone's changes,
+  push once, then fix — with issues kept minimal by testing first.
+- **Where:** `js/core/offline.js`,
+  `js/transport/local-transport.js`, `tests/offline.test.js`,
+  CHANGELOG 2.4.0, ROADMAP Milestone 4.
 
 ## Deferred / cancelled (explicit)
 

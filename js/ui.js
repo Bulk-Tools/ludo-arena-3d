@@ -95,7 +95,8 @@
     if (options.piecesPerPlayer && options.piecesPerPlayer !== 4) {
       parts.push(t('piecesSummary', { n: options.piecesPerPlayer }));
     }
-    if (options.turnSeconds && options.turnSeconds !== 30) {
+    if (options.turnSeconds === 0) parts.push(t('timerOff'));
+    else if (options.turnSeconds && options.turnSeconds !== 30) {
       parts.push(t('turnsSummary', { n: options.turnSeconds }));
     }
     if (options.botDifficulty && options.botDifficulty !== 'normal') {
@@ -120,7 +121,7 @@
    *   online       fresh heartbeat (or me, or local game)
    *   away         heartbeat 15-60s old
    *   reconnecting seat taken over by a bot / heartbeat >60s / gone
-   *   bot          a real bot seat (no dot; the Bot tag says it)
+   *   bot seats    green online dot beside the BOT pill (round 5)
    *   empty        no seat
    * Pure + exported for tests. Presence is display-only: it never
    * authorises anything (server decides turns/takeover).
@@ -128,7 +129,7 @@
   function seatConnectionState(seatData, presence, nowMs, myUid) {
     if (!seatData) return 'empty';
     var uid = seatData.uid || '';
-    if (uid.indexOf('bot-') === 0) return 'bot';
+    if (uid.indexOf('bot-') === 0) return 'online'; // real bot: always here
     if (myUid && uid === myUid) return 'online';
     if (!presence) return 'online'; // local game: no presence map
     var entry = presence[uid];
@@ -141,7 +142,7 @@
   }
   function connectionDot(seatData, presence, nowMs, myUid) {
     var state = seatConnectionState(seatData, presence, nowMs, myUid);
-    if (state === 'bot' || state === 'empty') return null;
+    if (state === 'empty') return null;
     var label = state === 'online' ? t('online')
       : state === 'away' ? t('connAway') : t('connReconnecting');
     return el('span', {
@@ -664,7 +665,8 @@
     clear(wrap);
     (room.seats || []).forEach(function (seatData, seat) {
       var isTurn = playing && turn === seat;
-      var isMe = !!seatData && uiState.myUid && seatData.uid === uiState.myUid;
+      var isMe = !!seatData && ((uiState.myUid && seatData.uid === uiState.myUid) ||
+        uiState.mySeat === seat);
       var done = finishedCount(room, seat);
 
       var totalPieces = room.options && room.options.piecesPerPlayer
@@ -733,13 +735,15 @@
     var specBanner = $('#spectator-banner');
     if (specBanner) {
       var specN = room.spectatorCount || 0;
-      // Spectator count visible to players too, not only spectators.
-      specBanner.hidden = !role.spectator && specN === 0;
+      // Round 5: spectator count always visible IN GAME for players
+      // too (👁 n, including 0), not only in the lobby/waiting room.
+      specBanner.hidden = false;
+      specBanner.setAttribute('aria-label', t('spectatorsCount', { n: specN }));
       var specText = $('#spectator-banner-text');
       if (specText) {
         specText.textContent = role.spectator
-          ? t('spectating') + (specN > 1 ? ' — ' + t('spectatorsCount', { n: specN }) : '')
-          : t('spectatorsCount', { n: specN });
+          ? t('spectating') + ' · 👁 ' + specN
+          : '👁 ' + specN;
       }
     }
 
@@ -755,6 +759,13 @@
     if (leaveBtn) {
       leaveBtn.onclick = function () {
         if (handlers.onLeave) handlers.onLeave();
+      };
+    }
+    var pauseBtn = $('#btn-pause-hud');
+    if (pauseBtn) {
+      pauseBtn.hidden = !uiState.canPause;
+      pauseBtn.onclick = function () {
+        if (handlers.onPause) handlers.onPause();
       };
     }
   }

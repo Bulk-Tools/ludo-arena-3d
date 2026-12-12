@@ -647,7 +647,7 @@ function makeWorld() {
   }
 
   // Item 5: constant highlight, no off phase.
-  check(boardJs.includes('emissiveIntensity = active ? 0.45 : 0') &&
+  check(boardJs.includes('emissiveIntensity = active ? 0.12 : 0') &&
     boardJs.includes('depthTest: false') &&
     boardJs.includes('0xffffff') && boardJs.includes('0x63e6ff') &&
     !boardJs.includes('ring.material.opacity'),
@@ -685,7 +685,7 @@ function makeWorld() {
       path.join(__dirname, '..', 'vercel.json'), 'utf8');
 
     // 1: visible version, one synced constant (footer + Settings).
-    check(pkg.version === '2.3.0' &&
+    check(pkg.version === '2.4.0' &&
       require('../js/core/version.js') === pkg.version &&
       versionJs.includes("return '" + pkg.version + "';") &&
       html.includes('id="app-version"') && html.includes('>v' + pkg.version + '<') &&
@@ -845,8 +845,8 @@ function makeWorld() {
         .every((w) => urText.includes(w)),
       'V9: Urdu uses پاسا/گوٹی/باری/کاٹنا/گھر/جیت/کمرہ/کھلاڑی only');
     check(Object.keys(I3.STRINGS).every((code) =>
-      Object.keys(I3.STRINGS[code]).length === 335),
-      'V9: 335 keys in all 9 languages (M3 + ChatGPT cycle 1)');
+      Object.keys(I3.STRINGS[code]).length === 359),
+      'V9: 359 keys in all 9 languages (M3 + cycle 1 + M4 offline)');
   }
 
   // ---- Milestone 3: menu-first UX + smoothness (v2.3.0) ----
@@ -910,7 +910,7 @@ function makeWorld() {
     // Round-4 minor fixes.
     check(communityJs.includes('refreshOpenModal') &&
       communityJs.includes('modalReopen') &&
-      (boardJs.match(/emissiveIntensity = active \? 0\.45/g) || []).length === 2 &&
+      (boardJs.match(/emissiveIntensity = active \? 0\.12/g) || []).length === 2 &&
       !boardJs.includes('emissiveIntensity = active ? 0.9') &&
       css.includes('line-height: 2.0') && css.includes('line-height: 1.95'),
       'M3: settings modal live-language, softer highlight, Nastaliq air');
@@ -1045,7 +1045,7 @@ function makeWorld() {
     const conn = global.window.UI.seatConnectionState;
     const now = 1000000;
     check(conn(null, {}, now, 'me') === 'empty' &&
-      conn({ uid: 'bot-1-X', bot: true }, {}, now, 'me') === 'bot' &&
+      conn({ uid: 'bot-1-X', bot: true }, {}, now, 'me') === 'online' &&
       conn({ uid: 'me' }, {}, now, 'me') === 'online' &&
       conn({ uid: 'a' }, null, now, 'me') === 'online' &&
       conn({ uid: 'a' }, { a: { ts: now - 5000 } }, now, 'me') === 'online' &&

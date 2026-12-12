@@ -186,9 +186,9 @@ server enforces the real deadline.
 
 ```bash
 npm start          # python3 -m http.server 8765
-# open http://127.0.0.1:8765 — vs-computer works fully offline.
+# open http://127.0.0.1:8765 — vs-computer + pass-and-play work fully offline.
 # Online play needs the deployed /api functions + Firebase config.
-npm test           # rules + bot games + local flow + cheating + features + stabilisation + fuzz
+npm test           # rules + bot games + local flow + cheating + features + offline + stabilisation + fuzz
 npm run test:unit  # rules + bot games + local flow + fuzz/property
 npm run test:security # api cheating + features + stabilisation
 npm run validate   # deployment config validation (rules/rewrites/secrets scan)

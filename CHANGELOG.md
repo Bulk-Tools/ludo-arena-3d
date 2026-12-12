@@ -4,6 +4,68 @@ All notable changes to Ludo Arena 3D are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.4.0] - 2026-12-12
+
+Milestone 4 — offline completeness + play-test round-5 fixes, in ONE
+batch per Saud's order (register #19): all changes together, one push,
+then fix problems; keep issues minimal. Built and tested locally; not
+live until pushed and browser play-tested. Security model unchanged:
+online stays server-authoritative, intents only, no new client
+writes, CSP untouched. Offline modes make zero /api/network calls
+(test-asserted).
+
+### Added (offline completeness)
+- Vs-computer option parity with online rooms: pieces 2/3/4, capture
+  bonus, roll-6 bonus, exact/bounce finish, bot difficulty
+  easy/normal/hard, turn timer 15/30/60 or OFF (offline-only; the
+  server still rejects timer-off online rooms).
+- Pass-and-play: 2–4 humans on one device (name + colour per seat),
+  optional bot fill / empty seats, on the shared core/transport
+  contract — one local session per human seat behind a proxy whose
+  current seat follows the turn; no duplicated rules.
+- Pause/resume: offline games autosave to this device; Pause button
+  in game; Resume/Discard card in Play → Offline; resume after reload
+  preserves pieces/turn/dice exactly and shifts timestamps so a
+  paused game never instantly times out. Finished/left games clear
+  the save.
+- Local profiles/stats persistence, clearly separated from online
+  ranked stats: per-mode (vs/pass) and per-local-player played/won/
+  captures on this device only; never enters the online leaderboard.
+- PWA: service-worker update prompt (Refresh now) instead of silent
+  shell swap; offline shell includes the offline core; navigation
+  fallback offline; /api still never cached.
+- Graceful online→offline fallback: connection-loss banner offers
+  "Play offline" and online actions open the Offline sheet with an
+  explanation — never silently switches mode.
+- Menu: Play → Play Offline sheet with vs Computer / Pass and Play
+  tabs (choice in ≤2 taps, still 4 primary Play choices); 24 new
+  i18n keys × 9 languages = 359 each, Urdu natural + Nastaliq.
+
+### Fixed (play-test round 5)
+- ROLL label clipped by viewport bottom: dice button raised with
+  safe-area clearance at all sizes, label line box cannot clip
+  (Nastaliq included).
+- Highlighted pawn still bleached pale pink: emissive 0.45 → 0.12,
+  ring-led white/cyan double ring unchanged; pawn colour saturated.
+- Spectator count visible IN GAME for players (👁 n, including 0),
+  not only lobby/waiting room.
+- FPS meter moved bottom-left, small, pointer-events none — never
+  covers Leave/controls.
+- Bot seats show the green connection dot beside the BOT pill;
+  empty seats show none. (Bot-takeover human seats still show
+  reconnecting.)
+- Desktop Play: Quick Match remains the one dominant primary action;
+  live rooms/featured beside the start panel documented in
+  docs/MENU-MAP.md (no change needed).
+
+### Tests
+- New `tests/offline.test.js` (179 checks): options parity matrix,
+  setup validation, transport contract, vs/pass games, empty-seat
+  skipping, bot driving, pause/save/resume, timer-off idle, full
+  offline game to a winner + rematch, zero fetch calls, stats
+  separation, PWA/update flow, menu/i18n, round-5 regressions.
+  Wired into `npm test` + `test:unit`; validate script guards it.
+
 ## [2.3.0] - 2026-12-12
 
 Milestone 3 — menu-first UX + smoothness + 3D/mobile quality

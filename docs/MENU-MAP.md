@@ -1,4 +1,4 @@
-# Menu map — Milestone 3 (v2.3.0)
+# Menu map — Milestone 3 (v2.3.0) + Milestone 4 offline (v2.4.0)
 
 Saud's order (12 Dec 14:31/14:33 PKT, register #14/#16): no more
 "garbaging everything on the screen" — a realistic main menu like
@@ -12,7 +12,7 @@ Four categories, one panel visible at a time, every feature ≤2 taps:
 
 | Menu | Contents (≤2 taps) |
 |---|---|
-| **Play** (کھیلیں) | Quick Match (the one primary action), Create Room → sheet (room name, game options, create), Play vs Computer → sheet (colour, bot level, pieces, start), Rejoin a game, Live rooms (Join / Watch spectate), your name |
+| **Play** (کھیلیں) | Quick Match (the one primary action), Create Room → sheet (room name, game options, create), Play Offline → sheet (vs Computer tab: colour + full options + start; Pass and Play tab: seat names/types + options + start; Resume saved game when present), Rejoin a game, Live rooms (Join / Watch spectate), your name |
 | **Social** (دوست) | Friends (list, add by code, invites, DMs, block), Lobby chat |
 | **Compete** (مقابلہ) | Leaderboard (all-time / weekly / rating), local Stats |
 | **Me** (میں) | Profile (avatar, flag, level/XP, rating, achievements, streak, friend code), Settings, How to Play, Privacy, Fair Play |
@@ -22,7 +22,14 @@ How to Play, fullscreen, Settings, name. The main nav is lobby-only:
 in a room/game it hides so board + dice + chat pill stay primary.
 
 Play screen primary choices: 4 (Quick Match, Create Room,
-vs Computer, Rejoin) — asserted ≤5 by `tests/features.test.js` (M3).
+Play Offline, Rejoin) — asserted ≤5 by tests. Offline mode choice
+(vs Computer / Pass and Play) is the 2nd tap inside the sheet.
+
+Desktop Play (round-5 check): Quick Match is the one dominant
+primary action (large gold button, first in the start panel);
+Create/Offline/Rejoin are ghost choices under it. Live rooms /
+featured games sit beside the start panel as a secondary column —
+they do not compete with the primary action, so no change was made.
 
 ## Reachability checklist (no feature lost vs v2.2.2)
 
@@ -31,8 +38,12 @@ element id exists inside its mapped `data-menu-panel`:
 
 - Play: `btn-quick`, `btn-open-create`→`create-sheet`
   (`room-name-input`, `btn-create`, `room-options`), `btn-open-vs`→
-  `vs-sheet` (`color-picker`, `vs-bot-level`, `vs-pieces`,
-  `btn-vs-computer`), `btn-rejoin-open`, `rooms-list`, `rooms-count`,
+  `vs-sheet` (Offline: `btn-mode-vs`/`btn-mode-pass`,
+  `vs-mode-panel` with `color-picker`, full vs options,
+  `btn-vs-computer`; `pass-mode-panel` with `pass-type-0..3`,
+  `pass-name-0..3`, full pass options, `btn-pass-play`;
+  `resume-card`/`btn-resume-offline`/`btn-discard-save`),
+  `btn-rejoin-open`, `rooms-list`, `rooms-count`,
   `lobby-name-input`, `online-note`
 - Social: `friends-list`, `friend-code-input`, `btn-add-friend`,
   `lobby-chat-lines`, `lobby-chat-input`, `btn-lobby-chat-send`
@@ -41,8 +52,9 @@ element id exists inside its mapped `data-menu-panel`:
   privacy/fairplay — same modals as the top bar / footer)
 - Footer (all menus): `app-version`, `btn-privacy`, `btn-fairplay`
 
-Pass-and-play joins Play in Milestone 4; tournaments/clubs stay
-Phase 2. Nothing was removed to make room for the menu.
+Pass-and-play joined Play in Milestone 4 (v2.4.0, inside the Offline
+sheet); tournaments/clubs stay Phase 2. Nothing was removed to make
+room for the menu.
 
 ## Smoothness budget (60fps, Galaxy A16 class)
 

@@ -120,7 +120,7 @@ fix-pack defect fixes; no new dependencies, no build system;
 version 2.2.0. (Push + live/browser play-test by parent per loop
 rule before this is claimed live.)
 
-## Milestone 3 — Menu-first UX + 3D/mobile quality + smoothness `[x]` (v2.3.0, built; push + browser play-test pending per loop rule)
+## Milestone 3 — Menu-first UX + 3D/mobile quality + smoothness `[x]` (v2.3.0 live; round-5 play-test done)
 
 From Saud's live play feedback 12 Dec 14:31 + 14:33 (register
 #14/#16): *"instead of garbaging everything on the screen"* — a
@@ -164,17 +164,43 @@ sheets, board render modes full/lobby(~30fps, paused on scroll)/
 covered(~15fps), phone blur capped 4px, DPR auto 1.5/1.75,
 content-visibility lists, transform/opacity-only pulses.
 
-## Milestone 4 — Offline mode completeness `[ ]`
+## Milestone 4 — Offline mode completeness `[x]` (v2.4.0, built; one push + browser play-test pending per loop rule)
 
-Vs-computer parity with online options (pieces, bonuses, finish
-rule, bot difficulty), local profiles/stats persistence, offline
-rematch and pause/resume, installable PWA verified (SW update flow,
-offline shell versioning), graceful online→offline fallback
-messaging. Pass-and-play on the transport contract (game-coordinator
-extraction revisited here — third session type is the natural seam).
+Saud's one-go order (register #19): M4 complete + round-5 fixes in a
+single batch/push, issues kept minimal.
+
+- [x] Vs-computer parity with online options: pieces 2/3/4, capture
+  bonus, roll-6 bonus, exact/bounce finish, bot difficulty
+  easy/normal/hard, turn timer 15/30/60 or off (offline-only;
+  server still rejects timer-off online).
+- [x] Pass-and-play local multiplayer: 2–4 humans same device
+  (name + colour per seat), optional bot fill / empty seats, on the
+  shared core/transport contract (`js/core/offline.js` setup/save/
+  stats + multi-human proxy in `js/transport/local-transport.js`;
+  no duplicated rules).
+- [x] Local profiles/stats persistence, separated from online ranked
+  stats (per-mode + per-local-player; never leaderboard entries).
+- [x] Offline rematch; pause/resume (autosave on device, Pause in
+  game, Resume/Discard in Play → Offline, resume after reload with
+  timestamps shifted so no instant timeout).
+- [x] PWA verified by tests: SW update prompt/refresh flow, offline
+  shell versioning (cache tracks version, shell covers every script
+  incl. offline core), full offline game to a winner in tests,
+  ZERO /api/network calls in offline mode (fetch trap + static scan).
+- [x] Graceful online→offline fallback messaging (banner offer +
+  Offline sheet on online action; never silently switches mode).
+- [x] Menu integration: Play → Play Offline → vs Computer / Pass and
+  Play (≤2 taps to the choice, 4 primary Play choices), i18n ×9
+  (359 keys, Urdu natural Nastaliq), empty states preserved.
+- [x] Round-5 fixes: ROLL label safe-area clipping, highlight
+  emissive 0.12 ring-led, in-game 👁 spectator count for players,
+  FPS meter bottom-left pointer-events-none, bot green dot,
+  desktop primary-action dominance documented (MENU-MAP).
 
 Acceptance: full offline game playable with network disabled after
-first load; options parity tested; no `/api` calls in offline mode.
+first load (test-proven logic; real-device/browser proof after push);
+options parity tested; no `/api` calls in offline mode (asserted);
+`npm run test:all` green incl. new offline suite (179 checks).
 
 ## Milestone 5 — Online reliability `[ ]`
 

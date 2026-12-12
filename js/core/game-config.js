@@ -9,7 +9,7 @@
  *
  * Options contract (see docs/CONTRACTS.md):
  *   piecesPerPlayer: 2 | 3 | 4        (default 4)
- *   turnSeconds:     15 | 30 | 60     (default 30)
+ *   turnSeconds:     15 | 30 | 60     (default 30; offline also 0=off)
  *   captureBonus:    boolean          (default true)
  *   sixBonus:        boolean          (default true; three-sixes
  *                                      forfeit applies only when on)
@@ -43,6 +43,7 @@
 
   var PIECES_CHOICES = [2, 3, 4];
   var TURN_SECONDS_CHOICES = [15, 30, 60];
+  var OFFLINE_TURN_SECONDS_CHOICES = [0, 15, 30, 60];
   var BOT_DIFFICULTIES = ['easy', 'normal', 'hard'];
   var BOOLEAN_OPTION_KEYS = ['captureBonus', 'sixBonus', 'exactFinish', 'private'];
 
@@ -95,7 +96,7 @@
     if (PIECES_CHOICES.indexOf(raw.piecesPerPlayer) !== -1) {
       out.piecesPerPlayer = raw.piecesPerPlayer;
     }
-    if (TURN_SECONDS_CHOICES.indexOf(raw.turnSeconds) !== -1) {
+    if (OFFLINE_TURN_SECONDS_CHOICES.indexOf(raw.turnSeconds) !== -1) {
       out.turnSeconds = raw.turnSeconds;
     }
     for (var b = 0; b < BOOLEAN_OPTION_KEYS.length; b++) {
@@ -106,6 +107,30 @@
       out.botDifficulty = raw.botDifficulty;
     }
     return out;
+  }
+
+  /*
+   * Strict offline options: identical to online cleanOptions except
+   * turnSeconds may be 0 (timer off, device-local only) and private is
+   * forced false. Online cleanOptions still rejects 0, so a client can
+   * never create a no-timer online room through the server path.
+   */
+  function cleanOfflineOptions(value) {
+    if (value === undefined || value === null) {
+      var defaults = Object.assign({}, DEFAULT_OPTIONS);
+      defaults.turnSeconds = 0;
+      defaults.private = false;
+      return defaults;
+    }
+    if (!isObj(value)) return null;
+    var copy = Object.assign({}, value);
+    var timerOff = copy.turnSeconds === 0;
+    if (timerOff) copy.turnSeconds = 30;
+    var cleaned = cleanOptions(copy);
+    if (!cleaned) return null;
+    if (timerOff) cleaned.turnSeconds = 0;
+    cleaned.private = false;
+    return cleaned;
   }
 
   /*
@@ -137,9 +162,11 @@
     DEFAULT_OPTIONS: DEFAULT_OPTIONS,
     PIECES_CHOICES: PIECES_CHOICES,
     TURN_SECONDS_CHOICES: TURN_SECONDS_CHOICES,
+    OFFLINE_TURN_SECONDS_CHOICES: OFFLINE_TURN_SECONDS_CHOICES,
     BOT_DIFFICULTIES: BOT_DIFFICULTIES,
     BOOLEAN_OPTION_KEYS: BOOLEAN_OPTION_KEYS,
     cleanOptions: cleanOptions,
+    cleanOfflineOptions: cleanOfflineOptions,
     normalizeOptions: normalizeOptions,
     normalizeStoredOptions: normalizeStoredOptions,
     PRESETS: PRESETS,

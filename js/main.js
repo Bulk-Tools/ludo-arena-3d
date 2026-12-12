@@ -30,6 +30,12 @@ function storageGet(key) {
 function storageSet(key, value) {
   try { window.localStorage.setItem(key, value); } catch (e) { /* private mode */ }
 }
+function storageRemove(key) {
+  try { window.localStorage.removeItem(key); } catch (e) { /* private mode */ }
+}
+const OFFLINE_SAVE_KEY = 'ludoOfflineSaveV1';
+let currentOfflineSetup = null;
+let pausingOffline = false;
 
 // Local-mode identity only. Online, identity is the Firebase anonymous
 // auth uid (session.uid, resolved async) — see activeUid().
@@ -454,11 +460,13 @@ function legalMovesNow() {
 
 function turnMsForRoom(room) {
   const secs = room && room.options && room.options.turnSeconds;
+  if (secs === 0) return 0; // offline timer off
   return [15, 30, 60].indexOf(secs) !== -1 ? secs * 1000 : TURN_MS;
 }
 
 function turnDeadlineMs(room) {
   if (!room || room.status !== 'playing' || !room.state) return null;
+  if (!turnMsForRoom(room)) return null; // timer off: no deadline
   let base = (room.state.dice && room.state.dice.ts) ||
     (room.state.lastMove && room.state.lastMove.ts) ||
     room.startedAt || room.createdAt;
@@ -544,7 +552,9 @@ function computeTurn() {
     turnMs: turnMsForRoom(room),
     nowMs: Date.now(),
     presence: presenceMapNow(),
-    myUid: activeUid()
+    myUid: activeUid(),
+    mySeat: seat,
+    canPause: activeKind === 'local' && playing
   };
 }
 
@@ -552,7 +562,8 @@ function renderHudState() {
   if (!currentRoom) return;
   UI.renderHud(currentRoom, currentRole, computeTurn(), {
     onRoll: () => { doRoll(); },
-    onLeave: () => { leaveGame(); }
+    onLeave: () => { leaveGame(); },
+    onPause: () => { pauseOfflineGame(); }
   });
 }
 
@@ -592,28 +603,50 @@ function updateTurnUi() {
 /* ---------------- winner ---------------- */
 
 function recordLocalStats(room, winner) {
+  // Offline only: device-local stats, never online profile/leaderboard.
+  if (activeKind !== 'local' || !currentOfflineSetup) return;
   const key = room.id + ':' + winner + ':' + (room.state.moveSeq || 0);
-  if (localStatsRecordedKey === key || mySeat() == null) return;
+  if (localStatsRecordedKey === key) return;
   localStatsRecordedKey = key;
-  let stats = { played: 0, won: 0, captures: 0 };
-  try { stats = JSON.parse(storageGet('ludoLocalStats') || 'null') || stats; } catch (e) { /* fresh */ }
-  stats.played += 1;
-  if (winner === mySeat()) stats.won += 1;
-  if (room.state.stats && room.state.stats.captures) {
-    stats.captures += room.state.stats.captures[mySeat()] || 0;
-  }
-  storageSet('ludoLocalStats', JSON.stringify(stats));
+  const Offline = window.LudoOffline;
+  let raw = null;
+  try { raw = JSON.parse(storageGet('ludoLocalStats') || 'null'); } catch (e) { /* fresh */ }
+  const ownerSeat = localSession && typeof localSession.ownerSeat === 'number'
+    ? localSession.ownerSeat : mySeat();
+  const stats = Offline
+    ? Offline.recordResult(raw, currentOfflineSetup, room, ownerSeat)
+    : raw;
+  if (stats) storageSet('ludoLocalStats', JSON.stringify(stats));
+  storageRemove(OFFLINE_SAVE_KEY);
   renderLocalStats();
+  renderResumeCard();
 }
 function renderLocalStats() {
   const host = document.getElementById('local-stats');
   if (!host) return;
-  let stats = null;
-  try { stats = JSON.parse(storageGet('ludoLocalStats') || 'null'); } catch (e) { /* none */ }
-  host.textContent = stats
-    ? t('localStatsLine', { played: stats.played, won: stats.won }) +
-      ' · ' + stats.captures + ' ' + t('captures')
-    : t('noStatsYet');
+  const Offline = window.LudoOffline;
+  let raw = null;
+  try { raw = JSON.parse(storageGet('ludoLocalStats') || 'null'); } catch (e) { /* none */ }
+  const stats = Offline ? Offline.normalizeStats(raw) : raw;
+  if (!stats || !stats.played) {
+    host.textContent = t('noStatsYet');
+    return;
+  }
+  const lines = [
+    t('offlineStatsLine', {
+      played: stats.played, won: stats.won,
+      passPlayed: stats.byMode.pass.played
+    }) + ' · ' + stats.captures + ' ' + t('captures'),
+    t('localOnlyStats')
+  ];
+  const profiles = Object.keys(stats.profiles || {});
+  if (profiles.length) {
+    lines.push(t('localProfiles') + ': ' + profiles.map((name) => {
+      const pr = stats.profiles[name];
+      return name + ' ' + pr.won + '/' + pr.played;
+    }).join(' · '));
+  }
+  host.textContent = lines.join(' — ');
 }
 
 function maybeShowWinner() {
@@ -838,6 +871,12 @@ function handleRoom(room, role, kind) {
     (activeSession && typeof activeSession.role === 'function' ? activeSession.role() : null) ||
     { seat: null, spectator: true, host: false };
   if (kind === 'online') setUrlRoom(room.id);
+  if (kind === 'local' && localSession &&
+      typeof localSession.exportSave === 'function' &&
+      room.status !== 'finished') {
+    const save = localSession.exportSave();
+    if (save) storageSet(OFFLINE_SAVE_KEY, JSON.stringify(save));
+  }
 
   if (window.Community) {
     window.Community.renderRoomChat(room, currentRole);
@@ -937,6 +976,10 @@ async function leaveGame() {
   leaving = true;
   const session = activeSession;
   const kind = activeKind;
+  if (kind === 'local' && !pausingOffline) {
+    storageRemove(OFFLINE_SAVE_KEY);
+    currentOfflineSetup = null;
+  }
   activeSession = null;
   activeKind = null;
   localStarting = false;
@@ -946,6 +989,25 @@ async function leaveGame() {
   } catch (e) { /* leaving locally regardless */ }
   if (kind === 'local') destroyLocalSession();
   leaving = false;
+  renderResumeCard();
+}
+
+function pauseOfflineGame() {
+  if (activeKind !== 'local' || !localSession ||
+      typeof localSession.pause !== 'function') return;
+  const save = localSession.pause();
+  if (save) storageSet(OFFLINE_SAVE_KEY, JSON.stringify(save));
+  pausingOffline = true;
+  const session = activeSession;
+  activeSession = null;
+  activeKind = null;
+  localStarting = false;
+  destroyLocalSession();
+  resetToLobby();
+  pausingOffline = false;
+  renderResumeCard();
+  UI.toast(t('pausedSaved'), 'success');
+  void session;
 }
 
 function destroyLocalSession() {
@@ -1050,7 +1112,9 @@ const lobbyRoomHandlers = {
 const BUSY_BUTTONS = [
   ['btn-quick', t('findingGame')],
   ['btn-create', t('creating')],
-  ['btn-vs-computer', t('starting')]
+  ['btn-vs-computer', t('starting')],
+  ['btn-pass-play', t('starting')],
+  ['btn-resume-offline', t('starting')]
 ];
 
 function setLobbyBusy(busy) {
@@ -1068,7 +1132,7 @@ function setLobbyBusy(busy) {
       delete btn.dataset.label;
       btn.removeAttribute('aria-busy');
       // Online buttons stay disabled when online play is unavailable.
-      btn.disabled = id !== 'btn-vs-computer' && !onlineAvailable;
+      btn.disabled = ['btn-vs-computer', 'btn-pass-play', 'btn-resume-offline'].indexOf(id) === -1 && !onlineAvailable;
     }
   });
 }
@@ -1085,9 +1149,20 @@ async function withBusy(fn) {
   }
 }
 
+function openOfflineSheet() {
+  if (UI.setMenu) UI.setMenu('play');
+  const sheet = document.getElementById('vs-sheet');
+  const createSheet = document.getElementById('create-sheet');
+  if (createSheet) createSheet.hidden = true;
+  if (sheet) sheet.hidden = false;
+  const btn = document.getElementById('btn-open-vs');
+  if (btn) btn.setAttribute('aria-expanded', 'true');
+  renderResumeCard();
+}
 function requireOnline() {
   if (onlineAvailable && onlineSession) return true;
-  UI.toast(t('onlineSetupNote'));
+  UI.toast(t('connectionLostOffline'));
+  openOfflineSheet();
   return false;
 }
 
@@ -1173,89 +1248,148 @@ function joinOnlineRoom(roomId, spectate) {
   );
 }
 
-async function playVsComputer() {
-  if (!ensureName(playVsComputer)) return;
+/* ---------------- offline: vs computer + pass-and-play ---------------- */
+
+function readOfflineOptions(prefix) {
+  const val = (id) => {
+    const node = document.getElementById(prefix + id);
+    return node ? node.value : null;
+  };
+  const checked = (id) => {
+    const node = document.getElementById(prefix + id);
+    return node ? !!node.checked : true;
+  };
+  return {
+    piecesPerPlayer: parseInt(val('-pieces') || '4', 10),
+    turnSeconds: parseInt(val('-turn') || '0', 10),
+    botDifficulty: val('-bot-level') || 'normal',
+    captureBonus: checked('-capture'),
+    sixBonus: checked('-six'),
+    exactFinish: checked('-exact'),
+    private: false
+  };
+}
+
+function buildVsSetup() {
+  const seats = [0, 1, 2, 3].map((seat) => seat === selectedSeat
+    ? { type: 'human', name: myName }
+    : { type: 'bot', name: t('computerName') });
+  return { mode: 'computer', seats, options: readOfflineOptions('vs') };
+}
+
+function buildPassSetup() {
+  const seats = [0, 1, 2, 3].map((seat) => {
+    const typeNode = document.getElementById('pass-type-' + seat);
+    const nameNode = document.getElementById('pass-name-' + seat);
+    const type = typeNode ? typeNode.value : 'empty';
+    let name = nameNode ? nameNode.value.trim() : '';
+    if (!name && type === 'human') {
+      name = seat === 0 && isValidName(myName)
+        ? myName : UI.seatName(seat) + ' ' + t('player');
+    }
+    if (!name && type === 'bot') name = t('computerName');
+    return { type, name };
+  });
+  return { mode: 'pass', seats, options: readOfflineOptions('pass') };
+}
+
+function renderResumeCard() {
+  const card = document.getElementById('resume-card');
+  if (!card) return;
+  const Offline = window.LudoOffline;
+  const save = Offline ? Offline.parseSave(storageGet(OFFLINE_SAVE_KEY)) : null;
+  card.hidden = !save;
+  if (!save && storageGet(OFFLINE_SAVE_KEY)) storageRemove(OFFLINE_SAVE_KEY);
+}
+
+async function startOfflineGame(setup, restoredRoom, ownerSeat) {
   if (activeSession) {
     UI.toast(t('leaveCurrentFirst'));
     return;
   }
   if (!window.LocalTransport ||
-      typeof window.LocalTransport.createLocalTransportOn !== 'function') {
+      typeof window.LocalTransport.createOfflineTransport !== 'function' ||
+      !window.LudoOffline) {
     UI.toast(t('vsUnavailable'), 'error');
+    return;
+  }
+  const cleanSetup = window.LudoOffline.normalizeSetup(setup);
+  if (!cleanSetup) {
+    UI.toast(setup && setup.mode === 'pass'
+      ? t('needTwoHumans') : t('offlineStartFailed'), 'error');
     return;
   }
   await withBusy(async () => {
     destroyLocalSession();
     resetRoomTracking();
     localStarting = true;
-    let setupSession = null;
     try {
-      const transport = window.LocalTransport.sharedTree();
-      localSession = window.LocalTransport.createLocalTransportOn(
-        transport, { uid: myUid, name: myName });
+      currentOfflineSetup = cleanSetup;
+      localSession = window.LocalTransport.createOfflineTransport({
+        setup: cleanSetup,
+        restoredRoom: restoredRoom || null,
+        ownerUid: myUid,
+        ownerSeat: typeof ownerSeat === 'number'
+          ? ownerSeat : window.LudoOffline.firstHumanSeat(cleanSetup)
+      });
       activeSession = localSession;
       activeKind = 'local';
       localRoomUnsub = subscribeRoom(localSession, 'local');
-
-      const vsOptions = {
-        piecesPerPlayer: parseInt(
-          (document.getElementById('vs-pieces') || {}).value || '4', 10),
-        botDifficulty: (document.getElementById('vs-bot-level') || {}).value || 'normal'
-      };
-      if (selectedSeat === 0) {
-        await localSession.createRoom(t('vsComputer'), vsOptions);
-      } else {
-        // createRoom always seats the host at Red (0). To honour the colour
-        // picker, a throwaway setup host fills every seat except the chosen
-        // one, we join into the chosen seat, then the setup host leaves —
-        // host migrates to us and Red becomes a bot like the rest.
-        setupSession = window.LocalTransport.createLocalTransportOn(transport, {
-          uid: myUid + '-setup',
-          name: t('computerName')
-        });
-        const roomId = await setupSession.createRoom(t('vsComputer'), vsOptions);
-        for (let seat = 1; seat < 4; seat++) {
-          if (seat !== selectedSeat) await setupSession.addBot(seat);
-        }
-        await localSession.joinRoom(roomId);
-        await setupSession.leaveRoom();
-        try { setupSession.leavePresence(); } catch (e) { /* ignore */ }
-        setupSession.destroy();
-        setupSession = null;
-        // Wait for host migration to land in our snapshot before addBot.
-        for (let i = 0; i < 40; i++) {
-          const roleNow = localSession.role();
-          if (roleNow && roleNow.host) break;
-          await new Promise((resolve) => window.setTimeout(resolve, 50));
-        }
+      await localSession.ready;
+      const roomBefore = localSession.room();
+      if (!roomBefore || roomBefore.status === 'waiting') {
+        await localSession.startGame();
       }
-
-      const role = typeof localSession.role === 'function' ? localSession.role() : null;
-      const humanSeat = role && role.seat != null ? role.seat : selectedSeat;
-      for (let seat = 0; seat < 4; seat++) {
-        if (seat !== humanSeat) await localSession.addBot(seat);
-      }
-      await localSession.startGame();
       localStarting = false;
-      const room = typeof localSession.room === 'function' ? localSession.room() : null;
+      const room = localSession.room();
       if (room) handleRoom(room, localSession.role(), 'local');
-      if (humanSeat !== selectedSeat) {
-        UI.toast(t('playingAs', { color: UI.seatName(humanSeat) }));
-      }
     } catch (e) {
-      if (ErrorManager) ErrorManager.report(e, 'vs-computer-setup');
-      else console.warn('[ludo] vs-computer setup failed', e);
-      if (setupSession) {
-        try { setupSession.destroy(); } catch (err) { /* ignore */ }
-      }
+      if (ErrorManager) ErrorManager.report(e, 'offline-setup');
+      else console.warn('[ludo] offline setup failed', e);
       localStarting = false;
       activeSession = null;
       activeKind = null;
+      currentOfflineSetup = null;
       destroyLocalSession();
       resetToLobby();
-      UI.toast(t('computerStartFailed'), 'error');
+      UI.toast(t('offlineStartFailed'), 'error');
     }
   });
+}
+
+async function playVsComputer() {
+  if (!ensureName(playVsComputer)) return;
+  await startOfflineGame(buildVsSetup(), null, selectedSeat);
+}
+
+async function playPassAndPlay() {
+  const setup = buildPassSetup();
+  const humans = setup.seats.filter((seat) => seat.type === 'human').length;
+  if (humans < 2) {
+    UI.toast(t('needTwoHumans'), 'error');
+    return;
+  }
+  const ownerSeat = setup.seats.findIndex((seat) => seat.type === 'human');
+  await startOfflineGame(setup, null, ownerSeat);
+}
+
+async function resumeOfflineGame() {
+  const Offline = window.LudoOffline;
+  const save = Offline ? Offline.parseSave(storageGet(OFFLINE_SAVE_KEY)) : null;
+  if (!save) {
+    renderResumeCard();
+    return;
+  }
+  const prepared = Offline.prepareRestore(save, Date.now());
+  if (!prepared) {
+    storageRemove(OFFLINE_SAVE_KEY);
+    renderResumeCard();
+    return;
+  }
+  const ownerSeat = prepared.setup.mode === 'computer'
+    ? prepared.setup.seats.findIndex((seat) => seat.type === 'human')
+    : Offline.firstHumanSeat(prepared.setup);
+  await startOfflineGame(prepared.setup, prepared.room, ownerSeat);
 }
 
 /* ---------------- online session boot ---------------- */
@@ -1304,15 +1438,23 @@ function createOnlineSession() {
         connecting: t('connectingNote'),
         reconnecting: t('reconnectingNote'),
         recovering: t('backOnlineResync'),
-        failed: t('onlineFailedVsWorks')
+        failed: t('connectionLostOffline')
       });
       onlineSession.onConnectionState((state) => {
         const pill = document.getElementById('online-pill');
         const label = document.getElementById('online-count');
         const banner = document.getElementById('reconnect-banner');
         if (banner) {
-          banner.hidden = state === 'connected';
-          if (stateText()[state]) banner.textContent = stateText()[state];
+          banner.hidden = state === 'connected' || activeKind === 'local';
+          const bannerText = document.getElementById('reconnect-banner-text');
+          if (bannerText && stateText()[state]) {
+            bannerText.textContent = stateText()[state];
+          }
+          const offlineBtn = document.getElementById('btn-banner-offline');
+          if (offlineBtn) {
+            offlineBtn.hidden = !(window.LudoOffline &&
+              window.LudoOffline.shouldOfferOffline(state, activeKind));
+          }
         }
         if (!pill || !label) return;
         if (state === 'connected') {
@@ -1427,6 +1569,52 @@ function bindUi() {
   }
   const vsBtn = document.getElementById('btn-vs-computer');
   if (vsBtn) vsBtn.addEventListener('click', playVsComputer);
+  const passBtn = document.getElementById('btn-pass-play');
+  if (passBtn) passBtn.addEventListener('click', playPassAndPlay);
+  const resumeBtn = document.getElementById('btn-resume-offline');
+  if (resumeBtn) resumeBtn.addEventListener('click', resumeOfflineGame);
+  const discardBtn = document.getElementById('btn-discard-save');
+  if (discardBtn) discardBtn.addEventListener('click', () => {
+    storageRemove(OFFLINE_SAVE_KEY);
+    renderResumeCard();
+  });
+  const bannerOfflineBtn = document.getElementById('btn-banner-offline');
+  if (bannerOfflineBtn) {
+    bannerOfflineBtn.addEventListener('click', openOfflineSheet);
+  }
+  // Offline mode tabs: vs Computer / Pass and Play (choice in <=2 taps).
+  const modeVs = document.getElementById('btn-mode-vs');
+  const modePass = document.getElementById('btn-mode-pass');
+  const setOfflineMode = (pass) => {
+    const vsPanel = document.getElementById('vs-mode-panel');
+    const passPanel = document.getElementById('pass-mode-panel');
+    if (vsPanel) vsPanel.hidden = pass;
+    if (passPanel) passPanel.hidden = !pass;
+    if (modeVs) {
+      modeVs.classList.toggle('is-active', !pass);
+      modeVs.setAttribute('aria-selected', pass ? 'false' : 'true');
+    }
+    if (modePass) {
+      modePass.classList.toggle('is-active', pass);
+      modePass.setAttribute('aria-selected', pass ? 'true' : 'false');
+    }
+  };
+  if (modeVs) modeVs.addEventListener('click', () => setOfflineMode(false));
+  if (modePass) modePass.addEventListener('click', () => setOfflineMode(true));
+  // Pass-and-play seat rows: name input only for human/bot seats.
+  [0, 1, 2, 3].forEach((seat) => {
+    const typeNode = document.getElementById('pass-type-' + seat);
+    const nameNode = document.getElementById('pass-name-' + seat);
+    if (!typeNode || !nameNode) return;
+    const sync = () => { nameNode.disabled = typeNode.value === 'empty'; };
+    typeNode.addEventListener('change', sync);
+    sync();
+  });
+  const passName0 = document.getElementById('pass-name-0');
+  if (passName0 && isValidName(myName) && !passName0.value) {
+    passName0.value = myName;
+  }
+  renderResumeCard();
 
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && UI.isNameModalVisible()) {
@@ -1571,6 +1759,7 @@ function setLanguage(code) {
   // (play-test B: leaderboard add/report, rooms, featured, profile).
   UI.renderRooms(lobbyRooms, lobbyRoomHandlers);
   renderLocalStats();
+  renderResumeCard();
   UI.renderOnline(undefined); // keeps last count, new language word
   UI.renderNameButton(myName);
   UI.renderSoundButton(muted);
@@ -1667,6 +1856,7 @@ function boot() {
   UI.showScreen('lobby');
   UI.renderRooms([], lobbyRoomHandlers);
   renderLocalStats();
+  renderResumeCard();
   bindUi();
   if (window.Community) applySettings(window.Community.settings());
   createOnlineSession();
@@ -1676,7 +1866,33 @@ function boot() {
   if ('serviceWorker' in navigator &&
       (window.location.protocol === 'https:' ||
        window.location.hostname === 'localhost')) {
-    navigator.serviceWorker.register('sw.js').catch(() => { /* optional */ });
+    let swRefreshing = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (swRefreshing) return;
+      swRefreshing = true;
+      window.location.reload();
+    });
+    navigator.serviceWorker.register('sw.js').then((registration) => {
+      const showUpdate = (worker) => {
+        if (!worker || !navigator.serviceWorker.controller) return;
+        const banner = document.getElementById('update-banner');
+        const refresh = document.getElementById('btn-update-refresh');
+        if (!banner || !refresh) return;
+        banner.hidden = false;
+        refresh.onclick = () => {
+          banner.hidden = true;
+          worker.postMessage({ type: 'SKIP_WAITING' });
+        };
+      };
+      if (registration.waiting) showUpdate(registration.waiting);
+      registration.addEventListener('updatefound', () => {
+        const worker = registration.installing;
+        if (!worker) return;
+        worker.addEventListener('statechange', () => {
+          if (worker.state === 'installed') showUpdate(worker);
+        });
+      });
+    }).catch(() => { /* optional: game still runs without the SW */ });
   }
   hideLoading();
 

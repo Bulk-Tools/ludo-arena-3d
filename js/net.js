@@ -1502,7 +1502,8 @@
       var seat = state.turn;
       var diceValue = state.dice.value;
       var forfeit = sixBonusOn() && diceValue === 6 && state.sixStreak >= 2;
-      var autoPass = !!(room.seats[seat] && !room.seats[seat].bot &&
+      var autoPass = !!(roomOptions().turnSeconds > 0 &&
+        room.seats[seat] && !room.seats[seat].bot &&
         now() > state.dice.ts + roomOptions().turnSeconds * 1000);
       if (!forfeit &&
           rules().legalMoves(clone(state.pieces), seat, diceValue, roomOptions()).length > 0) {
@@ -1665,6 +1666,7 @@
     function checkTurnTimer() {
       if (destroyed || !room || room.status !== "playing" || !room.state) return;
       if (room.state.winner !== null || !iAmSeatedHuman()) return;
+      if (roomOptions().turnSeconds === 0) return; // offline timer off
       var state = room.state;
       var seat = room.seats[state.turn];
       if (!seat || seat.bot) return; // bot driving has its own schedule

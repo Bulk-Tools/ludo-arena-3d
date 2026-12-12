@@ -31,7 +31,14 @@
 </div>
 <div id="sr-announcer" class="sr-only" aria-live="polite"></div>
 <div id="invite-banner" class="invite-banner" hidden></div>
-<div id="reconnect-banner" class="reconnect-banner" hidden data-i18n="reconnectingNote">Reconnecting… online play needs a connection.</div>
+<div id="reconnect-banner" class="reconnect-banner" hidden>
+  <span id="reconnect-banner-text" data-i18n="reconnectingNote">Reconnecting… online play needs a connection.</span>
+  <button id="btn-banner-offline" class="btn btn-ghost btn-small" type="button" hidden><span data-i18n="playOffline">Play offline</span></button>
+</div>
+<div id="update-banner" class="update-banner" hidden role="status">
+  <span data-i18n="updateAvailable">A new version is ready.</span>
+  <button id="btn-update-refresh" class="btn btn-primary btn-small" type="button"><span data-i18n="refreshNow">Refresh now</span></button>
+</div>
 
 <!-- 3D board, always full-viewport behind the UI -->
 <div id="scene" aria-hidden="true"></div>
@@ -179,10 +186,23 @@
         </div>
         <button id="btn-open-vs" class="btn btn-ghost btn-big menu-choice" type="button" data-primary-choice aria-expanded="false" aria-controls="vs-sheet">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="6" y="8" width="12" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 8V4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="9.5" cy="12.5" r="1.3" fill="currentColor"/><circle cx="14.5" cy="12.5" r="1.3" fill="currentColor"/></svg>
-          <span data-i18n="vsComputer">Play vs Computer</span>
+          <span data-i18n="offlinePlay">Play Offline</span>
         </button>
         <div id="vs-sheet" class="menu-sheet" hidden>
-
+        <p class="action-hint" data-i18n="offlineHint">No connection needed — vs Computer or pass-and-play on this device.</p>
+        <div id="resume-card" class="resume-card" hidden>
+          <strong data-i18n="savedGameFound">Saved offline game found</strong>
+          <p class="action-hint" data-i18n="resumeHint">Your offline game is saved on this device.</p>
+          <div class="field-row">
+            <button id="btn-resume-offline" class="btn btn-primary" type="button"><span data-i18n="resumeGame">Resume saved game</span></button>
+            <button id="btn-discard-save" class="btn btn-ghost" type="button"><span data-i18n="discardSave">Discard saved game</span></button>
+          </div>
+        </div>
+        <div class="offline-mode-tabs" role="tablist" aria-label="Offline">
+          <button id="btn-mode-vs" class="lb-tab is-active" type="button" role="tab" aria-selected="true" data-i18n="vsComputer">Play vs Computer</button>
+          <button id="btn-mode-pass" class="lb-tab" type="button" role="tab" aria-selected="false" data-i18n="passPlay">Pass and Play</button>
+        </div>
+        <div id="vs-mode-panel">
         <div class="field">
           <span class="field-label" id="color-picker-label" data-i18n="vsComputerPick">Play vs Computer — pick your colour</span>
           <div id="color-picker" class="color-picker" role="radiogroup" aria-labelledby="color-picker-label">
@@ -202,6 +222,11 @@
             <select id="vs-bot-level"><option value="easy" data-i18n="easy">Easy</option><option value="normal" selected data-i18n="normal">Normal</option><option value="hard" data-i18n="hard">Hard</option></select></label>
           <label><span data-i18n="pieces">Pieces per player</span>
             <select id="vs-pieces"><option value="4">4</option><option value="3">3</option><option value="2">2</option></select></label>
+          <label><span data-i18n="turnTime">Turn time</span>
+            <select id="vs-turn"><option value="0" selected data-i18n="timerOff">Timer off</option><option value="15">15s</option><option value="30">30s</option><option value="60">60s</option></select></label>
+          <label class="check-label"><input type="checkbox" id="vs-capture" checked> <span data-i18n="captureBonus">Capture bonus turn</span></label>
+          <label class="check-label"><input type="checkbox" id="vs-six" checked> <span data-i18n="sixBonus">Roll-6 bonus turn</span></label>
+          <label class="check-label"><input type="checkbox" id="vs-exact" checked> <span data-i18n="exactFinish">Exact finish</span></label>
         </div>
         <button id="btn-vs-computer" class="btn btn-primary btn-big" type="button">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -214,6 +239,36 @@
           <span data-i18n="vsComputer">Play vs Computer</span>
         </button>
         <p class="action-hint" data-i18n="vsHint">Three computer rivals, no waiting. No connection needed.</p>
+        </div><!-- /vs-mode-panel -->
+        <div id="pass-mode-panel" hidden>
+          <p class="action-hint" data-i18n="passHint">2–4 people on this device. Add bots or leave seats empty.</p>
+          <div class="pass-seats">
+            <div class="pass-seat-row"><span class="seat-chip seat-0" aria-hidden="true">★</span><span data-i18n="colorRed">Red</span>
+              <select id="pass-type-0" aria-label="Seat type" data-i18n-aria="seatType"><option value="human" selected data-i18n="humanPlayer">Human</option><option value="bot" data-i18n="bot">Bot</option><option value="empty" data-i18n="emptySeat">Empty seat</option></select>
+              <input id="pass-name-0" class="text-input" type="text" maxlength="16" autocomplete="off" spellcheck="false"></div>
+            <div class="pass-seat-row"><span class="seat-chip seat-1" aria-hidden="true">●</span><span data-i18n="colorGreen">Green</span>
+              <select id="pass-type-1" aria-label="Seat type" data-i18n-aria="seatType"><option value="human" selected data-i18n="humanPlayer">Human</option><option value="bot" data-i18n="bot">Bot</option><option value="empty" data-i18n="emptySeat">Empty seat</option></select>
+              <input id="pass-name-1" class="text-input" type="text" maxlength="16" autocomplete="off" spellcheck="false"></div>
+            <div class="pass-seat-row"><span class="seat-chip seat-2" aria-hidden="true">▲</span><span data-i18n="colorYellow">Yellow</span>
+              <select id="pass-type-2" aria-label="Seat type" data-i18n-aria="seatType"><option value="human" data-i18n="humanPlayer">Human</option><option value="bot" selected data-i18n="bot">Bot</option><option value="empty" data-i18n="emptySeat">Empty seat</option></select>
+              <input id="pass-name-2" class="text-input" type="text" maxlength="16" autocomplete="off" spellcheck="false"></div>
+            <div class="pass-seat-row"><span class="seat-chip seat-3" aria-hidden="true">◆</span><span data-i18n="colorBlue">Blue</span>
+              <select id="pass-type-3" aria-label="Seat type" data-i18n-aria="seatType"><option value="human" data-i18n="humanPlayer">Human</option><option value="bot" data-i18n="bot">Bot</option><option value="empty" selected data-i18n="emptySeat">Empty seat</option></select>
+              <input id="pass-name-3" class="text-input" type="text" maxlength="16" autocomplete="off" spellcheck="false"></div>
+          </div>
+          <div class="options-grid options-inline">
+            <label><span data-i18n="botLevel">Bot level</span>
+              <select id="pass-bot-level"><option value="easy" data-i18n="easy">Easy</option><option value="normal" selected data-i18n="normal">Normal</option><option value="hard" data-i18n="hard">Hard</option></select></label>
+            <label><span data-i18n="pieces">Pieces per player</span>
+              <select id="pass-pieces"><option value="4">4</option><option value="3">3</option><option value="2">2</option></select></label>
+            <label><span data-i18n="turnTime">Turn time</span>
+              <select id="pass-turn"><option value="0" selected data-i18n="timerOff">Timer off</option><option value="15">15s</option><option value="30">30s</option><option value="60">60s</option></select></label>
+            <label class="check-label"><input type="checkbox" id="pass-capture" checked> <span data-i18n="captureBonus">Capture bonus turn</span></label>
+            <label class="check-label"><input type="checkbox" id="pass-six" checked> <span data-i18n="sixBonus">Roll-6 bonus turn</span></label>
+            <label class="check-label"><input type="checkbox" id="pass-exact" checked> <span data-i18n="exactFinish">Exact finish</span></label>
+          </div>
+          <button id="btn-pass-play" class="btn btn-primary btn-big" type="button"><span data-i18n="startPass">Start Pass and Play</span></button>
+        </div><!-- /pass-mode-panel -->
         </div>
         <button id="btn-rejoin-open" class="btn btn-ghost menu-choice online-action" type="button" data-primary-choice>
           <span data-i18n="rejoin">Rejoin a game</span>
@@ -298,7 +353,7 @@
     </div>
     </div><!-- /me panel -->
 
-    <p class="lobby-footer"><span data-i18n="noSignIn">No sign-in. Free to play.</span> · <span id="app-version" class="app-version">v2.3.0</span></p>
+    <p class="lobby-footer"><span data-i18n="noSignIn">No sign-in. Free to play.</span> · <span id="app-version" class="app-version">v2.4.0</span></p>
     <p class="lobby-footer lobby-links">
       <button id="btn-privacy" class="link-btn" type="button" data-i18n="privacy">Privacy</button> ·
       <button id="btn-fairplay" class="link-btn" type="button" data-i18n="fairPlay">Fair Play</button>
@@ -405,6 +460,10 @@
       <path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l-4-4 4-4M6 12h11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
     </svg>
     <span data-i18n="leave">Leave</span>
+  </button>
+
+  <button id="btn-pause-hud" class="btn btn-ghost btn-small hud-pause" type="button" hidden>
+    <span data-i18n="pauseGame">Pause</span>
   </button>
 
   <button id="dice-btn" class="dice-btn" type="button" aria-label="Roll the dice" data-i18n-aria="rollDiceAria" disabled>
@@ -514,6 +573,7 @@
 <script src="js/core/validation.js"></script>
 <script src="js/core/dice-orientation.js"></script>
 <script src="js/core/perf.js"></script>
+<script src="js/core/offline.js"></script>
 <script src="js/services/error-manager.js"></script>
 <script src="js/sound.js"></script>
 <script src="js/net.js"></script>
