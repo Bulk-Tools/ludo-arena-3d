@@ -179,6 +179,7 @@ npm test           # rules + bot games + local flow + api cheating + v2 features
 | `tests/api-cheating.test.js` | 10,131 checks: out-of-turn/illegal/spoofed/stale intents rejected, 10,000 server dice in 1..6, winner only via server transition, tick housekeeping |
 | `tests/features.test.js` | 103 checks: room options, chat/filter/mute, rejoin token+code+rotation+rate limit, profile/friends/invites/DMs/block, lobby chat slow mode, reports, rating/XP/achievements, bot difficulty, i18n completeness, PWA manifest, rules privacy |
 | `tests/live-http.test.js` | production end-to-end over HTTPS (56 checks): 3 players + bot + spectator play real turns on the deployed site; direct RTDB writes to `rooms` denied. Run with `LUDO_LIVE_HTTP=1` + public Firebase config (see file header) |
+| `tests/live-v2.test.js` | production checks for the v2 pack: profiles, friends, DMs, lobby chat, room options, room chat, phone-death rejoin by code with rotation and old-owner lockout; secrets/dms nodes locked. Same gating as `live-http` |
 | `tests/live-api.test.js` | in-process variant of the live flow; needs the server password in env, so prefer `live-http` against the deployment |
 
 ## Phase 2 design (not shipped)

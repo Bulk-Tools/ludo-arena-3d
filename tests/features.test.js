@@ -233,6 +233,18 @@ function makeWorld() {
     check(limited.status === 429, 'reclaim rate limited after 5 failures');
     // secrets absent from room read
     check(!JSON.stringify(room2).includes('tokenHash'), 'no hashes in room payload');
+    // RTDB array coercion regression: numeric seat keys come back as an
+    // ARRAY from real RTDB (caught live 12 Dec: reclaim always 403).
+    const w2 = makeWorld();
+    const c2 = await w2.service.createRoom('h', { name: 'H' });
+    const j2 = await w2.service.joinRoom('g', { roomId: c2.body.roomId, name: 'G' });
+    const secNode = w2.db.tree.secrets.rooms[c2.body.roomId];
+    w2.db.tree.secrets.rooms[c2.body.roomId] = [secNode['0'], secNode['1']];
+    const rec2 = await w2.service.reclaimSeat('newphone2', {
+      roomId: c2.body.roomId, code: j2.body.rejoinCode
+    });
+    check(rec2.status === 200 && rec2.body.seat === 1,
+      'reclaim works when RTDB returns secrets as array');
   }
 
   // ------------------------------------------------- profile/friends/invite
@@ -416,7 +428,14 @@ function makeWorld() {
     fs.readFileSync(path.join(__dirname, '..', 'database.rules.json'), 'utf8')
   );
   for (const node of ['secrets', 'reports', 'dms', 'invites']) {
-    check(rulesJson.rules[node]['.read'] === false, node + '/ not publicly readable');
+    // Server-only read+write: ".read": false would also lock out the game
+    // server itself (caught live 12 Dec); public must never read these.
+    check(rulesJson.rules[node]['.read'] ===
+      "auth != null && auth.uid === '__SERVER_UID__'",
+      node + '/ readable by server only');
+    check(rulesJson.rules[node]['.write'] ===
+      "auth != null && auth.uid === '__SERVER_UID__'",
+      node + '/ writable by server only');
   }
   check(rulesJson.rules.players['.read'] === true, 'players/ public read');
   check(rulesJson.rules.lobbyChat['.read'] === true, 'lobbyChat/ public read');

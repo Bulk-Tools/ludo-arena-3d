@@ -32,19 +32,19 @@
       ".write": "auth != null && auth.uid === '__SERVER_UID__'"
     },
     "secrets": {
-      ".read": false,
+      ".read": "auth != null && auth.uid === '__SERVER_UID__'",
       ".write": "auth != null && auth.uid === '__SERVER_UID__'"
     },
     "invites": {
-      ".read": false,
+      ".read": "auth != null && auth.uid === '__SERVER_UID__'",
       ".write": "auth != null && auth.uid === '__SERVER_UID__'"
     },
     "dms": {
-      ".read": false,
+      ".read": "auth != null && auth.uid === '__SERVER_UID__'",
       ".write": "auth != null && auth.uid === '__SERVER_UID__'"
     },
     "reports": {
-      ".read": false,
+      ".read": "auth != null && auth.uid === '__SERVER_UID__'",
       ".write": "auth != null && auth.uid === '__SERVER_UID__'"
     },
     ".read": false,

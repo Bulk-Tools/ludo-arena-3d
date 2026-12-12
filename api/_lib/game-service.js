@@ -1592,7 +1592,9 @@ function createService(opts) {
     const secrets = await db.get('secrets/rooms/' + roomId);
     let matchedSeat = -1;
     let matchedUid = null;
-    if (isObj(secrets)) {
+    // RTDB returns numeric-keyed nodes (seat 0..3) as an ARRAY when the
+    // keys are contiguous; the in-memory fake returns an object. Accept both.
+    if (isObj(secrets) || Array.isArray(secrets)) {
       for (let seat = 0; seat < 4; seat++) {
         const entry = secrets[String(seat)] || secrets[seat];
         if (!isObj(entry)) continue;
