@@ -252,6 +252,22 @@ if (manifest) {
     'package.json: npm test must include the fuzz suite');
   check((scripts.test || '').includes('tests/offline.test.js'),
     'package.json: npm test must include the offline suite');
+  // v3.1.0 fast-2D guards: default path must not load Three.js.
+  const mainJs = fs.readFileSync(path.join(root, 'js/main.js'), 'utf8');
+  check(mainJs.includes("import { Board2D } from './board2d.js'") &&
+    !/^import \{ Board3D \}/m.test(mainJs) &&
+    mainJs.includes("await import('./board3d.js')"),
+    'js/main.js: 2D default + lazy dynamic 3D import required');
+  check(sw.includes("'./js/board2d.js'") &&
+    sw.includes("'./js/core/board-geometry.js'") &&
+    !sw.includes("'./lib/three.module.js']") &&
+    !/'\.\/js\/board3d\.js',/.test(sw),
+    'sw.js: 2D shell precached, three/board3d must NOT be precached');
+  const board2dJs = fs.readFileSync(path.join(root, 'js/board2d.js'), 'utf8');
+  check(!board2dJs.includes("from 'three'") &&
+    !board2dJs.includes("getContext('webgl") &&
+    !board2dJs.includes('THREE.'),
+    'js/board2d.js: must not import Three.js/WebGL');
   check(sw.includes("'./js/core/offline.js'") &&
     sw.includes("event.data.type === 'SKIP_WAITING'"),
     'sw.js: offline shell + update-prompt SKIP_WAITING required');

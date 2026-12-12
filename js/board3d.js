@@ -415,7 +415,7 @@ let opts = {};
 let piecesState = [[-1,-1,-1,-1],[-1,-1,-1,-1],[-1,-1,-1,-1],[-1,-1,-1,-1]];
 let pieceObjs = []; // [seat][idx] {group, body, ring, targetScale}
 let hitMeshes = [];
-let dice = null, diceValue = 6;
+let dice = null, diceValue = 6, dicePreviewUntil = 0;
 const diceHome = new THREE.Vector3(10.3, TABLE_Y + DICE_SIZE / 2, 3.2);
 let highlightSet = new Set();
 let turnGlowGroup = null, turnGlowLight = null, turnGlowSeat = null, turnGlowMats = [];
@@ -1127,6 +1127,7 @@ function frame(now) {
     now < focusPulseUntil ||
     (autoRotate && !reducedMotion && idleMs > 4000);
   const animating = tweens.length > 0 || processing ||
+    now < dicePreviewUntil ||
     jobQueue.length > 0 || confettiBursts.length > 0 ||
     glowPulses.length > 0;
   const pulsing = !reducedMotion && turnGlowGroup &&
@@ -1170,6 +1171,12 @@ function frame(now) {
   }
 
   updateTweens(now);
+  if (dice && now < dicePreviewUntil && !processing) {
+    // Instant tap feedback while the authoritative roll is in flight.
+    dice.position.y = diceHome.y + Math.abs(Math.sin(elapsed * 9)) * 0.9;
+    dice.rotation.x += dt * 11;
+    dice.rotation.z += dt * 8;
+  }
   updateConfetti(dt);
   updateGlowPulses(dt);
 
@@ -1374,12 +1381,19 @@ function setPieces(pieces) {
   markSceneDirty();
 }
 
+function startRollPreview() {
+  if (!dice || reducedMotion) return;
+  dicePreviewUntil = performance.now() + 4000;
+  markSceneDirty();
+}
 function animateRoll(value) {
+  dicePreviewUntil = 0;
   const v = clamp(Math.round(value) || 1, 1, 6);
   if (!dice) { diceValue = v; return Promise.resolve(); }
   return runExclusive((gen) => doRoll(v, gen));
 }
 function setDiceFace(value) {
+  dicePreviewUntil = 0;
   diceValue = clamp(Math.round(value) || 1, 1, 6);
   if (dice) {
     dice.position.copy(diceHome);
@@ -1438,6 +1452,15 @@ function setTurnGlow(seatOrNull) {
   turnGlowLight.position.set(x, 2.4, z);
   turnGlowLight.intensity = 1.2;
 }
+function nudgeWrongTap(seat, piece) {
+  const o = pieceObjs[seat] && pieceObjs[seat][piece];
+  if (!o || reducedMotion) { markSceneDirty(); return; }
+  const x0 = o.body.position.x;
+  tween(420, (e, k) => {
+    o.body.position.x = x0 + Math.sin(k * Math.PI * 4) * 0.09 * (1 - k);
+  }).then(() => { o.body.position.x = x0; markSceneDirty(); });
+  markSceneDirty();
+}
 function celebrate(seat) {
   if (!scene || reducedMotion) return Promise.resolve();
   return runExclusive(async (gen) => {
@@ -1476,7 +1499,14 @@ function dispose() {
       mats.forEach((m) => { if (m.map) m.map.dispose(); m.dispose(); });
     });
   }
-  if (renderer) renderer.dispose();
+  if (renderer) {
+    renderer.dispose();
+    // Release the WebGL context itself when switching to 2D — no
+    // hidden canvas/context may keep GPU memory or a rAF loop alive.
+    if (typeof renderer.forceContextLoss === 'function') {
+      try { renderer.forceContextLoss(); } catch (e) { /* already lost */ }
+    }
+  }
   if (canvasEl && canvasEl.parentNode) canvasEl.parentNode.removeChild(canvasEl);
   container = null; renderer = null; scene = null; camera = null; canvasEl = null;
   pieceObjs = []; hitMeshes = []; dice = null;
@@ -1538,8 +1568,8 @@ function setAutoRotate(on) { autoRotate = !!on; markSceneDirty(); }
 function focusPulse() { focusPulseUntil = performance.now() + 900; }
 
 export const Board3D = {
-  init, setPieces, animateRoll, setDiceFace, animateMove,
-  setHighlights, clearHighlights, setTurnGlow, celebrate,
+  init, setPieces, animateRoll, startRollPreview, setDiceFace, animateMove,
+  setHighlights, clearHighlights, setTurnGlow, celebrate, nudgeWrongTap,
   setQuality, qualityState, setReducedMotion, setAutoRotate, focusPulse,
   setRenderMode, setLobbyScrolling,
   resetCamera, resize: () => { if (renderer) onResize(); }, dispose,

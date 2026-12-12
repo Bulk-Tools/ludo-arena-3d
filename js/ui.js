@@ -305,14 +305,10 @@
     if (!pill || !label) return;
     if (count === undefined) count = lastOnlineCount;
     else lastOnlineCount = count;
-    if (count == null || !isFinite(count)) {
-      // No presence snapshot yet: placeholder, not a false 0/Offline.
-      pill.classList.remove('is-offline');
-      label.textContent = '— ' + t('online');
-    } else {
-      pill.classList.remove('is-offline');
-      label.textContent = count + ' ' + t('online');
-    }
+    var text = count == null || !isFinite(count)
+      ? '— ' + t('online') : count + ' ' + t('online');
+    pill.classList.remove('is-offline');
+    if (label.textContent !== text) label.textContent = text;
   }
 
   function renderNameButton(name) {
@@ -330,13 +326,37 @@
     btn.setAttribute('aria-label', muted ? t('sound') : t('sound'));
   }
 
-  function setOnlineAvailable(available) {
+  /*
+   * Landing online state. While connecting/reconnecting the page
+   * must never imply online is unavailable: buttons stay enabled
+   * (the intent waits for auth) and the note says "connecting".
+   * Only a genuinely unconfigured/broken SDK disables online.
+   */
+  function setOnlineState(state) {
     var note = $('#online-note');
-    if (note) note.hidden = !!available;
+    var noteText = $('#online-note-text');
+    var unavailable = state === 'unavailable';
+    var noteKeys = {
+      connecting: 'connectingNote',
+      reconnecting: 'reconnectingNote',
+      recovering: 'backOnlineResync',
+      failed: 'connectionLostOffline',
+      unavailable: 'onlineSetupNote'
+    };
+    if (note) note.hidden = state === 'available' || state === 'connected';
+    if (noteText && noteKeys[state]) {
+      noteText.removeAttribute('data-i18n');
+      noteText.textContent = t(noteKeys[state]);
+    }
     $all('.online-action').forEach(function (btn) {
-      btn.disabled = !available;
+      btn.disabled = unavailable;
+      btn.setAttribute('aria-busy',
+        state === 'connecting' || state === 'reconnecting' ? 'true' : 'false');
     });
-    if (!available) { lastOnlineCount = null; renderOnline(null); }
+    if (unavailable) { lastOnlineCount = null; renderOnline(null); }
+  }
+  function setOnlineAvailable(available) {
+    setOnlineState(available ? 'available' : 'unavailable');
   }
 
   /* ---------------- Lobby rooms ---------------- */
@@ -623,11 +643,16 @@
    * (a clear "?" instead of a blank square). stale: value is a previous
    * roll that is no longer live — dimmed so it cannot be misread.
    */
+  var lastDiceRenderKey = '';
   function renderDice(value, canRoll, label, stale) {
     var btn = $('#dice-btn');
     var pips = $('#dice-pips');
     var labelEl = $('#dice-label');
     if (!btn || !pips) return;
+    var renderKey = [value, canRoll, label, stale,
+      window.I18N && window.I18N.lang()].join('|');
+    if (renderKey === lastDiceRenderKey && pips.children.length === 9) return;
+    lastDiceRenderKey = renderKey;
     clear(pips);
     var on = PIPS[value] || [];
     for (var i = 0; i < 9; i++) {
@@ -1060,6 +1085,7 @@
     renderNameButton: renderNameButton,
     renderSoundButton: renderSoundButton,
     setOnlineAvailable: setOnlineAvailable,
+    setOnlineState: setOnlineState,
     seatConnectionState: seatConnectionState,
     renderRooms: renderRooms,
     renderRoom: renderRoom,

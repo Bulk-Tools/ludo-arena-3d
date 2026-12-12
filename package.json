@@ -1,5 +1,5 @@
 {
-  "description": "Ludo Arena 3D \u2014 online multiplayer 3D Ludo in the browser. Server-authoritative (Vercel functions + Firebase Realtime Database), no sign-in, spectate live games, bots fill empty seats.",
+  "description": "Ludo Arena \u2014 online multiplayer Ludo in the browser. Fast flat 2D board by default (optional 3D), server-authoritative (Vercel functions + Firebase Realtime Database), no sign-in, spectate live games, bots fill empty seats.",
   "engines": {
     "node": ">=18"
   },
@@ -8,14 +8,14 @@
   "private": true,
   "scripts": {
     "start": "python3 -m http.server 8765",
-    "test": "node tests/rules.test.js && node tests/bot-games.test.js && node tests/net-flow.test.js && node tests/api-cheating.test.js && node tests/features.test.js && node tests/offline.test.js && node tests/stabilisation.test.js && node tests/reliability.test.js && node tests/fuzz.test.js && node tests/accessibility.test.js && node tests/team.test.js && node tests/progression.test.js && node tests/ai-benchmark.test.js && node tests/community-security.test.js && node tests/replay.test.js",
+    "test": "node tests/rules.test.js && node tests/bot-games.test.js && node tests/net-flow.test.js && node tests/api-cheating.test.js && node tests/features.test.js && node tests/offline.test.js && node tests/stabilisation.test.js && node tests/reliability.test.js && node tests/fuzz.test.js && node tests/accessibility.test.js && node tests/team.test.js && node tests/progression.test.js && node tests/ai-benchmark.test.js && node tests/community-security.test.js && node tests/replay.test.js && node tests/board2d.test.js && node tests/automation.test.js",
     "test:live": "LUDO_LIVE=1 node tests/live-api.test.js",
     "test:live-http": "LUDO_LIVE_HTTP=1 node tests/live-http.test.js",
     "test:live-v2": "LUDO_LIVE_HTTP=1 node tests/live-v2.test.js",
-    "test:unit": "node tests/rules.test.js && node tests/bot-games.test.js && node tests/net-flow.test.js && node tests/fuzz.test.js && node tests/offline.test.js && node tests/team.test.js && node tests/progression.test.js && node tests/ai-benchmark.test.js && node tests/replay.test.js",
-    "test:security": "node tests/api-cheating.test.js && node tests/features.test.js && node tests/stabilisation.test.js && node tests/reliability.test.js && node tests/accessibility.test.js && node tests/team.test.js && node tests/progression.test.js && node tests/community-security.test.js && node tests/replay.test.js",
+    "test:unit": "node tests/rules.test.js && node tests/bot-games.test.js && node tests/net-flow.test.js && node tests/fuzz.test.js && node tests/offline.test.js && node tests/team.test.js && node tests/progression.test.js && node tests/ai-benchmark.test.js && node tests/replay.test.js && node tests/board2d.test.js && node tests/automation.test.js",
+    "test:security": "node tests/api-cheating.test.js && node tests/features.test.js && node tests/stabilisation.test.js && node tests/reliability.test.js && node tests/accessibility.test.js && node tests/team.test.js && node tests/progression.test.js && node tests/community-security.test.js && node tests/replay.test.js && node tests/board2d.test.js && node tests/automation.test.js",
     "validate": "node scripts/validate-deploy.js",
     "test:all": "npm run validate && npm test"
   },
-  "version": "3.0.0"
+  "version": "3.1.0"
 }

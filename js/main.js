@@ -1,13 +1,18 @@
 /*
  * Ludo Arena 3D — app wiring.
- * Owns state and logic; UI (js/ui.js) renders, Board3D draws the 3D board,
+ * Owns state and logic; UI (js/ui.js) renders, Board2D (SVG) draws
+ * the default board (Board3D only if the player opts in),
  * Net (js/net.js) owns sessions. Online play is server-authoritative:
  * this client only sends intents (POST /api/*, anonymous-auth token) and
  * renders the read-only room state the server writes — it can never
  * forge dice, moves or scores. Vs-computer stays fully local.
  */
 'use strict';
-import { Board3D } from './board3d.js';
+import { Board2D } from './board2d.js';
+// v3.1.0: the flat 2D board is the default renderer. Three.js +
+// board3d.js (~1.3 MB) are imported lazily ONLY if the player picks
+// Board: 3D in Settings, so phones never download/parse/WebGL-init
+// the 3D stack for normal play (Saud: browser interface laggy).
 
 const UI = window.UI;
 const I18N = window.I18N || null;
@@ -100,6 +105,18 @@ function unlockAudio() {
   }
   sound('resume');
 }
+function currentSettings() {
+  return lastSettings ||
+    (window.Community && window.Community.settings
+      ? window.Community.settings() : null);
+}
+function haptic(pattern) {
+  const settings = currentSettings();
+  if (settings && settings.haptics === false) return;
+  try {
+    if (navigator.vibrate) navigator.vibrate(pattern || 18);
+  } catch (e) { /* haptics are optional */ }
+}
 let ambientOn = false;
 function setAmbient(on) {
   if (ambientOn === on) return;
@@ -133,13 +150,49 @@ function attractBoard() {
   boardCall('setDiceFace', 6);
 }
 
-function initBoard() {
+let boardStyle = '2d';
+let boardPendingStyle = null;
+let boardSwitchSeq = 0;
+let lastRenderMode = 'lobby';
+let lastSettings = null;
+
+async function loadBoardModule(style) {
+  if (style === '3d') {
+    const mod = await import('./board3d.js');
+    return mod.Board3D || mod.default;
+  }
+  return Board2D;
+}
+
+async function initBoard(style) {
   const container = document.getElementById('scene');
-  if (!container || !Board3D) return;
+  if (!container) return;
+  const wanted = style === '3d' ? '3d' : '2d';
+  boardPendingStyle = wanted;
+  const seq = ++boardSwitchSeq;
+  let BoardImpl;
   try {
-    board = typeof Board3D.init === 'function' ? Board3D : new Board3D();
+    BoardImpl = await loadBoardModule(wanted);
+  } catch (e) {
+    // 3D chunk failed (offline first visit): fall back to 2D fast
+    // board rather than no board at all.
+    console.warn('[ludo] board module load failed, using 2D', e);
+    BoardImpl = Board2D;
+  }
+  if (seq !== boardSwitchSeq) return; // a newer switch won
+  boardPendingStyle = null;
+  if (board && typeof board.dispose === 'function') {
+    try { board.dispose(); } catch (e) { /* already gone */ }
+  }
+  board = null; boardReady = false;
+  boardStyle = BoardImpl === Board2D ? '2d' : '3d';
+  document.body.classList.toggle('board-2d', boardStyle === '2d');
+  document.body.classList.toggle('board-3d', boardStyle === '3d');
+  try {
+    board = typeof BoardImpl.init === 'function' ? BoardImpl : new BoardImpl();
     board.init(container, {
       onPieceTap: (seat, piece) => { onPieceTap(seat, piece); },
+      onBoardTapMiss: () => { haptic(12); },
       onDiceTap: () => { doRoll(); },
       onHop: (step) => { sound('hop', step); },
       onCapture: () => { sound('capture'); },
@@ -148,15 +201,26 @@ function initBoard() {
       }
     });
     boardReady = true;
-    attractBoard();
   } catch (e) {
-    console.warn('[ludo] 3D board unavailable, UI continues without it', e);
+    console.warn('[ludo] board unavailable, UI continues without it', e);
     boardReady = false;
+    return;
   }
-  window.addEventListener('resize', () => boardCall('resize'));
-  window.addEventListener('orientationchange', () => {
-    window.setTimeout(() => boardCall('resize'), 250);
-  });
+  lastBoardUiKey = '';
+  lastHudRenderKey = '';
+  boardCall('setRenderMode', lastRenderMode);
+  if (lastSettings) {
+    boardCall('setQuality', lastSettings.quality);
+    boardCall('setAutoRotate', lastSettings.autoRotate);
+    boardCall('setReducedMotion', lastSettings.reducedMotion);
+  }
+  // Reapply live state so switching mid-game loses nothing.
+  if (currentRoom && currentRoom.state) {
+    snapToState(currentRoom);
+    updateTurnUi();
+  } else {
+    attractBoard();
+  }
 }
 
 /* ---------------- session / room state ---------------- */
@@ -195,6 +259,16 @@ let lastTurnSnapshotKey = null;
 let lastTickSecond = null;
 let rollLockUntil = 0;
 let moveLockUntil = 0;
+let rollInFlight = false;
+let previewRollKey = null;
+let lastBoardUiKey = '';
+let lastHudRenderKey = '';
+let autoTimer = 0;
+let autoScheduledKey = null;
+let autoDoneKey = null;
+let leaveConfirmResolve = null;
+let pendingUpdateWorker = null;
+let updateRefreshArmed = false;
 
 function resetRoomTracking() {
   lastSeen = { moveSeq: -1, diceSeq: -1 };
@@ -209,6 +283,9 @@ function resetRoomTracking() {
   lastToastMoveSeq = -1;
   lastTurnSnapshotKey = null;
   lastTickSecond = null;
+  lastBoardUiKey = '';
+  lastHudRenderKey = '';
+  cancelAutomation();
   prevStatus = null;
   animGeneration++;
 }
@@ -317,6 +394,7 @@ function onAnimationsSettled() {
   if (currentRoom.status === 'playing' || currentRoom.status === 'finished') {
     updateTurnUi();
     maybeShowWinner();
+    maybeShowPendingUpdate();
   }
 }
 
@@ -411,7 +489,11 @@ function processStateSync(room) {
     lastDiceValue = value;
     enqueue(async () => {
       if (generation !== animGeneration) return;
-      sound('dice');
+      // Own tap already played the clatter instantly (preview);
+      // opponent/bot rolls sound here. Animation is presentation
+      // only — authority is the snapshot value either way.
+      if (previewRollKey !== currentRoomId + ':' + moveSeq) sound('dice');
+      previewRollKey = null;
       await boardAnim('animateRoll', value);
     });
   }
@@ -581,9 +663,15 @@ function computeTurn() {
     else if (!state.dice) {
       banner = passMode ? t('passYourTurn', { name: myNameNow }) : t('yourTurn');
     } else if (legal.length > 0) {
-      banner = passMode
-        ? t('passRolledTap', { name: myNameNow, n: state.dice.value })
-        : t('youRolled', { n: state.dice.value }) + ' — ' + t('tapPiece');
+      const autoMove = window.LudoAutomation &&
+        window.LudoAutomation.shouldAutoMove(currentSettings()) &&
+        window.LudoAutomation.chooseAutoMove(legal);
+      banner = autoMove
+        ? t('youRolled', { n: state.dice.value }) + ' — ' +
+          t('autoMovedBanner')
+        : passMode
+          ? t('passRolledTap', { name: myNameNow, n: state.dice.value })
+          : t('youRolled', { n: state.dice.value }) + ' — ' + t('tapPiece');
     } else {
       // No legal move: say so atomically from this snapshot; never
       // tell the player to tap a piece when the turn has passed.
@@ -658,11 +746,133 @@ function computeTurn() {
 
 function renderHudState() {
   if (!currentRoom) return;
-  UI.renderHud(currentRoom, currentRole, computeTurn(), {
+  const turn = computeTurn();
+  // Diff state updates: chat/heartbeat snapshots with identical HUD
+  // facts never rebuild player cards or dice pips. Timer bar is
+  // updated separately by the timer loop.
+  const presence = presenceMapNow();
+  const connKey = UI.seatConnectionState
+    ? (currentRoom.seats || []).map((seat) =>
+        UI.seatConnectionState(seat, presence, Date.now(), activeUid())
+      ).join(',')
+    : '';
+  const key = JSON.stringify([
+    currentRoom.id, currentRoom.status, currentRoom.seats,
+    currentRoom.spectatorCount, currentRoom.options,
+    currentRoom.state && currentRoom.state.turn,
+    currentRoom.state && currentRoom.state.dice,
+    currentRoom.state && currentRoom.state.pieces,
+    currentRoom.state && currentRoom.state.winner,
+    currentRole, turn.myTurn, turn.canRoll, turn.canMovePieces,
+    turn.legal.map((m) => m.seat + ':' + m.piece), turn.bannerText,
+    turn.diceValue, turn.diceLabel, turn.diceStale, turn.mySeat,
+    turn.effectiveSeat, turn.canPause, connKey,
+    I18N && I18N.lang(), activeKind
+  ]);
+  if (key === lastHudRenderKey) return;
+  lastHudRenderKey = key;
+  UI.renderHud(currentRoom, currentRole, turn, {
     onRoll: () => { doRoll(); },
     onLeave: () => { leaveGame(); },
     onPause: () => { pauseOfflineGame(); }
   });
+}
+
+/* ---------------- automation (Saud 12 Dec 20:12) ----------------
+ * Easy gameplay: auto-roll (offline on / online off by default),
+ * auto-move when only one real choice exists (identical base pieces
+ * on a 6 count as one choice), instant no-move pass. Automation
+ * only sends the same intents a tap would — server/local authority
+ * and legality are unchanged, and any manual tap cancels it. */
+function cancelAutomation() {
+  if (autoTimer) window.clearTimeout(autoTimer);
+  autoTimer = 0;
+  autoScheduledKey = null;
+}
+function scheduleAutomation(turn) {
+  const room = currentRoom;
+  if (!room || room.status !== 'playing' || !room.state || !turn ||
+      !turn.myTurn || rulesFailed || leaving) {
+    cancelAutomation();
+    return;
+  }
+  const settings = currentSettings();
+  const Automation = window.LudoAutomation;
+  const state = room.state;
+  const baseKey = [room.id, state.moveSeq || 0, state.turn,
+    state.dice ? state.dice.seq : '-'].join('|');
+
+  // No legal move / three 6s: banner already says so instantly;
+  // online, ask the server to resolve the pass now instead of
+  // waiting for the next need-based tick. Local resolves itself.
+  const forfeit = state.dice && state.dice.value === 6 &&
+    state.sixStreak >= 2 &&
+    (!room.options || room.options.sixBonus !== false);
+  if (state.dice && (forfeit || turn.legal.length === 0)) {
+    const key = baseKey + '|pass';
+    if (activeKind === 'online' && autoDoneKey !== key &&
+        autoScheduledKey !== key) {
+      cancelAutomation();
+      autoScheduledKey = key;
+      autoTimer = window.setTimeout(() => {
+        autoTimer = 0;
+        autoScheduledKey = null;
+        autoDoneKey = key;
+        if (onlineSession && currentRoom && currentRoom.id === room.id) {
+          onlineSession.intent('tick', { roomId: room.id })
+            .catch(() => { /* need-based tick still resolves */ });
+        }
+      }, 250);
+    }
+    return;
+  }
+
+  if (!state.dice) {
+    if (!Automation || !Automation.shouldAutoRoll(settings, activeKind)) {
+      cancelAutomation();
+      return;
+    }
+    const key = baseKey + '|roll';
+    if (autoDoneKey === key || autoScheduledKey === key) return;
+    cancelAutomation();
+    autoScheduledKey = key;
+    autoTimer = window.setTimeout(() => {
+      autoTimer = 0;
+      autoScheduledKey = null;
+      if (!currentRoom || currentRoom.id !== room.id ||
+          !currentRoom.state || currentRoom.state.dice) return;
+      if (!computeTurn().canRoll) {
+        // Dice/move animation still settling: retry shortly rather
+        // than dropping the auto-roll.
+        scheduleAutomation(computeTurn());
+        return;
+      }
+      autoDoneKey = key;
+      doRoll(true);
+    }, 450);
+    return;
+  }
+
+  if (!Automation || !Automation.shouldAutoMove(settings)) {
+    cancelAutomation();
+    return;
+  }
+  const choice = Automation.chooseAutoMove(turn.legal);
+  if (!choice) { cancelAutomation(); return; }
+  const key = baseKey + '|move|' + choice.seat + ':' + choice.piece;
+  if (autoDoneKey === key || autoScheduledKey === key) return;
+  cancelAutomation();
+  autoScheduledKey = key;
+  // Short clear delay: the player sees the dice and the banner.
+  autoTimer = window.setTimeout(() => {
+    autoTimer = 0;
+    autoScheduledKey = null;
+    if (!currentRoom || currentRoom.id !== room.id ||
+        !currentRoom.state || !currentRoom.state.dice ||
+        (currentRoom.state.moveSeq || 0) !== (state.moveSeq || 0)) return;
+    autoDoneKey = key;
+    onPieceTap(choice.seat, choice.piece, true);
+  }, 650);
 }
 
 /*
@@ -675,22 +885,38 @@ function updateTurnUi() {
   const room = currentRoom;
   if (!room || room.status !== 'playing' || !room.state) {
     currentLegal = [];
-    boardCall('clearHighlights');
-    boardCall('setTurnGlow', null);
+    cancelAutomation();
+    if (lastBoardUiKey !== 'none') {
+      lastBoardUiKey = 'none';
+      boardCall('clearHighlights');
+      boardCall('setTurnGlow', null);
+    }
     if (room) renderHudState();
     return;
   }
-  boardCall('setTurnGlow', room.state.turn);
   const turn = computeTurn();
   currentLegal = turn.legal;
-  if (turn.canMovePieces && mySeat() != null) {
-    // Highlight the EFFECTIVE seat's pieces (teammate's in 2v2 when
-    // the finished turn seat is controlling them).
-    boardCall('setHighlights',
-      turn.legal.length ? turn.legal[0].seat : mySeat(),
-      turn.legal.map((m) => m.piece));
-  } else {
-    boardCall('clearHighlights');
+  // Diff: chat/presence snapshots must not re-apply board highlights
+  // or turn glow when turn/dice/legal facts are unchanged.
+  const boardKey = JSON.stringify([
+    room.id, room.state.turn,
+    room.state.dice ? room.state.dice.seq : '-',
+    turn.canMovePieces,
+    turn.legal.map((m) => m.seat + ':' + m.piece),
+    boardStyle
+  ]);
+  if (boardKey !== lastBoardUiKey) {
+    lastBoardUiKey = boardKey;
+    boardCall('setTurnGlow', room.state.turn);
+    if (turn.canMovePieces && mySeat() != null) {
+      // Highlight the EFFECTIVE seat's pieces (teammate's in 2v2 when
+      // the finished turn seat is controlling them).
+      boardCall('setHighlights',
+        turn.legal.length ? turn.legal[0].seat : mySeat(),
+        turn.legal.map((m) => m.piece));
+    } else {
+      boardCall('clearHighlights');
+    }
   }
   if (turn.myTurn && !room.state.dice) {
     const key = room.id + ':' + (room.state.moveSeq || 0) + ':' + room.state.turn;
@@ -700,6 +926,7 @@ function updateTurnUi() {
     }
   }
   renderHudState();
+  scheduleAutomation(turn);
 }
 
 /* ---------------- winner ---------------- */
@@ -1204,13 +1431,51 @@ function handleRoom(room, role, kind) {
 }
 
 function subscribeRoom(session, kind) {
+  // Coalesce snapshot bursts (RTDB can fire several in one frame):
+  // keep only the latest and render once per animation frame, so
+  // the main thread never re-renders HUD/chat/board back-to-back.
+  // processStateSync already snaps safely over skipped moveSeqs.
+  let pending = null;
+  let scheduled = false;
   return session.onRoom((room, role) => {
     if (activeSession !== session) return;
-    handleRoom(room, role, kind);
+    pending = { room, role };
+    if (scheduled) return;
+    scheduled = true;
+    const flush = () => {
+      scheduled = false;
+      const item = pending;
+      pending = null;
+      if (item && activeSession === session) {
+        handleRoom(item.room, item.role, kind);
+      }
+    };
+    if (typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(flush);
+    } else {
+      window.setTimeout(flush, 16);
+    }
   });
 }
 
+function isUpdateSafePoint() {
+  // PWA updates apply only in the lobby — never during gameplay,
+  // a waiting room, or the winner/replay flow.
+  return !currentRoom && UI.currentScreen() === 'lobby';
+}
+let updateHideTimer = 0;
+function maybeShowPendingUpdate() {
+  if (!pendingUpdateWorker || !isUpdateSafePoint()) return;
+  const banner = document.getElementById('update-banner');
+  if (!banner) return;
+  banner.hidden = false;
+  // Dismissible + auto-hides; pendingUpdateWorker is retained, so
+  // the offer returns next time the player reaches the lobby.
+  window.clearTimeout(updateHideTimer);
+  updateHideTimer = window.setTimeout(() => { banner.hidden = true; }, 20000);
+}
 function resetToLobby() {
+  cancelAutomation();
   if (window.Community) window.Community.renderRoomChat(null, null);
   currentRoom = null;
   currentRoomId = null;
@@ -1222,10 +1487,37 @@ function resetToLobby() {
   setAmbient(false);
   attractBoard();
   setUrlRoom(null);
+  maybeShowPendingUpdate();
 }
 
+function confirmLeave() {
+  const modal = document.getElementById('leave-confirm');
+  const stay = document.getElementById('btn-leave-stay');
+  const confirm = document.getElementById('btn-leave-confirm');
+  if (!modal || !stay || !confirm) return Promise.resolve(true);
+  if (leaveConfirmResolve) return Promise.resolve(false);
+  modal.hidden = false;
+  stay.focus();
+  return new Promise((resolve) => {
+    leaveConfirmResolve = resolve;
+    const done = (value) => {
+      modal.hidden = true;
+      leaveConfirmResolve = null;
+      resolve(value);
+    };
+    stay.onclick = () => done(false);
+    confirm.onclick = () => done(true);
+  });
+}
 async function leaveGame() {
   if (leaving) return;
+  // Accidental-Leave guard for live/waiting games (finished games
+  // leave freely). Offline Leave still pause-and-saves after yes.
+  if (currentRoom && currentRoom.status !== 'finished' &&
+      !(await confirmLeave())) {
+    return;
+  }
+  cancelAutomation();
   leaving = true;
   const session = activeSession;
   const kind = activeKind;
@@ -1286,46 +1578,94 @@ function destroyLocalSession() {
 
 /* ---------------- input: roll & move ---------------- */
 
-async function doRoll() {
-  if (!activeSession || !currentRoom) return;
+async function doRoll(fromAutomation) {
+  if (!activeSession || !currentRoom || rollInFlight) return;
   unlockAudio();
   if (!computeTurn().canRoll) return;
+  if (!fromAutomation) cancelAutomation(); // manual tap wins
+  rollInFlight = true;
   rollLockUntil = Date.now() + 900;
+  // Instant feedback (<100 ms): press state, haptic, clatter and
+  // board-dice tumble start now; the face settles on the
+  // authoritative snapshot value when it arrives. Double-taps are
+  // swallowed by rollInFlight + rollLock + server idempotency.
+  const diceBtn = document.getElementById('dice-btn');
+  if (diceBtn) {
+    diceBtn.classList.add('is-pressing');
+    window.setTimeout(() => diceBtn.classList.remove('is-pressing'), 180);
+  }
+  haptic(18);
+  sound('dice');
+  previewRollKey = currentRoom.id + ':' +
+    (currentRoom.state ? currentRoom.state.moveSeq || 0 : 0);
+  boardCall('startRollPreview');
+  lastHudRenderKey = '';
   renderHudState();
   try {
     const ok = await activeSession.roll();
     if (ok === false) {
+      previewRollKey = null;
+      boardCall('setDiceFace', lastDiceValue || 6);
       UI.toast(friendlyError(activeSession, t('rollTryAgain')));
     }
   } catch (e) {
+    previewRollKey = null;
+    boardCall('setDiceFace', lastDiceValue || 6);
     UI.toast(t('rollFailed'), 'error');
   } finally {
-    window.setTimeout(renderHudState, 950);
+    rollInFlight = false;
+    window.setTimeout(() => {
+      lastHudRenderKey = '';
+      renderHudState();
+      if (currentRoom && currentRoom.status === 'playing') {
+        scheduleAutomation(computeTurn());
+      }
+    }, 950);
   }
 }
 
-async function onPieceTap(seat, piece) {
+async function onPieceTap(seat, piece, fromAutomation) {
   // Board taps name the piece-owning seat; in 2v2 that can be the
   // teammate's seat while my turn slot controls them. The session
   // intent itself carries only the piece index — server/local engine
   // re-derives the effective seat, so a forged tap gains nothing.
   const effTap = currentLegal.length ? currentLegal[0].seat : mySeat();
-  if (!activeSession || seat !== effTap) return;
-  if (Date.now() < moveLockUntil) return;
   const legal = currentLegal.slice();
-  if (!legal.some((m) => m.piece === piece)) return;
+  if (!activeSession || seat !== effTap ||
+      !legal.some((m) => m.piece === piece)) {
+    // Error correction, not an error: shake the tapped pawn and
+    // pulse the correct glowing pieces. No toast, no state change.
+    if (currentRoom && currentRoom.status === 'playing' &&
+        currentLegal.length) {
+      boardCall('nudgeWrongTap', seat, piece);
+      haptic(12);
+    }
+    return;
+  }
+  if (Date.now() < moveLockUntil) return;
+  if (!fromAutomation) cancelAutomation(); // manual choice wins
   unlockAudio();
   sound('select');
+  haptic(14);
   currentLegal = [];
+  lastBoardUiKey = '';
   boardCall('clearHighlights');
   moveLockUntil = Date.now() + 900;
   try {
     const ok = await activeSession.move(piece);
     if (ok === false) {
+      // State mismatch: resync from authority instead of trusting
+      // the stale local view.
+      if (typeof activeSession.resync === 'function') {
+        Promise.resolve(activeSession.resync()).catch(() => {});
+      }
       UI.toast(friendlyError(activeSession, t('moveNotAllowed')));
       updateTurnUi();
     }
   } catch (e) {
+    if (typeof activeSession.resync === 'function') {
+      Promise.resolve(activeSession.resync()).catch(() => {});
+    }
     UI.toast(t('moveFailed'), 'error');
     updateTurnUi();
   }
@@ -1718,7 +2058,9 @@ function createOnlineSession() {
       else if (quality === 'new-room') UI.toast(t('matchNewRoom'));
     };
     onlineAvailable = true;
-    UI.setOnlineAvailable(true);
+    // Connecting, not unavailable: buttons stay enabled and the
+    // note says connecting until auth/presence settles.
+    UI.setOnlineState('connecting');
     subscribeRoom(onlineSession, 'online');
     // Anonymous sign-in + presence. If it fails (offline, /api down),
     // online actions toast a friendly error; vs Computer still works.
@@ -1740,6 +2082,7 @@ function createOnlineSession() {
         failed: t('connectionLostOffline')
       });
       onlineSession.onConnectionState((state) => {
+        UI.setOnlineState(state === 'connected' ? 'available' : state);
         const pill = document.getElementById('online-pill');
         const label = document.getElementById('online-count');
         const banner = document.getElementById('reconnect-banner');
@@ -2128,6 +2471,12 @@ function bindReplayViewer() {
       renderReplayStep();
     });
   }
+  const diceBtn = document.getElementById('dice-btn');
+  if (diceBtn) {
+    diceBtn.addEventListener('pointerdown', () => {
+      if (computeTurn().canRoll) doRoll();
+    });
+  }
   document.addEventListener('keydown', (event) => {
     if (!replayState) return;
     if (event.key === 'Escape') closeReplay();
@@ -2356,29 +2705,44 @@ function bindUi() {
 }
 
 /* Turn timer bar + seconds, ticking independently of room updates. */
+let lastTimerPaintKey = '';
 function startTimerLoop() {
   window.setInterval(() => {
+    if (document.hidden) return; // no timer paint while hidden
     if (!currentRoom || currentRoom.status !== 'playing') {
-      UI.updateTimer(null);
+      if (lastTimerPaintKey !== 'off') {
+        lastTimerPaintKey = 'off';
+        UI.updateTimer(null);
+      }
       lastTickSecond = null;
       return;
     }
     const deadline = turnDeadlineMs(currentRoom);
     if (!deadline) {
-      UI.updateTimer(null);
+      if (lastTimerPaintKey !== 'off') {
+        lastTimerPaintKey = 'off';
+        UI.updateTimer(null);
+      }
       lastTickSecond = null;
       return;
     }
     const msLeft = deadline - Date.now();
     const secondsLeft = Math.ceil(msLeft / 1000);
-    UI.updateTimer(msLeft / turnMsForRoom(currentRoom), secondsLeft);
-    // Audible warning in the final 5 seconds of my own turn.
-    const turn = computeTurn();
-    if (turn.myTurn && secondsLeft >= 1 && secondsLeft <= 5 &&
+    // Paint at most when the displayed second / 2% bar bucket changes;
+    // no full turn/legal recomputation on the timer cadence.
+    const fraction = msLeft / turnMsForRoom(currentRoom);
+    const paintKey = secondsLeft + '|' + Math.round(fraction * 50);
+    if (paintKey !== lastTimerPaintKey) {
+      lastTimerPaintKey = paintKey;
+      UI.updateTimer(fraction, secondsLeft);
+    }
+    const myTurn = currentRoom.state &&
+      currentRoom.state.turn === mySeat();
+    if (myTurn && secondsLeft >= 1 && secondsLeft <= 5 &&
         secondsLeft !== lastTickSecond) {
       lastTickSecond = secondsLeft;
       sound('tick');
-    } else if (!turn.myTurn || secondsLeft > 5) {
+    } else if (!myTurn || secondsLeft > 5) {
       lastTickSecond = null;
     }
   }, 200);
@@ -2427,6 +2791,11 @@ function setFpsMeter(on) {
 }
 function applySettings(settings) {
   if (!settings) return;
+  lastSettings = settings;
+  const wantedStyle = settings.boardStyle === '3d' ? '3d' : '2d';
+  if (wantedStyle !== (boardPendingStyle || boardStyle)) {
+    initBoard(wantedStyle);
+  }
   setFpsMeter(!!settings.showFps);
   sound('setVolume', settings.volume);
   boardCall('setQuality', settings.quality);
@@ -2435,6 +2804,10 @@ function applySettings(settings) {
   document.body.classList.toggle('large-text', !!settings.largeText);
   document.body.classList.toggle('high-contrast', !!settings.highContrast);
   document.body.classList.toggle('reduced-motion', !!settings.reducedMotion);
+  if (currentRoom && currentRoom.status === 'playing') {
+    lastHudRenderKey = '';
+    updateTurnUi(); // automation toggles take effect at once
+  }
 }
 function renderVersion() {
   const node = document.getElementById('app-version');
@@ -2557,13 +2930,19 @@ function boot() {
   }
   wireCommunity();
   bindTeamPreference();
-  initBoard();
+  initBoard(window.Community && window.Community.settings
+    ? window.Community.settings().boardStyle : '2d');
+  window.addEventListener('resize', () => boardCall('resize'));
+  window.addEventListener('orientationchange', () => {
+    window.setTimeout(() => boardCall('resize'), 250);
+  });
   UI.initMenu();
   // Smoothness budget: board throttles behind menus, full rate in game.
   document.addEventListener('ludo:screen', (event) => {
     const detail = event.detail || {};
     const mode = detail.screen !== 'lobby' ? 'full'
       : (detail.menu === 'play' ? 'lobby' : 'covered');
+    lastRenderMode = mode;
     boardCall('setRenderMode', mode);
   });
   const lobbyEl = document.getElementById('screen-lobby');
@@ -2596,28 +2975,34 @@ function boot() {
        window.location.hostname === 'localhost')) {
     let swRefreshing = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (swRefreshing) return;
+      // Never force-refresh during gameplay: reload only when the
+      // player armed the update at a safe point (lobby).
+      if (swRefreshing || !updateRefreshArmed || !isUpdateSafePoint()) return;
       swRefreshing = true;
       window.location.reload();
     });
     navigator.serviceWorker.register('sw.js').then((registration) => {
       const showUpdate = (worker) => {
         if (!worker || !navigator.serviceWorker.controller) return;
+        pendingUpdateWorker = worker;
         const banner = document.getElementById('update-banner');
         const refresh = document.getElementById('btn-update-refresh');
         const dismiss = document.getElementById('btn-update-dismiss');
         if (!banner || !refresh) return;
-        banner.hidden = false;
-        // Round 6: dismissible + auto-hide; the banner never blocks
-        // taps (pointer-events only on its buttons, see CSS).
-        const hideTimer = window.setTimeout(() => { banner.hidden = true; }, 20000);
-        const hide = () => {
-          window.clearTimeout(hideTimer);
-          banner.hidden = true;
-        };
+        // Safe point only: mid-game the banner stays hidden and
+        // reappears in the lobby (resetToLobby/maybeShowPendingUpdate).
+        if (isUpdateSafePoint()) maybeShowPendingUpdate();
+        else banner.hidden = true;
+        const hide = () => { banner.hidden = true; };
         if (dismiss) dismiss.onclick = hide;
         refresh.onclick = () => {
+          if (!isUpdateSafePoint()) {
+            hide();
+            UI.toast(t('updateAfterGame'));
+            return;
+          }
           hide();
+          updateRefreshArmed = true;
           worker.postMessage({ type: 'SKIP_WAITING' });
         };
       };

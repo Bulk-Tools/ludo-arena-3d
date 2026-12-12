@@ -327,6 +327,55 @@ Mobile · Performance · Process/Loop · Deferred/Cancelled
   30 min, important mail only).
 - **Where:** outside repo (mail-watch cron).
 
+### 22. 2D interface, not 3D — fix the lag
+- **Date:** 12 Dec 2026, 20:08 PKT · **Category:** UX/Performance
+- **His words:** ask ChatGPT why the browser interface is so laggy,
+  freezing and slow; search Ludo Star's interface; "I need not 3D
+  interface I need 2D interface to reduce the lagging."
+- **Status:** in progress — BUILT as v3.1.0 (one batch #19): flat
+  hybrid SVG board + DOM UI is the default renderer (ChatGPT lag
+  diagnosis folded in: ranked causes, diff state updates,
+  need-based tick, heartbeat never rerenders, A16 budgets, landing
+  never implies online unavailable while connecting, PWA update
+  safe-point only). Static board built once, diffed tokens, no
+  idle rAF; Three.js/board3d.js lazy-loaded only for Settings →
+  Board: 3D, removed from SW precache (~1.3 MB saved), WebGL
+  context released on switch; backdrop blur removed in 2D mode;
+  Ludo Star-style purple home (profile+level strip, big glossy
+  mode buttons, bottom nav restyled; no fake currency/shop, no
+  copied assets/branding); snapshot coalescing + HUD/chat diffs.
+  Server/security unchanged. Not live until the one push +
+  browser play-test (#11); real smoothness proof is Saud's A16.
+- **Where:** `js/board2d.js`, `js/core/board-geometry.js`,
+  `js/core/settings.js` (boardStyle, schema v4), `css/style.css`
+  (body.board-2d), `tests/board2d.test.js`, CHANGELOG 3.1.0,
+  docs/PERFORMANCE.md (diagnosis), RELEASE-CHECKLIST v3.0 evidence
+  (8/8 play-test, commit ab6233f).
+
+### 23. Automation + easy gameplay + dice randomness
+- **Date:** 12 Dec 2026, 20:12 PKT · **Category:** Gameplay/UX
+- **His words:** lots of automation and error correction in
+  gameplay, auto moves where possible, general Ludo rules
+  (Urdu/Pakistani style), easy gameplay, dice tapping easy and
+  smooth, dice randomness even higher.
+- **Status:** in progress — BUILT into v3.1.0 (same batch):
+  auto-move single real choice (identical base pieces on a 6
+  auto-pick first; on by default, clear delay/banner), auto-roll
+  offline on / online off by default, instant no-move pass,
+  tap tolerance to nearest legal pawn, wrong-pawn shake + correct
+  highlight (no error toast), double-tap dice never double-rolls
+  (instant press/haptic/dice tumble, settles on server value),
+  accidental-Leave confirm, resync on mismatch, auto-reclaim seat
+  on reconnect, chat/dice separation, huge dice target + Space/R.
+  Rules audit vs Pakistani/Urdu general rules: no deviation;
+  documented How to Play English + Urdu, tested per rule. Dice:
+  server crypto.randomInt, offline crypto rejection sampling,
+  chi-square tests, Fair Play note. Settings toggles ×9 natural
+  Urdu. Not live until push + play-test (#11).
+- **Where:** `js/core/automation.js`, `js/core/dice-random.js`,
+  `js/main.js` (scheduleAutomation), `js/net.js`, `js/community.js`
+  (toggles), `tests/automation.test.js`, CHANGELOG 3.1.0.
+
 ## Deferred / cancelled (explicit)
 
 - **Voice chat/messages** — cancelled by Saud (#10). Text only.

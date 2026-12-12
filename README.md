@@ -1,6 +1,6 @@
 # Ludo Arena 3D
 
-Online multiplayer 3D Ludo in the browser (v3.0.0). No sign-in: pick
+Online multiplayer Ludo in the browser (v3.1.0). No sign-in: pick
 a name and play. Live online-player count, rooms with invite links,
 quick match, spectate live games, bots fill empty seats, instant
 vs-computer and pass-and-play offline modes, 2v2 team mode
@@ -8,8 +8,11 @@ vs-computer and pass-and-play offline modes, 2v2 team mode
 leaderboards/seasons, text chat with role tags, match history with
 a step-through replay viewer and shareable replay links, and 9
 languages (Urdu in Nastaliq script). Installable PWA; offline games
-never touch the network and their history stays on the device. The board is a real 3D scene (Three.js): wooden
-table, glossy pieces, tumbling dice, synthesized sound — no audio
+never touch the network and their history stays on the device. The
+default board is a fast flat 2D canvas (Ludo Star-style purple
+home, glossy tokens, animated dice) that stays smooth on weak
+phones; a real 3D scene (Three.js) remains an opt-in Settings
+choice, lazy-loaded only when picked. Synthesized sound — no audio
 files, no image assets.
 
 **Security first:** the game is server-authoritative. Dice, moves,
@@ -24,7 +27,7 @@ or move out of turn.
  Browser (static site, Vercel)              Vercel functions (api/)
  ┌──────────────────────────────┐  intents  ┌────────────────────────┐
  │ index.html + css/style.css   │ ────────► │ create-room  join-room │
- │ js/board3d.js  (Three.js)    │  POST     │ quick-match  roll      │
+ │ js/board2d.js  (SVG 2D)     │  POST     │ quick-match  roll      │
  │ js/ui.js + js/main.js        │  /api/*   │ move  tick  rematch …  │
  │ js/net.js  (intents +        │  Bearer   │ _lib/game-service.js   │
  │   read-only listeners)       │  ID token │ _lib/auth.js  _lib/db.js│
@@ -55,7 +58,13 @@ or move out of turn.
   only to this contract, never to Firebase/`/api` directly.
 - `js/services/error-manager.js` — central client error handling
   (log + toast + resync triggers).
-- `js/board3d.js` — Three.js scene: board texture painted on a
+- `js/board2d.js` — default fast board: hybrid SVG board + DOM UI,
+  static board built once, diffed token updates, no idle rAF.
+  Automation (auto-move/auto-roll), tap correction and crypto dice
+  live in `js/core/automation.js` + `js/core/dice-random.js`.
+  `js/core/board-geometry.js` holds the pure 15x15 geometry.
+- `js/board3d.js` — optional Three.js scene (lazy-loaded): board
+  texture painted on a
   2048² canvas, lathe-turned glossy pawns, rounded dice that tumble
   and settle on the server's value, hop/capture/celebrate animations,
   orbit camera with idle sway, quality auto-drop.

@@ -4,6 +4,78 @@ All notable changes to Ludo Arena 3D are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [3.1.0] - 2026-12-12
+
+Saud's orders (register #22 + #23): the 3D browser interface lagged,
+froze and felt slow — build a Ludo Star-style **2D interface, not
+3D** — plus automation, error correction, easy dice tapping and
+higher dice randomness. One batch (#19). Server authority, security
+and features unchanged; automation only sends the same intents a
+tap would. Built and tested locally; not live until pushed +
+play-tested.
+
+### Added
+- Fast flat 2D board (`js/board2d.js`): hybrid **SVG board + DOM
+  UI** (ChatGPT architecture review: crisp at any DPR, individually
+  updatable, semantic board stays the screen-reader interface).
+  15x15 board, coloured corner bases with sockets, star safe
+  squares, centre triangles, glossy symbol tokens, highlight ring
+  pulse (CSS transform/opacity), animated 2D dice, capture flight,
+  home confetti. Static board built once; token updates are
+  diffed (unchanged pawns get no DOM write); **no rAF loop when
+  idle**; exact + generous tap hit-testing with nearest-legal-pawn
+  correction and stack fan-out (`js/core/board-geometry.js`, pure +
+  unit-tested, TRACK asserted identical to the 3D renderer).
+- Settings → Board: **2D Fast (recommended, default)** / 3D.
+  Three.js + board3d.js are dynamic-imported only when 3D is chosen
+  and removed from the service-worker precache (runtime-cached
+  after first online 3D use; offline 2D complete). Switching to 2D
+  disposes the renderer and releases the WebGL context — no hidden
+  canvas. Settings schema v4.
+- Automation + easy gameplay (`js/core/automation.js`, Settings
+  toggles ×9): auto-move when only one real choice exists
+  (identical base pieces on a 6 auto-pick first; on by default,
+  650 ms clear delay + banner), auto-roll (offline on / online off
+  by default), instant no-move pass banner + immediate server
+  resolution, wrong-pawn tap shakes + pulses the correct pieces
+  (no error toast), accidental-Leave confirm, huge dice target
+  with instant press/haptic/sound and dice tumble before the
+  network answer (settles on the authoritative value; double-tap
+  can never double-roll), keyboard Space/R, state resync on
+  mismatch, auto-reclaim of a bot-converted seat on reconnect.
+- Dice randomness audit: server `crypto.randomInt(1, 7)` (fresh
+  entropy, no modulo bias); offline `crypto.getRandomValues` with
+  rejection sampling (`js/core/dice-random.js`, bytes 252-255
+  rejected); chi-square distribution tests for both; fairness note
+  in Fair Play ×9. Pakistani/Urdu general-rules audit documented in
+  How to Play (English + Urdu) and tested rule by rule — no
+  deviation found.
+- Ludo Star-style home (own art, no copied assets/branding, no
+  fake currency/shop): deep purple/blue gradient, profile+level
+  header strip from the real profile, big glossy mode buttons
+  (Quick gold / Private blue / Offline green / Rejoin purple),
+  solid bottom nav with gold active pill. Menu rules unchanged
+  (Play/Social/Compete/Me, ≤5 choices, ≤2 taps).
+- i18n ×9 (527 keys/language): board style, automation toggles,
+  leave confirm, rules/fairness notes, hero kicker now "fast on
+  every phone" (Urdu natural + Nastaliq).
+
+### Changed
+- Ranked lag fixes: no Three.js/WebGL in the default path; 2D mode
+  removes every backdrop-filter blur over the board; RTDB snapshot
+  bursts coalesced to one render per animation frame; identical
+  snapshots diffed out (chat never repaints pawns/HUD); 1.5 s tick
+  is need-based only and heartbeat never rerenders UI; timer loop
+  paints only on displayed-second change.
+- Landing page never implies online is unavailable while
+  connecting (connecting state keeps buttons enabled); PWA update
+  banner/refresh only at a safe point (lobby) — never a
+  force-refresh during gameplay.
+- Version 3.1.0 synced (package, client constant, server
+  `SERVER_VERSION`, SW cache, footer); validate enforces the
+  lazy-3D guards (no static Board3D import, no three in 2D path,
+  no precache of board3d/three).
+
 ## [3.0.0] - 2026-12-12
 
 Milestone 10 Release hardening + replay/history, ONE batch per

@@ -2168,3 +2168,200 @@ body:has(.semantic-board[open]) .fps-meter { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .replay-panel { animation: none; }
 }
+
+/* ---------- v3.1.0: fast 2D board + Ludo Star-style home ----------
+ * Saud (12 Dec 20:08): the 3D browser interface lagged/freezed on
+ * phones. Default is now a flat 2D board over a deep purple/blue
+ * gradient home with big glossy mode buttons. Crucially, 2D mode
+ * removes every backdrop-filter blur over the board (a top GPU
+ * cost on low-end Android) and uses near-solid panels instead.
+ * 3D remains an opt-in Settings choice with the previous theme. */
+body.board-2d {
+  --bg: #241847;
+  --panel: rgba(43, 30, 92, 0.94);
+  --panel-solid: #2b1e5c;
+  --border: rgba(239, 194, 106, 0.4);
+  --border-soft: rgba(255, 255, 255, 0.16);
+  --muted: #cdc3f2;
+  background:
+    radial-gradient(ellipse 90% 60% at 50% 0%, #5b3ea8 0%, transparent 60%),
+    linear-gradient(180deg, #3b2a6e 0%, #2a1c5c 45%, #1c1142 100%);
+}
+body.board-2d #vignette { display: none; }
+body.board-2d .panel, body.board-2d .hero, body.board-2d .online-note,
+body.board-2d .lobby-footer, body.board-2d .online-pill,
+body.board-2d .icon-btn, body.board-2d .name-btn, body.board-2d .lang-select,
+body.board-2d .main-nav, body.board-2d .chat-panel,
+body.board-2d .turn-banner, body.board-2d .hud-player,
+body.board-2d .move-log, body.board-2d .semantic-board,
+body.board-2d .modal-panel, body.board-2d .winner-panel,
+body.board-2d .name-panel, body.board-2d .room-panel,
+body.board-2d .replay-panel, body.board-2d .toast,
+body.board-2d .invite-banner, body.board-2d .reconnect-banner,
+body.board-2d .update-banner, body.board-2d .spectator-banner {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+body.board-2d .panel {
+  background: linear-gradient(180deg, rgba(58, 41, 122, 0.96), rgba(38, 25, 88, 0.96));
+  border-radius: 22px;
+}
+body.board-2d .hero {
+  background: linear-gradient(180deg, rgba(91, 62, 168, 0.55), rgba(43, 30, 92, 0.35));
+  border: 1px solid rgba(239, 194, 106, 0.35);
+  border-radius: 26px;
+}
+body.board-2d .hero-title {
+  text-shadow: 0 3px 0 rgba(90, 50, 0, 0.55), 0 10px 28px rgba(0, 0, 0, 0.55);
+}
+/* Big glossy mode buttons (Quick / Private / Offline / Rejoin). */
+body.board-2d .lobby-actions .btn-big {
+  min-height: 62px;
+  border-radius: 18px;
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  box-shadow: 0 6px 0 rgba(0, 0, 0, 0.35), 0 14px 28px rgba(0, 0, 0, 0.4),
+    inset 0 2px 2px rgba(255, 255, 255, 0.55);
+}
+body.board-2d .lobby-actions .btn-big:active {
+  transform: translateY(3px);
+  box-shadow: 0 3px 0 rgba(0, 0, 0, 0.35), 0 8px 18px rgba(0, 0, 0, 0.4),
+    inset 0 2px 2px rgba(255, 255, 255, 0.55);
+}
+body.board-2d #btn-quick {
+  background: linear-gradient(180deg, #ffd968, #f0a500 55%, #d98a00);
+  color: #3a2400;
+  border: 2px solid #ffe9a8;
+}
+body.board-2d #btn-open-create {
+  background: linear-gradient(180deg, #4fc3f7, #1f66d1 60%, #174f9e);
+  color: #fff; border: 2px solid #b3e5fc;
+}
+body.board-2d #btn-open-vs {
+  background: linear-gradient(180deg, #7be495, #159947 60%, #0d7033);
+  color: #fff; border: 2px solid #c8f7d4;
+}
+body.board-2d #btn-rejoin-open {
+  background: linear-gradient(180deg, #ce93d8, #8e24aa 60%, #6a1b9a);
+  color: #fff; border: 2px solid #f3e5f5;
+}
+/* Profile + level header strip (real profile data only). */
+.home-profile-strip {
+  display: flex; align-items: center; gap: 12px;
+  margin: 0 auto 14px; max-width: 560px;
+  padding: 10px 16px; border-radius: 999px;
+  background: rgba(28, 17, 66, 0.85);
+  border: 1px solid rgba(239, 194, 106, 0.45);
+}
+.home-avatar {
+  width: 44px; height: 44px; flex: none;
+  display: grid; place-items: center;
+  font-size: 24px; border-radius: 50%;
+  background: linear-gradient(180deg, #ffd968, #f0a500);
+  border: 2px solid #ffe9a8;
+}
+.home-profile-text { display: flex; flex-direction: column; min-width: 0; }
+.home-profile-text strong {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.home-profile-level { color: var(--gold-bright); font-size: 13px; font-weight: 700; }
+/* Bottom nav: solid purple bar, gold active pill (no blur in 2D). */
+body.board-2d .main-nav {
+  background: rgba(28, 17, 66, 0.97);
+  border-top: 1px solid rgba(239, 194, 106, 0.35);
+}
+body.board-2d .main-nav-btn.is-active {
+  background: linear-gradient(180deg, #ffd968, #f0a500);
+  color: #3a2400; border-radius: 14px;
+}
+body.board-2d .board2d-svg {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  display: block; touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+/* SVG board pulses are transform/opacity only (compositor-cheap);
+   no JS rAF runs for them and the loop is idle when nothing moves. */
+.board2d-token .board2d-ring-outer {
+  stroke: #22d3ee; stroke-width: 7; opacity: 0;
+  transform-box: fill-box; transform-origin: center;
+}
+.board2d-token .board2d-ring-inner {
+  stroke: #ffffff; stroke-width: 5; opacity: 0;
+}
+.board2d-token.is-highlighted .board2d-ring-outer {
+  opacity: 1; animation: board2d-ring-pulse 1s ease-in-out infinite;
+}
+.board2d-token.is-highlighted .board2d-ring-inner { opacity: 1; }
+.board2d-token.is-highlighted .board2d-token-bob {
+  animation: board2d-token-bob 1s ease-in-out infinite;
+}
+.board2d-svg.board2d-nudge .board2d-token.is-highlighted .board2d-ring-outer {
+  animation-duration: .24s;
+}
+.board2d-token.is-wrong .board2d-token-shake {
+  animation: board2d-token-shake .45s ease-in-out;
+}
+.board2d-turn-glow { animation: board2d-glow-pulse 1.6s ease-in-out infinite; }
+.board2d-dice-inner { transform-box: fill-box; transform-origin: center; }
+.board2d-dice-inner.is-rolling { animation: board2d-dice-roll .42s ease-in-out infinite; }
+.board2d-svg.board2d-low .board2d-token-shadow,
+.board2d-svg.board2d-low .board2d-token-gloss { display: none; }
+.board2d-svg.board2d-paused .board2d-token-bob,
+.board2d-svg.board2d-paused .board2d-ring-outer,
+.board2d-svg.board2d-paused .board2d-turn-glow,
+.board2d-svg.board2d-paused .board2d-dice-inner {
+  animation-play-state: paused;
+}
+.board2d-svg.board2d-reduced .board2d-token-bob,
+.board2d-svg.board2d-reduced .board2d-ring-outer,
+.board2d-svg.board2d-reduced .board2d-turn-glow,
+.board2d-svg.board2d-reduced .board2d-dice-inner,
+.board2d-svg.board2d-reduced .board2d-token-shake { animation: none; }
+@keyframes board2d-ring-pulse {
+  0%, 100% { transform: scale(1); opacity: .75; }
+  50% { transform: scale(1.14); opacity: 1; }
+}
+@keyframes board2d-token-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-7px); }
+}
+@keyframes board2d-token-shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-7px); }
+  55% { transform: translateX(7px); }
+  80% { transform: translateX(-4px); }
+}
+@keyframes board2d-glow-pulse {
+  0%, 100% { opacity: .45; }
+  50% { opacity: .9; }
+}
+@keyframes board2d-dice-roll {
+  0%, 100% { transform: translateY(0) rotate(-7deg); }
+  50% { transform: translateY(-16px) rotate(9deg); }
+}
+/* Huge dice touch target: the whole dice card, instant press. */
+.dice-btn {
+  min-width: 118px; min-height: 118px;
+  padding: 12px 16px; margin: -12px -16px;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.dice-btn.is-pressing .dice-face,
+.dice-btn.can-roll:active .dice-face {
+  transform: scale(.92) rotate(-4deg); animation: none;
+}
+@media (max-width: 760px) {
+  /* Chat stays top-right, dice bottom-centre: no misclick overlap. */
+  .chat-panel {
+    top: calc(118px + var(--safe-top)); bottom: auto;
+    max-height: calc(100dvh - 118px - 170px);
+  }
+}
+/* High contrast still wins over the purple theme. */
+body.board-2d.high-contrast {
+  --panel: rgba(10, 8, 6, 0.97); --muted: #e6d9bd;
+  background: #000;
+}
+body.board-2d.high-contrast .panel, body.board-2d.high-contrast .hero,
+body.board-2d.high-contrast .main-nav { background: #0a0806; }

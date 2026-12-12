@@ -54,6 +54,7 @@
   // (chatState === 'expanded') for the existing badge logic.
   var chatState = 'closed';
   var chatPeekDismissedFor = 0; // message count at peek dismissal
+  var lastRoomChatKey = ''; // diff guard: unchanged chat never re-renders
   function chatIsMobile() {
     return !!(window.matchMedia &&
       window.matchMedia('(max-width: 760px)').matches);
@@ -113,7 +114,9 @@
     // corrupt/future shapes validate to canonical settings.
     return window.SettingsCore
       ? window.SettingsCore.migrate(raw, prefersReduced)
-      : { volume: 0.9, quality: 'auto', autoRotate: true, largeText: false,
+      : { volume: 0.9, quality: 'auto', boardStyle: '2d', autoRotate: true,
+          autoMove: true, autoRollOffline: true, autoRollOnline: false,
+          haptics: true, largeText: false,
           reducedMotion: prefersReduced, highContrast: false, showFps: false };
   }
   var settings = loadSettings();
@@ -206,6 +209,7 @@
       para(body, t('howto3'));
       para(body, t('howto4'));
       para(body, t('howto5'));
+      para(body, t('howto6'));
       heading(body, t('keyboard'));
       para(body, t('howtoKeys'));
       heading(body, t('teamRulesTitle'));
@@ -230,6 +234,7 @@
       para(body, t('fair3'));
       para(body, t('fair4'));
       para(body, t('fair5'));
+      para(body, t('fair6'));
     }, showFairPlay);
   }
   function showSettings() {
@@ -275,6 +280,40 @@
         saveSettings();
       });
       row('quality', quality);
+
+      // Board style (v3.1.0): 2D Fast is the default; 3D lazy-loads
+      // Three.js only when chosen, so phones never pay for it.
+      var boardStyle = el('select', 'text-input');
+      [['2d', t('boardFast2d')], ['3d', t('board3dStyle')]].forEach(function (pair) {
+        var opt = el('option', null, pair[1]);
+        opt.value = pair[0];
+        if ((settings.boardStyle || '2d') === pair[0]) opt.selected = true;
+        boardStyle.appendChild(opt);
+      });
+      boardStyle.addEventListener('change', function () {
+        settings.boardStyle = boardStyle.value;
+        saveSettings();
+      });
+      row('boardStyle', boardStyle);
+      para(body, t('boardStyleHint'));
+
+      // Automation (Saud 12 Dec 20:12): easy gameplay toggles.
+      // Auto-move on; auto-roll on offline, off online by default.
+      heading(body, t('automation'));
+      [['autoMove', 'autoMove'], ['autoRollOffline', 'autoRollOffline'],
+       ['autoRollOnline', 'autoRollOnline'], ['haptics', 'haptics']
+      ].forEach(function (pair) {
+        var check = el('input');
+        check.type = 'checkbox';
+        check.checked = pair[0] === 'autoRollOnline'
+          ? settings[pair[0]] === true : settings[pair[0]] !== false;
+        check.addEventListener('change', function () {
+          settings[pair[0]] = check.checked;
+          saveSettings();
+        });
+        row(pair[1], check);
+      });
+      para(body, t('autoMoveHint'));
 
       [['autoRotate', 'autoRotate'], ['largeText', 'largeText'],
        ['reducedMotion', 'reducedMotion'], ['highContrast', 'highContrast'],
@@ -478,6 +517,25 @@
     }
   }
   function renderProfile() {
+    // Ludo Star-style home header: avatar + name + level/rating on
+    // the Play screen, from the real profile (no fake currency).
+    var strip = $('home-profile-strip');
+    if (strip) {
+      if (profile) {
+        strip.hidden = false;
+        var av = strip.querySelector('.home-avatar');
+        if (av) av.textContent = AVATARS[profile.avatar] || '⭐';
+        var nm = $('home-profile-name');
+        if (nm) nm.textContent =
+          (flagEmoji(profile.flag) ? flagEmoji(profile.flag) + ' ' : '') +
+          profile.name;
+        var lv = $('home-profile-level');
+        if (lv) lv.textContent = t('level') + ' ' + profile.level +
+          ' · ' + t('rating') + ' ' + profile.rating;
+      } else {
+        strip.hidden = true;
+      }
+    }
     var card = $('profile-card');
     if (!card) return;
     card.textContent = '';
@@ -1087,6 +1145,7 @@
   function resetChat() {
     chatSeenCount = 0;
     chatPeekDismissedFor = 0;
+    lastRoomChatKey = '';
     setChatState(nextChatState(chatState, 'reset', chatIsMobile()));
   }
   function renderRoomChat(room, role) {
@@ -1096,7 +1155,19 @@
     var inRoom = !!room && room.status !== undefined;
     panel.hidden = !inRoom;
     syncRecoveryPoll(inRoom && role && role.host ? room.id : null);
-    if (!inRoom) { chatSeenCount = 0; return; }
+    if (!inRoom) { chatSeenCount = 0; lastRoomChatKey = ''; return; }
+    // Diff state updates: a pawn/dice snapshot with identical chat
+    // must not rebuild chat DOM (and vice versa in main.js).
+    var chatKey = JSON.stringify([
+      room.id, room.chat || [], room.muted || null,
+      !!(room.options && room.options.teamMode),
+      !!(role && role.host),
+      Object.keys((profile && profile.blocked) || {}).sort(),
+      profileCreds && profileCreds.playerId,
+      window.I18N && window.I18N.lang(), chatState
+    ]);
+    if (chatKey === lastRoomChatKey) return;
+    lastRoomChatKey = chatKey;
     var lines = $('chat-lines');
     var blockedMap = (profile && profile.blocked) || {};
     var chat = dedupeChat(room.chat || []).filter(function (m) {

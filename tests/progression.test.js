@@ -412,8 +412,8 @@ async function serverTests() {
     !ratingRows.some((r) => r.playerId === 'P2'),
     'leaderboard: rating tab hides low distinct-opponent farmers');
   check(I18N.LANGS.every((l) =>
-    Object.keys(I18N.STRINGS[l.code]).length === 510),
-    'i18n: 510 keys x9');
+    Object.keys(I18N.STRINGS[l.code]).length === 527),
+    'i18n: 527 keys x9');
   const css = fs.readFileSync(path.join(__dirname, '..', 'css/style.css'), 'utf8');
   check(css.includes('[dir="rtl"] .semantic-board') &&
     css.includes('.semantic-board summary') &&

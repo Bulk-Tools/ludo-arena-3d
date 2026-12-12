@@ -238,7 +238,7 @@ const uiJs = read('js/ui.js');
 {
   const v1 = { volume: 0.5, quality: 'high', largeText: true, junk: 1 };
   const migrated = Settings.migrate(v1, false);
-  check(migrated.v === 2 && migrated.volume === 0.5 &&
+  check(migrated.v === 4 && migrated.volume === 0.5 &&
     migrated.quality === 'high' && migrated.largeText === true &&
     !('junk' in migrated), 'settings v1 migrates, unknown keys dropped');
   const corrupt = Settings.migrate(
@@ -247,7 +247,7 @@ const uiJs = read('js/ui.js');
     corrupt.reducedMotion === true,
     'settings corrupt values validated/clamped');
   check(Settings.migrate(null, false).quality === 'auto' &&
-    Settings.migrate('garbage', false).v === 2,
+    Settings.migrate('garbage', false).v === 4,
     'settings garbage falls back to defaults');
   check(Settings.defaults(false).showFps === false,
     'reset defaults defined');

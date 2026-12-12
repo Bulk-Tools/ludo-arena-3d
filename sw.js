@@ -6,7 +6,7 @@
  * cache-first strategy served the OLD index/JS/CSS on the first load
  * after every deploy, so shipped fixes appeared not to take effect
  * live. Now: try network, update cache, fall back to cache offline. */
-const CACHE = 'ludo-arena-v3.0.0';
+const CACHE = 'ludo-arena-v3.1.0';
 const SHELL = [
   './', './index.html', './css/style.css', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png',
@@ -15,12 +15,15 @@ const SHELL = [
   './js/core/validation.js',
   './js/core/dice-orientation.js', './js/core/perf.js', './js/core/offline.js',
   './js/core/events.js', './js/core/progression.js', './js/core/settings.js',
-  './js/core/replay.js',
+  './js/core/replay.js', './js/core/board-geometry.js',
+  './js/core/automation.js', './js/core/dice-random.js',
   './js/services/error-manager.js', './js/sound.js',
   './js/net.js', './js/transport/transport.js',
   './js/transport/online-transport.js', './js/transport/local-transport.js',
   './js/ui.js', './js/community.js', './js/main.js',
-  './js/board3d.js', './js/firebase-config.js', './lib/three.module.js'
+  './js/board2d.js', './js/firebase-config.js'
+  // NOT precached (v3.1.0): './js/board3d.js' + './lib/three.module.js'
+  // load lazily only for Board: 3D and are runtime-cached then.
 ];
 self.addEventListener('install', (event) => {
   // No skipWaiting here: main.js shows an update prompt and only then

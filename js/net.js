@@ -33,12 +33,13 @@
   if (typeof module === "object" && module.exports) {
     module.exports = factory(
       require("./core/game-config.js"), require("./core/validation.js"),
-      require("./core/events.js"), require("./core/replay.js"));
+      require("./core/events.js"), require("./core/replay.js"),
+      require("./core/dice-random.js"));
   } else {
     root.Net = factory(root.GameConfig, root.Validation, root.GameEvents,
-      root.LudoReplay);
+      root.LudoReplay, root.LudoDiceRandom);
   }
-})(typeof self !== "undefined" ? self : this, function (gameConfig, validation, gameEvents, replayCore) {
+})(typeof self !== "undefined" ? self : this, function (gameConfig, validation, gameEvents, replayCore, diceRandom) {
   "use strict";
 
   // ---------------------------------------------------------------- helpers
@@ -297,7 +298,7 @@
 
   /*
    * Latency instrumentation (Milestone 5): RTT is timed on EXISTING
-   * intents (tick every 1.5 s in a room, roll/move/chat otherwise) —
+   * intents (need-based tick in a room, roll/move/chat otherwise) —
    * no ping endpoint, no extra load. Quality thresholds (median of
    * the last samples): good <= 250 ms, fair <= 700 ms, poor above.
    * Turn-based Ludo stays playable well past "fair"; the label is a
@@ -568,6 +569,9 @@
     var latencySamples = []; // {action, ms, ok, at}, newest last, cap 30
     var pendingBotKey = null;
     var pendingBotTimer = null;
+    var lastRoomEmitKey = null;
+    var lastOnlineEmitCount = null;
+    var lastTickAt = 0;
     var rollInFlight = false;
     var moveInFlightSeq = -1;
 
@@ -610,17 +614,28 @@
     }
 
     function emitRoom() {
+      // Diff state updates: identical snapshots (heartbeat echoes,
+      // duplicate listener fires) never reach the UI/board/chat.
+      var key = JSON.stringify([room, role]);
+      if (key === lastRoomEmitKey) return;
+      lastRoomEmitKey = key;
       var snapshot = room ? clone(room) : null;
       var r = clone(role);
       roomCbs.slice().forEach(function (cb) { cb(clone(snapshot), clone(r)); });
     }
     function emitOnline() {
       var count = onlineCount();
+      if (count === lastOnlineEmitCount) return; // heartbeat: no UI work
+      lastOnlineEmitCount = count;
       onlineCbs.slice().forEach(function (cb) { cb(count); });
     }
     function emitListSub(sub) {
       if (!sub.raw) return;
-      sub.cb(summarizeRooms(sub.raw, now(), presenceMap, presenceLoaded));
+      var summary = summarizeRooms(sub.raw, now(), presenceMap, presenceLoaded);
+      var key = JSON.stringify(summary);
+      if (key === sub.lastSummaryKey) return;
+      sub.lastSummaryKey = key;
+      sub.cb(summary);
     }
     function emitAllLists() { listSubs.slice().forEach(emitListSub); }
 
@@ -710,6 +725,22 @@
         if (recovering) {
           setConnectionState("recovering");
           resync().then(function () {
+            // Auto-rejoin seat: if bot takeover converted our seat
+            // while we were gone, reclaim it with the private token
+            // from the original join — no manual code entry.
+            var seat = role.seat;
+            var converted = seat !== null && room && room.seats[seat] &&
+              room.seats[seat].bot;
+            if (roomId && lastRejoin && lastRejoin.roomId === roomId &&
+                lastRejoin.rejoinToken && (seat === null || converted) &&
+                typeof session.reclaimSeat === "function") {
+              return session.reclaimSeat(roomId,
+                { token: lastRejoin.rejoinToken }).catch(function () {
+                  return null; // manual rejoin link remains available
+                });
+            }
+            return null;
+          }).then(function () {
             if (connected) setConnectionState("connected");
           });
         } else {
@@ -912,10 +943,57 @@
       pendingBotKey = null;
     }
 
+    /*
+     * Need-based server tick (v3.1.0 lag audit): the old 1.5 s tick
+     * POSTed forever in every room. Now the local check still runs
+     * on that cadence (cheap, no network/UI), but the intent is sent
+     * only when the server actually has work: pass/forfeit waiting,
+     * turn deadline near/passed, a human seat absent (takeover/host
+     * migration), or a 15 s safety heartbeat inside a live room.
+     * Finished rooms never tick. Presence heartbeat never renders UI.
+     */
+    function tickNeeded() {
+      if (!roomId || !room || room.status === "finished") return false;
+      var t = now();
+      if (t - lastTickAt >= 15000) return true; // safety heartbeat
+      var i, seat;
+      for (i = 0; i < 4; i++) {
+        seat = room.seats[i];
+        if (seat && !seat.bot && presenceLoaded && !isPresent(seat.uid)) {
+          return true;
+        }
+      }
+      if (room.status === "waiting") {
+        return !!(presenceLoaded && room.host && !isPresent(room.host));
+      }
+      if (room.status !== "playing" || !room.state) return false;
+      var state = room.state;
+      if (state.winner !== null) return false;
+      if (state.dice) {
+        var sixBonus = !room.options || room.options.sixBonus !== false;
+        if (sixBonus && state.dice.value === 6 && state.sixStreak >= 2) {
+          return true; // three-6s forfeit waiting
+        }
+        try {
+          if (rules().legalMovesForTurn(clone(state.pieces), state.turn,
+              state.dice.value, room.options).length === 0) return true;
+        } catch (e) { return true; } // let the server resolve it
+      }
+      var turnSecs = room.options && room.options.turnSeconds;
+      if (turnSecs) {
+        var base = (state.dice && state.dice.ts) ||
+          (state.lastMove && state.lastMove.ts) ||
+          room.startedAt || room.createdAt;
+        if (base && base + turnSecs * 1000 <= t + 2000) return true;
+      }
+      return false;
+    }
     function startTick() {
       if (tickTimer) return;
       tickTimer = scheduler.setInterval(function () {
         if (destroyed || !roomId) return;
+        if (!tickNeeded()) return;
+        lastTickAt = now();
         // Server advances expired turns, resolves passes, handles
         // takeover/host migration. Result is intentionally ignored.
         intent("tick", { roomId: roomId });
@@ -1424,6 +1502,8 @@
     var onlineCbs = [];
     var listSubs = []; // {cb, raw, unsub}
     var pending = {}; // schedule key -> timer id
+    var lastRoomEmitKey = null;
+    var lastOnlineEmitCount = null;
     var absentSince = {}; // uid -> ts first noticed absent
     var lastAutoAct = { key: null, at: 0 };
     var claimAttemptAt = 0;
@@ -1506,17 +1586,28 @@
     }
 
     function emitRoom() {
+      // Diff state updates: identical snapshots (heartbeat echoes,
+      // duplicate listener fires) never reach the UI/board/chat.
+      var key = JSON.stringify([room, role]);
+      if (key === lastRoomEmitKey) return;
+      lastRoomEmitKey = key;
       var snapshot = room ? clone(room) : null;
       var r = clone(role);
       roomCbs.slice().forEach(function (cb) { cb(clone(snapshot), clone(r)); });
     }
     function emitOnline() {
       var count = onlineCount();
+      if (count === lastOnlineEmitCount) return; // heartbeat: no UI work
+      lastOnlineEmitCount = count;
       onlineCbs.slice().forEach(function (cb) { cb(count); });
     }
     function emitListSub(sub) {
       if (!sub.raw) return;
-      sub.cb(summarizeRooms(sub.raw, now(), presenceMap, presenceLoaded));
+      var summary = summarizeRooms(sub.raw, now(), presenceMap, presenceLoaded);
+      var key = JSON.stringify(summary);
+      if (key === sub.lastSummaryKey) return;
+      sub.lastSummaryKey = key;
+      sub.cb(summary);
     }
     function emitAllLists() { listSubs.slice().forEach(emitListSub); }
 
@@ -1565,7 +1656,12 @@
       }
       var id = roomId;
       var expectedSeq = state.moveSeq;
-      var value = Math.min(6, Math.max(1, 1 + Math.floor(random() * 6)));
+      // Production offline dice: crypto.getRandomValues with
+      // rejection sampling (no modulo bias). An injected opts.random
+      // is a test-only deterministic source.
+      var value = typeof opts.random === "function"
+        ? Math.min(6, Math.max(1, 1 + Math.floor(random() * 6)))
+        : diceRandom.rollDie();
       var ts = now();
       return transport.transaction("rooms/" + id + "/state", function (current) {
         var cur = normalizeState(current);
@@ -1828,7 +1924,7 @@
           var primary = seat.bot
             ? iAmDriver
             : (turnSeat === mySeatIndex() || (iAmDriver && !isPresent(seat.uid)));
-          var delay = forfeit ? 600 : 900; // let players see the roll first
+          var delay = 250; // banner is instant; resolve the pass at once
           var seq1 = state.moveSeq;
           if (primary) {
             schedule("resolve-" + seq1, delay, function () { writePass(seq1); });
@@ -1929,6 +2025,7 @@
     }
 
     function tick() {
+      if (!room || room.status === "finished") return; // tick only when needed
       updateAbsent();
       checkAway();
       evaluate();
