@@ -75,17 +75,21 @@ function callHandler(handler, token, body) {
   });
 }
 
+const actionEndpoint = require('../api/action.js');
+function endpoint(action) {
+  return (req, res) => actionEndpoint({ query: { action }, ...req }, res);
+}
 const api = {
-  createRoom: require('../api/create-room.js'),
-  joinRoom: require('../api/join-room.js'),
-  leaveRoom: require('../api/leave-room.js'),
-  addBot: require('../api/add-bot.js'),
-  startGame: require('../api/start-game.js'),
-  roll: require('../api/roll.js'),
-  move: require('../api/move.js'),
-  tick: require('../api/tick.js'),
-  spectateJoin: require('../api/spectate-join.js'),
-  spectateLeave: require('../api/spectate-leave.js')
+  createRoom: endpoint('create-room'),
+  joinRoom: endpoint('join-room'),
+  leaveRoom: endpoint('leave-room'),
+  addBot: endpoint('add-bot'),
+  startGame: endpoint('start-game'),
+  roll: endpoint('roll'),
+  move: endpoint('move'),
+  tick: endpoint('tick'),
+  spectateJoin: endpoint('spectate-join'),
+  spectateLeave: endpoint('spectate-leave')
 };
 
 async function readRoom(roomId, token) {

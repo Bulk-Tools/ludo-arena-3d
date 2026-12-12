@@ -47,6 +47,11 @@ or move out of turn.
   and the local session used for vs-computer (in-memory transport,
   same game-flow code, no server — that mode has no scores to
   protect).
+- `api/action.js` — the single serverless dispatcher for all fourteen
+  intent endpoints (`/api/create-room` … `/api/spectate-leave`, rewritten
+  in `vercel.json`): method/body checks, token verification, per-action
+  rate limits, then the game service. One function because the Vercel
+  Hobby plan caps deployments at 12 functions.
 - `api/_lib/game-service.js` — every state transition: rooms, seats,
   host migration, dice (`crypto.randomInt`), move legality, extra
   turns, captures, winner, turn timer, disconnect takeover/reclaim,

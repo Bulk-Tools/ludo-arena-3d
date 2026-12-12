@@ -4,6 +4,15 @@ All notable changes to Ludo Arena 3D are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.0.1] - 2026-12-12
+
+### Changed
+- All fourteen intent endpoints now run through one dispatcher
+  (`api/action.js`, rewritten from the unchanged `/api/<action>` URLs in
+  `vercel.json`) because the Vercel Hobby plan allows at most 12
+  serverless functions per deployment. Auth, rate limits, body caps and
+  the game service are untouched; unknown actions return 404.
+
 ## [1.0.0] - 2026-12-12
 
 ### Added

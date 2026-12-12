@@ -1,5 +1,21 @@
 {
   "cleanUrls": true,
+  "rewrites": [
+    { "source": "/api/create-room", "destination": "/api/action?action=create-room" },
+    { "source": "/api/join-room", "destination": "/api/action?action=join-room" },
+    { "source": "/api/leave-room", "destination": "/api/action?action=leave-room" },
+    { "source": "/api/quick-match", "destination": "/api/action?action=quick-match" },
+    { "source": "/api/set-ready", "destination": "/api/action?action=set-ready" },
+    { "source": "/api/add-bot", "destination": "/api/action?action=add-bot" },
+    { "source": "/api/remove-bot", "destination": "/api/action?action=remove-bot" },
+    { "source": "/api/start-game", "destination": "/api/action?action=start-game" },
+    { "source": "/api/roll", "destination": "/api/action?action=roll" },
+    { "source": "/api/move", "destination": "/api/action?action=move" },
+    { "source": "/api/tick", "destination": "/api/action?action=tick" },
+    { "source": "/api/rematch", "destination": "/api/action?action=rematch" },
+    { "source": "/api/spectate-join", "destination": "/api/action?action=spectate-join" },
+    { "source": "/api/spectate-leave", "destination": "/api/action?action=spectate-leave" }
+  ],
   "headers": [
     {
       "source": "/(.*)",

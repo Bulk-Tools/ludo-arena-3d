@@ -1,0 +1,101 @@
+'use strict';
+/**
+ * POST /api/<action> — single dispatcher for every game intent.
+ *
+ * All fourteen intent endpoints (create-room, join-room, leave-room,
+ * quick-match, set-ready, add-bot, remove-bot, start-game, roll, move,
+ * tick, rematch, spectate-join, spectate-leave) are rewritten to this one
+ * serverless function by vercel.json, because the Vercel Hobby plan allows
+ * at most 12 functions per deployment. The public URLs are unchanged.
+ *
+ * Security model is identical to the former per-action wrappers: the
+ * caller's Firebase ID token is verified, requests are rate-limited by
+ * uid (tick gets a higher budget), and every state decision is delegated
+ * to the game service. The request body can only express an intent; it
+ * can never write state. Unknown actions are rejected before any work.
+ */
+const auth = require('./_lib/auth');
+const ratelimit = require('./_lib/ratelimit');
+const { getDefaultService } = require('./_lib/game-service');
+
+const MAX_BODY_CHARS = 8192;
+
+// action name (public URL) -> game-service method + per-uid rate budget.
+const ACTIONS = {
+  'create-room': { method: 'createRoom', rate: 40 },
+  'join-room': { method: 'joinRoom', rate: 40 },
+  'leave-room': { method: 'leaveRoom', rate: 40 },
+  'quick-match': { method: 'quickMatch', rate: 40 },
+  'set-ready': { method: 'setReady', rate: 40 },
+  'add-bot': { method: 'addBot', rate: 40 },
+  'remove-bot': { method: 'removeBot', rate: 40 },
+  'start-game': { method: 'startGame', rate: 40 },
+  'roll': { method: 'roll', rate: 40 },
+  'move': { method: 'move', rate: 40 },
+  'tick': { method: 'tick', rate: 120 },
+  'rematch': { method: 'rematch', rate: 40 },
+  'spectate-join': { method: 'spectateJoin', rate: 40 },
+  'spectate-leave': { method: 'spectateLeave', rate: 40 }
+};
+
+function actionFromRequest(req) {
+  if (req.query && typeof req.query.action === 'string') return req.query.action;
+  if (typeof req.url === 'string') {
+    try {
+      const url = new URL(req.url, 'http://localhost');
+      const fromQuery = url.searchParams.get('action');
+      if (fromQuery) return fromQuery;
+      const parts = url.pathname.split('/').filter(Boolean);
+      if (parts.length === 2 && parts[0] === 'api') return parts[1];
+    } catch (parseErr) {
+      return null;
+    }
+  }
+  return null;
+}
+
+module.exports = async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', 'POST');
+    return res.status(405).json({ ok: false, error: 'Method not allowed' });
+  }
+  const actionName = actionFromRequest(req);
+  const action = actionName ? ACTIONS[actionName] : undefined;
+  if (!action) {
+    return res.status(404).json({ ok: false, error: 'Unknown action' });
+  }
+  let body = req.body;
+  if (Buffer.isBuffer(body)) body = body.toString('utf8');
+  if (typeof body === 'string') {
+    if (body.length > MAX_BODY_CHARS) {
+      return res.status(413).json({ ok: false, error: 'Body too large' });
+    }
+    try {
+      body = body ? JSON.parse(body) : {};
+    } catch (parseErr) {
+      return res.status(400).json({ ok: false, error: 'Invalid JSON body' });
+    }
+  }
+  if (body === undefined || body === null) body = {};
+  if (typeof body !== 'object' || Array.isArray(body)) {
+    return res.status(400).json({ ok: false, error: 'Invalid JSON body' });
+  }
+  if (JSON.stringify(body).length > MAX_BODY_CHARS) {
+    return res.status(413).json({ ok: false, error: 'Body too large' });
+  }
+  try {
+    const uid = await auth.verifyPlayer(req);
+    if (!ratelimit.allow(uid, action.rate)) {
+      return res.status(429).json({ ok: false, error: 'Too many requests' });
+    }
+    const result = await getDefaultService()[action.method](uid, body);
+    return res.status(result.status).json(result.body);
+  } catch (err) {
+    if (err && err.status === 401) {
+      return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    }
+    console.error('api/' + actionName + ' failed:', err && err.message);
+    return res.status(500).json({ ok: false, error: 'Server error' });
+  }
+};

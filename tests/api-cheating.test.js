@@ -775,7 +775,9 @@ async function concurrentIntents() {
 }
 
 async function endpointChecks() {
-  const rollEndpoint = require('../api/roll');
+  const actionEndpoint = require('../api/action');
+  const rollEndpoint = (req, res) =>
+    actionEndpoint({ query: { action: 'roll' }, ...req }, res);
   function mockRes() {
     return {
       statusCode: null,
@@ -802,6 +804,15 @@ async function endpointChecks() {
     res
   );
   check(res.statusCode === 413, 'endpoint oversized body is 413');
+  res = mockRes();
+  await actionEndpoint(
+    { method: 'POST', headers: {}, body: {}, query: { action: 'set-score' } },
+    res
+  );
+  check(res.statusCode === 404 && res.payload.ok === false, 'unknown action is 404');
+  res = mockRes();
+  await actionEndpoint({ method: 'POST', headers: {}, body: {} }, res);
+  check(res.statusCode === 404, 'missing action is 404');
 }
 
 // ------------------------------------------------------------------- main
