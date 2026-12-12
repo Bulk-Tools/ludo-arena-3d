@@ -207,7 +207,16 @@
     // primary and the nav must never cover dice/chat (Saud 14:33).
     var nav = $('#main-nav');
     if (nav) nav.hidden = name !== 'lobby';
+    var screenChanged = document.body.getAttribute('data-screen') !== name;
     document.body.setAttribute('data-screen', name);
+    // v3.1.3: every screen CHANGE starts at the top — leaving a
+    // game must not return Home scrolled mid-page with hero clipped.
+    // (Guarded: showScreen also fires on every room snapshot.)
+    if (screenChanged) {
+      if (lobby) lobby.scrollTop = 0;
+      if (room) room.scrollTop = 0;
+      try { window.scrollTo(0, 0); } catch (e) { /* fixed layout */ }
+    }
     // main.js listens to throttle the 3D render loop outside the game.
     try {
       document.dispatchEvent(new window.CustomEvent('ludo:screen', {

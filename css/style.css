@@ -2456,3 +2456,103 @@ html[lang="ur"] .auto-roll-chip { line-height: 1.7; padding-bottom: 10px; }
 @media (max-height: 500px) and (max-width: 900px) {
   .dice-zone { bottom: calc(18px + var(--safe-bottom)); }
 }
+
+/* ---------- v3.1.3 play-test polish fixes ---------- */
+/* 1. Update banner + topbar pills vs Live rooms: the banner moves to
+   the bottom (lobby is its only safe point anyway), clear of the
+   heading/count, and lobby content reserves space for it while it
+   is visible. The lobby topbar gets a solid backdrop + scroll
+   padding so scrolled headings slide cleanly under the pills
+   instead of overlapping them. */
+.update-banner {
+  top: auto;
+  bottom: calc(24px + var(--safe-bottom));
+}
+body.has-update-banner .lobby-wrap {
+  padding-bottom: calc(128px + var(--safe-bottom));
+}
+@media (max-width: 760px) {
+  .update-banner { top: auto; bottom: calc(92px + var(--safe-bottom)); }
+  body.has-update-banner .lobby-wrap {
+    padding-bottom: calc(196px + var(--safe-bottom));
+  }
+}
+body[data-screen="lobby"] .topbar {
+  background: var(--panel-solid);
+  border-bottom: 1px solid var(--border-soft);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+.screen-lobby { scroll-padding-top: calc(84px + var(--safe-top)); }
+.rooms-head { flex-wrap: wrap; }
+.rooms-head .panel-title { min-width: 0; }
+.rooms-count { margin-inline-start: auto; white-space: nowrap; }
+
+/* 2. Dice label now carries "who rolled N" (+ Roll on my turn):
+   let it wrap inside its pill instead of clipping. */
+.dice-label {
+  white-space: normal;
+  max-width: 190px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+/* 3. Timer bar/seconds + watcher badge off the board cells: in game
+   the board layer starts below the banner/timer/watcher strip, so
+   the top track row is never covered. */
+body[data-screen="hud"] #scene {
+  top: calc(170px + var(--safe-top));
+  bottom: calc(8px + var(--safe-bottom));
+  height: auto;
+}
+@media (max-width: 760px) {
+  body[data-screen="hud"] #scene {
+    top: calc(286px + var(--safe-top));
+    bottom: calc(150px + var(--safe-bottom));
+  }
+}
+@media (max-height: 500px) and (max-width: 900px) {
+  body[data-screen="hud"] #scene {
+    top: calc(158px + var(--safe-top));
+    bottom: calc(8px + var(--safe-bottom));
+  }
+}
+
+/* 4. Urdu/RTL: chat button clear of player cards; log last line
+   never clipped by Nastaliq line boxes. Desktop chat sits under
+   Leave on the physical right in both directions (RTL left side
+   is the player-card column). Phone collapsed chat is a pill
+   above the dice zone on the inline-end side; the move log takes
+   the opposite side in RTL so they never overlap. */
+@media (min-width: 761px) {
+  [dir="rtl"] .chat-panel {
+    left: auto;
+    right: calc(14px + var(--safe-right));
+  }
+}
+@media (max-width: 760px) {
+  .chat-panel {
+    top: auto;
+    bottom: calc(198px + var(--safe-bottom));
+    max-height: calc(100dvh - 230px);
+  }
+  [dir="rtl"] .chat-panel {
+    right: auto;
+    left: calc(10px + var(--safe-left));
+  }
+  .chat-panel[data-chat-state="expanded"] {
+    bottom: calc(118px + var(--safe-bottom));
+  }
+  [dir="rtl"] .move-log {
+    left: auto;
+    right: calc(10px + var(--safe-right));
+  }
+}
+.move-log { overflow: visible; }
+.log-lines { padding-bottom: 4px; }
+html[lang="ur"] .log-line {
+  line-height: 1.95;
+  padding-top: 5px;
+  padding-bottom: 7px;
+}
+html[lang="ur"] .move-log { padding-bottom: 16px; }
+html[lang="ur"] .log-head { line-height: 1.9; margin-bottom: 8px; }

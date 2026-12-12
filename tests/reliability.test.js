@@ -235,7 +235,8 @@ async function craftRoom(w, roomId, overrides) {
   I18N.setLang('en');
   check(html.includes('id="btn-update-dismiss"') &&
     mainJs.includes('btn-update-dismiss') &&
-    mainJs.includes('setTimeout(() => { banner.hidden = true; }, 20000)'),
+    mainJs.includes('}, 20000)') &&
+    mainJs.includes("classList.remove('has-update-banner')"),
     'R6-4: update toast dismissible + auto-hides');
   check(m5css.includes('.update-banner') &&
     m5css.includes('pointer-events: none') &&

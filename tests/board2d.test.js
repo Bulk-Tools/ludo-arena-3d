@@ -177,7 +177,7 @@ check(G.clampPos(99) === 56 && G.clampPos(-9) === -1 &&
   check(index.includes('js/core/board-geometry.js'),
     'index loads board geometry');
   check(index.includes('home-profile-strip'), 'home profile strip in index');
-  check(index.includes('>v3.1.2<'), 'footer v3.1.2');
+  check(index.includes('>v3.1.3<'), 'footer v3.1.3');
 
   const community = read('js/community.js');
   check(community.includes("t('boardFast2d')") &&
@@ -246,6 +246,37 @@ check(G.clampPos(99) === 56 && G.clampPos(-9) === -1 &&
   const settings = read('js/core/settings.js');
   check(settings.includes('autoRollOffline: true'),
     'v3.1.2: auto-roll offline default stays ON (automation order)');
+}
+
+
+/* ---- v3.1.3 play-test polish fixes ---- */
+{
+  const css = read('css/style.css');
+  const main = read('js/main.js');
+  const ui = read('js/ui.js');
+  check(css.includes('body.has-update-banner .lobby-wrap') &&
+    /\.update-banner \{[^}]*bottom: calc\(92px/.test(css) &&
+    css.includes('body[data-screen="lobby"] .topbar') &&
+    css.includes('scroll-padding-top: calc(84px') &&
+    main.includes("classList.add('has-update-banner')"),
+    'v3.1.3: update banner bottom + reserved space, topbar pills clear of Live rooms');
+  check(main.includes('let lastDiceSeat') &&
+    main.includes('lastDiceSeat = state.dice.by') &&
+    main.includes("lastRollLabel(lastDiceSeat, diceValue)") &&
+    !/else if \(isMyTurn\) \{\s*diceValue = null;\s*diceLabel = t\('roll'\);\s*\} else if \(lastDiceValue\)/.test(main),
+    'v3.1.3: dice always shows last roll + whose, no ? reset after auto-move');
+  check(css.includes('body[data-screen="hud"] #scene') &&
+    css.includes('top: calc(286px + var(--safe-top))'),
+    'v3.1.3: board strip reserved below timer/watcher, top cells clear');
+  check(/\[dir="rtl"\] \.chat-panel \{[^}]*right: calc\(14px/.test(css) &&
+    css.includes('html[lang="ur"] .log-line') &&
+    css.includes('[dir="rtl"] .move-log'),
+    'v3.1.3: RTL chat clear of player cards, Urdu log last line unclipped');
+  check(ui.includes('var screenChanged') && ui.includes('lobby.scrollTop = 0') &&
+    main.includes('const leftRoomIds') &&
+    main.includes('leftRoomIds.add(currentRoomId)') &&
+    main.includes('filter((r) => !leftRoomIds.has(r.id))'),
+    'v3.1.3: screen change scrolls top, left room filtered from Live rooms');
 }
 
 console.log('board2d: ' + (checks - failures) + '/' + checks + ' checks passed');

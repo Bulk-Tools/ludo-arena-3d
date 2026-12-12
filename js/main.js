@@ -26,6 +26,7 @@ if (ErrorManager) {
 }
 function t(key, vars) { return I18N ? I18N.t(key, vars) : key; }
 let lobbyRooms = [];
+const leftRoomIds = new Set(); // rooms I left: never list as PLAYING (v3.1.3)
 let localStatsRecordedKey = null;
 const BASE_PIECES = [[-1, -1, -1, -1], [-1, -1, -1, -1], [-1, -1, -1, -1], [-1, -1, -1, -1]];
 const TURN_MS = 30000;
@@ -245,6 +246,7 @@ let pendingAfterName = null;
 let lastSeen = { moveSeq: -1, diceSeq: -1 };
 let firstSnapshot = true;
 let lastDiceValue = null;
+let lastDiceSeat = null; // whose roll lastDiceValue was (v3.1.3)
 let currentLegal = [];
 let animQueue = Promise.resolve();
 let animBacklog = 0;
@@ -274,6 +276,7 @@ function resetRoomTracking() {
   lastSeen = { moveSeq: -1, diceSeq: -1 };
   firstSnapshot = true;
   lastDiceValue = null;
+  lastDiceSeat = null;
   currentLegal = [];
   winnerShownKey = null;
   turnSoundKey = null;
@@ -408,6 +411,7 @@ function snapToState(room) {
   boardCall('setPieces', state.pieces);
   if (state.dice && state.dice.value) {
     lastDiceValue = state.dice.value;
+    lastDiceSeat = state.dice.by != null ? state.dice.by : state.turn;
     boardCall('setDiceFace', state.dice.value);
   } else if (lastDiceValue) {
     boardCall('setDiceFace', lastDiceValue);
@@ -487,6 +491,7 @@ function processStateSync(room) {
   if (diceIsNew) {
     const value = state.dice.value;
     lastDiceValue = value;
+    lastDiceSeat = state.dice.by != null ? state.dice.by : state.turn;
     enqueue(async () => {
       if (generation !== animGeneration) return;
       // Own tap already played the clatter instantly (preview);
@@ -703,27 +708,37 @@ function computeTurn() {
 
   /*
    * Dice button state is derived from the same snapshot as the banner,
-   * so the two can never disagree:
-   * - live dice in state  -> its pips, "Rolled N" (or "Move" for me)
-   * - my turn, no dice    -> idle "?" face, "Roll" (enabled when settled)
-   * - otherwise           -> previous roll dimmed as stale, "Rolled N",
-   *                          or idle "?" before the first roll
+   * so the two can never disagree (v3.1.3): the face ALWAYS shows the
+   * last rolled value and whose roll it was, until the next roll —
+   * never reset to "?" after an auto-move, and never a stale value
+   * presented as the current bot's roll. "?" only before any roll.
+   * When it is my turn to roll again the button stays enabled and the
+   * label adds the Roll action after the last-roll fact.
    */
+  const rollerName = (seatIdx) => {
+    const sd = room && room.seats && room.seats[seatIdx];
+    return sd && sd.name
+      ? (I18N ? I18N.bidi(sd.name) : sd.name) : UI.seatName(seatIdx);
+  };
+  const lastRollLabel = (seatIdx, value) => seatIdx != null && seatIdx === seat
+    ? t('youRolled', { n: value })
+    : t('nameRolled', { name: rollerName(seatIdx), n: value });
   let diceValue = null;
   let diceLabel = t('roll');
   let diceStale = false;
   if (state && state.dice) {
     diceValue = state.dice.value;
-    diceLabel = canMove ? t('move') : t('rolled', { n: diceValue });
+    const by = state.dice.by != null ? state.dice.by : state.turn;
+    diceLabel = canMove ? t('move') : lastRollLabel(by, diceValue);
+  } else if (lastDiceValue) {
+    diceValue = lastDiceValue;
+    diceStale = true;
+    diceLabel = lastRollLabel(lastDiceSeat, diceValue) +
+      (isMyTurn ? ' \u00b7 ' + t('roll') : '');
   } else if (isMyTurn) {
     diceValue = null;
     diceLabel = t('roll');
-  } else if (lastDiceValue) {
-    diceValue = lastDiceValue;
-    diceLabel = t('rolled', { n: diceValue });
-    diceStale = true;
   }
-
   return {
     myTurn: isMyTurn,
     canRoll,
@@ -1450,6 +1465,7 @@ function handleRoom(room, role, kind) {
     firstSnapshot = true;
     currentLegal = [];
     lastDiceValue = null;
+    lastDiceSeat = null;
     boardCall('clearHighlights');
     boardCall('setTurnGlow', null);
     boardCall('setPieces', BASE_PIECES.map((row) => row.slice()));
@@ -1533,10 +1549,14 @@ function maybeShowPendingUpdate() {
   const banner = document.getElementById('update-banner');
   if (!banner) return;
   banner.hidden = false;
+  document.body.classList.add('has-update-banner');
   // Dismissible + auto-hides; pendingUpdateWorker is retained, so
   // the offer returns next time the player reaches the lobby.
   window.clearTimeout(updateHideTimer);
-  updateHideTimer = window.setTimeout(() => { banner.hidden = true; }, 20000);
+  updateHideTimer = window.setTimeout(() => {
+    banner.hidden = true;
+    document.body.classList.remove('has-update-banner');
+  }, 20000);
 }
 function resetToLobby() {
   cancelAutomation();
@@ -1583,6 +1603,12 @@ async function leaveGame() {
   }
   cancelAutomation();
   leaving = true;
+  // Filter my left room out of Live rooms at once (the game may
+  // continue with a bot in my seat, but it is no longer mine to
+  // see listed as PLAYING) and refresh the list immediately.
+  if (currentRoomId) leftRoomIds.add(currentRoomId);
+  lobbyRooms = lobbyRooms.filter((r) => !leftRoomIds.has(r.id));
+  UI.renderRooms(lobbyRooms, lobbyRoomHandlers);
   const session = activeSession;
   const kind = activeKind;
   if (kind === 'local') {
@@ -2192,7 +2218,7 @@ function createOnlineSession() {
       onlineSession.onConnectionState(renderConnectionState);
     }
     onlineSession.listRooms((rooms) => {
-      lobbyRooms = rooms || [];
+      lobbyRooms = (rooms || []).filter((r) => !leftRoomIds.has(r.id));
       UI.renderRooms(lobbyRooms, lobbyRoomHandlers);
       if (window.Community) window.Community.renderFeatured(lobbyRooms);
     });
@@ -3086,8 +3112,8 @@ function boot() {
         // Safe point only: mid-game the banner stays hidden and
         // reappears in the lobby (resetToLobby/maybeShowPendingUpdate).
         if (isUpdateSafePoint()) maybeShowPendingUpdate();
-        else banner.hidden = true;
-        const hide = () => { banner.hidden = true; };
+        else { banner.hidden = true; document.body.classList.remove('has-update-banner'); }
+        const hide = () => { banner.hidden = true; document.body.classList.remove('has-update-banner'); };
         if (dismiss) dismiss.onclick = hide;
         refresh.onclick = () => {
           if (!isUpdateSafePoint()) {

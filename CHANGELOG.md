@@ -4,6 +4,29 @@ All notable changes to Ludo Arena 3D are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [3.1.3] - 2026-12-12
+
+Play-test polish fixes for v3.1.2 (one batch, not pushed yet).
+Rolls stay instant; no gameplay/server change.
+
+### Fixed
+- **Live rooms heading clear**: update banner moves to the bottom
+  of the lobby with reserved content space while visible; lobby
+  topbar has a solid backdrop + scroll padding so headings/count
+  slide under the top-right pills without overlapping.
+- **Dice remembers**: face always shows the last rolled value and
+  whose roll it was until the next roll — no "?" reset after an
+  offline auto-move, no stale value shown as a bot's current roll.
+- **Timer/watcher off board**: in game the board starts below the
+  banner/timer/watcher strip, so top track cells are never covered.
+- **Urdu/RTL**: chat button clear of player cards (desktop right
+  under Leave in both directions; phone pill above dice zone, log
+  on the opposite side in RTL); Nastaliq log line boxes padded so
+  the last moves line is never clipped.
+- **Leave returns clean**: screen changes scroll to top (Home hero
+  never clipped mid-page); a room you left is filtered out of
+  Live rooms immediately instead of still listing as PLAYING.
+
 ## [3.1.2] - 2026-12-12
 
 Play-test defect fixes for v3.1.1 (one batch, not pushed yet):

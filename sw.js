@@ -6,7 +6,7 @@
  * cache-first strategy served the OLD index/JS/CSS on the first load
  * after every deploy, so shipped fixes appeared not to take effect
  * live. Now: try network, update cache, fall back to cache offline. */
-const CACHE = 'ludo-arena-v3.1.2';
+const CACHE = 'ludo-arena-v3.1.3';
 const SHELL = [
   './', './index.html', './css/style.css', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png',
