@@ -41,6 +41,38 @@
   // dice/Roll/Leave at game start (play-test major A); the badge
   // still shows new messages and one tap expands it.
   var chatOpen = false;
+  // Chat bottom sheet, 3 states on mobile (ChatGPT cycle 1):
+  // closed (pill + unread badge) / peek (latest-message preview,
+  // tap expands, never covers dice) / expanded (messages + input).
+  // New messages NEVER auto-open: closed -> peek on mobile only;
+  // desktop keeps the current pill/panel behaviour. chatOpen mirrors
+  // (chatState === 'expanded') for the existing badge logic.
+  var chatState = 'closed';
+  var chatPeekDismissedFor = 0; // message count at peek dismissal
+  function chatIsMobile() {
+    return !!(window.matchMedia &&
+      window.matchMedia('(max-width: 760px)').matches);
+  }
+  // Pure state machine, exported for tests.
+  function nextChatState(state, event, isMobile) {
+    if (event === 'reset') return 'closed';
+    if (event === 'toggle') {
+      return state === 'expanded' ? 'closed' : 'expanded';
+    }
+    if (event === 'peekTap') return 'expanded';
+    if (event === 'close' || event === 'swipeDown' ||
+        event === 'peekDismiss') return 'closed';
+    if (event === 'newMessage') {
+      if (state === 'expanded') return 'expanded';
+      return isMobile ? 'peek' : 'closed';
+    }
+    return state;
+  }
+  function setChatState(state) {
+    chatState = state;
+    chatOpen = state === 'expanded';
+    syncChatOpen();
+  }
   var dmTimer = null;
   var inviteTimer = null;
   var started = false;
@@ -71,7 +103,7 @@
       volume: 0.9, quality: 'auto', autoRotate: true,
       largeText: false, reducedMotion:
         !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches),
-      highContrast: false
+      highContrast: false, showFps: false
     };
     try {
       var raw = JSON.parse(storageGet('ludoSettings') || 'null');
@@ -90,11 +122,17 @@
   }
 
   // ---------------------------------------------------------------- modal
-  function openModal(title, buildBody) {
+  // Static modals (Settings/How to/Privacy/Fair Play) register a reopen
+  // function so a language change re-renders the OPEN modal in the new
+  // language at once (play-test round 4 minor defect). Stateful modals
+  // (DM/report/invite) pass no reopen and are left untouched.
+  var modalReopen = null;
+  function openModal(title, buildBody, reopen) {
     var backdrop = $('modal-backdrop');
     var titleEl = $('modal-title');
     var body = $('modal-body');
     if (!backdrop || !body) return;
+    modalReopen = reopen || null;
     titleEl.textContent = title;
     body.textContent = '';
     buildBody(body);
@@ -103,7 +141,17 @@
   function closeModal() {
     var backdrop = $('modal-backdrop');
     if (backdrop) backdrop.hidden = true;
+    modalReopen = null;
     if (dmTimer) { window.clearInterval(dmTimer); dmTimer = null; }
+  }
+  function refreshOpenModal() {
+    var backdrop = $('modal-backdrop');
+    if (!backdrop || backdrop.hidden || !modalReopen) return;
+    var reopen = modalReopen;
+    reopen();
+    // Keep keyboard users where they were: the language select.
+    var langSel = backdrop.querySelector('.lang-setting-select');
+    if (langSel) langSel.focus();
   }
   function para(body, text) { body.appendChild(el('p', null, text)); }
   function heading(body, text) { body.appendChild(el('h3', null, text)); }
@@ -119,7 +167,7 @@
       para(body, t('howtoKeys'));
       heading(body, t('options'));
       para(body, t('howtoOptions'));
-    });
+    }, showHowTo);
   }
   function showPrivacy() {
     openModal(t('privacy'), function (body) {
@@ -128,7 +176,7 @@
       para(body, t('privacy3'));
       para(body, t('privacy4'));
       para(body, t('privacy5'));
-    });
+    }, showPrivacy);
   }
   function showFairPlay() {
     openModal(t('fairPlay'), function (body) {
@@ -137,7 +185,7 @@
       para(body, t('fair3'));
       para(body, t('fair4'));
       para(body, t('fair5'));
-    });
+    }, showFairPlay);
   }
   function showSettings() {
     openModal(t('settings'), function (body) {
@@ -148,7 +196,7 @@
         body.appendChild(wrap);
         return control;
       }
-      var langSel = el('select', 'text-input');
+      var langSel = el('select', 'text-input lang-setting-select');
       (window.I18N ? window.I18N.LANGS : []).forEach(function (l) {
         var opt = el('option', null, l.label);
         opt.value = l.code;
@@ -170,7 +218,8 @@
       row('volume', vol);
 
       var quality = el('select', 'text-input');
-      [['auto', t('qualityAuto')], ['high', t('qualityHigh')], ['low', t('qualityLow')]].forEach(function (pair) {
+      [['auto', t('qualityAuto')], ['low', t('qualityLow')],
+       ['balanced', t('qualityBalanced')], ['high', t('qualityHigh')]].forEach(function (pair) {
         var opt = el('option', null, pair[1]);
         opt.value = pair[0];
         if (settings.quality === pair[0]) opt.selected = true;
@@ -183,7 +232,8 @@
       row('quality', quality);
 
       [['autoRotate', 'autoRotate'], ['largeText', 'largeText'],
-       ['reducedMotion', 'reducedMotion'], ['highContrast', 'highContrast']
+       ['reducedMotion', 'reducedMotion'], ['highContrast', 'highContrast'],
+       ['showFps', 'fpsMeter']
       ].forEach(function (pair) {
         var check = el('input');
         check.type = 'checkbox';
@@ -228,7 +278,7 @@
         restoreRow.appendChild(restoreBtn);
         body.appendChild(restoreRow);
       }
-    });
+    }, showSettings);
   }
 
   // -------------------------------------------------------------- profile
@@ -574,6 +624,9 @@
         var res = await s.intent('get-dms', credsBody({ friendId: pid }));
         if (!res) return;
         lines.textContent = '';
+        if (!res.messages || !res.messages.length) {
+          lines.appendChild(el('p', 'muted empty-state', t('dmEmpty')));
+        }
         (res.messages || []).forEach(function (m) {
           var mine = profileCreds && m.fromPid === profileCreds.playerId;
           lines.appendChild(el('div', 'chat-line' + (mine ? ' is-mine' : ''),
@@ -739,7 +792,13 @@
     if (!lines) return;
     var blocked = (profile && profile.blocked) || {};
     lines.textContent = '';
-    dedupeChat(messages, true).slice(-50).forEach(function (m) {
+    var visible = dedupeChat(messages, true).slice(-50)
+      .filter(function (m) { return !blocked[m.pid]; });
+    if (!visible.length) {
+      lines.appendChild(el('p', 'muted empty-state',
+        t('lobbyChatEmpty')));
+    }
+    visible.forEach(function (m) {
       if (blocked[m.pid]) return;
       var line = el('div', 'chat-line');
       var who = el('button', 'chat-name',
@@ -816,16 +875,23 @@
   }
   function syncChatOpen() {
     var bodyEl = $('chat-body');
-    if (bodyEl) bodyEl.hidden = !chatOpen;
+    if (bodyEl) bodyEl.hidden = chatState !== 'expanded';
+    var peek = $('chat-peek');
+    if (peek) peek.hidden = chatState !== 'peek';
+    var panel = $('chat-panel');
+    if (panel) panel.setAttribute('data-chat-state', chatState);
     var toggle = $('chat-toggle');
-    if (toggle) toggle.setAttribute('aria-expanded', chatOpen ? 'true' : 'false');
+    if (toggle) {
+      toggle.setAttribute('aria-expanded',
+        chatState === 'expanded' ? 'true' : 'false');
+    }
   }
   // Entering a room/game always starts with chat collapsed, whatever
   // state it was left in last game (round-2 item 1).
   function resetChat() {
-    chatOpen = false;
     chatSeenCount = 0;
-    syncChatOpen();
+    chatPeekDismissedFor = 0;
+    setChatState(nextChatState(chatState, 'reset', chatIsMobile()));
   }
   function renderRoomChat(room, role) {
     var panel = $('chat-panel');
@@ -837,6 +903,10 @@
     var lines = $('chat-lines');
     var chat = dedupeChat(room.chat || []);
     lines.textContent = '';
+    if (!chat.length) {
+      lines.appendChild(el('p', 'muted empty-state',
+        t('roomChatEmpty')));
+    }
     chat.forEach(function (m) {
       var line = el('div', 'chat-line');
       // Role tag: seated players show symbol+colour (colour-blind
@@ -867,12 +937,36 @@
     });
     lines.scrollTop = lines.scrollHeight;
     var badge = $('chat-badge');
-    if (!chatOpen && chat.length > chatSeenCount) {
+    var unread = chat.length - chatSeenCount;
+    if (chatState === 'expanded') {
+      chatSeenCount = chat.length;
+      unread = 0;
+    } else if (unread > 0 && chat.length > chatPeekDismissedFor) {
+      // New message: peek on mobile, stay a pill on desktop.
+      // Never auto-expand over the board/dice.
+      var next = nextChatState(chatState, 'newMessage', chatIsMobile());
+      if (next !== chatState) setChatState(next);
+    }
+    if (chatState === 'peek' && chat.length) {
+      var last = chat[chat.length - 1];
+      var peekText = $('chat-peek-text');
+      if (peekText) {
+        var rolePrefix = '';
+        if (window.UI && last.seat != null &&
+            (last.role ? last.role === 'player' : true)) {
+          rolePrefix = window.UI.seatSymbol(last.seat) + ' ';
+        } else if (last.role === 'spectator' || last.seat == null) {
+          rolePrefix = '👁 ';
+        }
+        peekText.textContent = rolePrefix + last.name + ': ' +
+          (last.emote ? emoteGlyph(last.emote) : last.text);
+      }
+    }
+    if (unread > 0 && chatState !== 'expanded') {
       badge.hidden = false;
-      badge.textContent = String(chat.length - chatSeenCount);
+      badge.textContent = String(unread);
     } else {
       badge.hidden = true;
-      if (chatOpen) chatSeenCount = chat.length;
     }
   }
   async function hostMute(seat, muted) {
@@ -898,10 +992,14 @@
     var res = await s.intent('list-invites', credsBody({}));
     var banner = $('invite-banner');
     if (!banner) return;
-    if (!res || !res.invites || !res.invites.length) {
+    var invitesEmpty = $('invites-empty');
+    if (!res) return; // unknown: keep last known state, never guess
+    if (!res.invites || !res.invites.length) {
       banner.hidden = true;
+      if (invitesEmpty) invitesEmpty.hidden = false;
       return;
     }
+    if (invitesEmpty) invitesEmpty.hidden = true;
     var inv = res.invites[0];
     banner.textContent = '';
     banner.appendChild(el('span', null,
@@ -1049,6 +1147,18 @@
     if (privacyBtn) privacyBtn.addEventListener('click', showPrivacy);
     var fairBtn = $('btn-fairplay');
     if (fairBtn) fairBtn.addEventListener('click', showFairPlay);
+    // Me menu (Milestone 3): same modals, second entry point.
+    var modalOpeners = {
+      settings: showSettings, howto: showHowTo,
+      privacy: showPrivacy, fairplay: showFairPlay
+    };
+    Array.prototype.forEach.call(
+      document.querySelectorAll('[data-open-modal]'), function (btn) {
+        btn.addEventListener('click', function () {
+          var open = modalOpeners[btn.getAttribute('data-open-modal')];
+          if (open) open();
+        });
+      });
     var addBtn = $('btn-add-friend');
     if (addBtn) addBtn.addEventListener('click', addFriend);
     var lobbySend = $('btn-lobby-chat-send');
@@ -1069,21 +1179,61 @@
       });
     });
     var chatToggle = $('chat-toggle');
+    function markChatSeen() {
+      var room = hooks.getRoom ? hooks.getRoom() : null;
+      chatSeenCount = room && room.chat ? room.chat.length : 0;
+      var badge = $('chat-badge');
+      if (badge) badge.hidden = true;
+    }
+    function applyChatEvent(event) {
+      setChatState(nextChatState(chatState, event, chatIsMobile()));
+      if (chatState === 'expanded') markChatSeen();
+    }
     if (chatToggle) {
-      var chatBodyInit = $('chat-body');
-      if (chatBodyInit) chatBodyInit.hidden = !chatOpen;
-      chatToggle.setAttribute('aria-expanded', chatOpen ? 'true' : 'false');
+      syncChatOpen();
       chatToggle.addEventListener('click', function () {
-        chatOpen = !chatOpen;
-        syncChatOpen();
-        if (chatOpen) {
-          var room = hooks.getRoom ? hooks.getRoom() : null;
-          chatSeenCount = room && room.chat ? room.chat.length : 0;
-          var badge = $('chat-badge');
-          if (badge) badge.hidden = true;
-        }
+        applyChatEvent('toggle');
       });
     }
+    var peekOpen = $('chat-peek-open');
+    if (peekOpen) {
+      peekOpen.addEventListener('click', function () {
+        applyChatEvent('peekTap');
+      });
+    }
+    var peekClose = $('chat-peek-close');
+    if (peekClose) {
+      peekClose.addEventListener('click', function () {
+        var room = hooks.getRoom ? hooks.getRoom() : null;
+        chatPeekDismissedFor = room && room.chat ? room.chat.length : 0;
+        applyChatEvent('peekDismiss');
+      });
+    }
+    var chatClose = $('chat-close');
+    if (chatClose) {
+      chatClose.addEventListener('click', function () {
+        applyChatEvent('close');
+      });
+    }
+    // Swipe down on the sheet header collapses it (mobile). Bound to
+    // the toggle/peek header only, so scrolling messages never closes.
+    var swipeStartY = null;
+    [chatToggle, $('chat-peek')].forEach(function (node) {
+      if (!node) return;
+      node.addEventListener('touchstart', function (e) {
+        swipeStartY = e.touches && e.touches[0]
+          ? e.touches[0].clientY : null;
+      }, { passive: true });
+      node.addEventListener('touchend', function (e) {
+        if (swipeStartY === null) return;
+        var endY = e.changedTouches && e.changedTouches[0]
+          ? e.changedTouches[0].clientY : swipeStartY;
+        if (endY - swipeStartY > 60 && chatState === 'expanded') {
+          applyChatEvent('swipeDown');
+        }
+        swipeStartY = null;
+      }, { passive: true });
+    });
     var emoteRow = $('emote-row');
     if (emoteRow) {
       EMOTES.forEach(function (pair) {
@@ -1166,9 +1316,12 @@
     leaderboardRows: leaderboardRows,
     leaderboardHintNeeded: leaderboardHintNeeded,
     dedupeChat: dedupeChat,
+    nextChatState: nextChatState,
+    chatState: function () { return chatState; },
     updateRejoinPanel: updateRejoinPanel,
     renderFeatured: renderFeatured,
     refreshLanguage: function (rooms) {
+      refreshOpenModal();
       renderProfile();
       renderFriends();
       if (lastPlayers) renderLeaderboard(lastPlayers);
@@ -1178,6 +1331,9 @@
     renderFriends: renderFriends,
     showSettings: showSettings,
     showHowTo: showHowTo,
+    showPrivacy: showPrivacy,
+    showFairPlay: showFairPlay,
+    refreshOpenModal: refreshOpenModal,
     profile: function () { return profile; }
   };
 })();

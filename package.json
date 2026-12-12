@@ -17,5 +17,5 @@
     "validate": "node scripts/validate-deploy.js",
     "test:all": "npm run validate && npm test"
   },
-  "version": "2.2.2"
+  "version": "2.3.0"
 }

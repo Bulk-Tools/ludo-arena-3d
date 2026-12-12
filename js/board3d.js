@@ -422,7 +422,23 @@ let turnGlowGroup = null, turnGlowLight = null, turnGlowSeat = null, turnGlowMat
 let confettiBursts = [], glowPulses = [];
 let reducedMotion = false;
 let autoRotate = true;
-let qualityMode = 'auto'; // auto | high | low
+let qualityMode = 'auto'; // auto | low | balanced | high (Settings)
+let effectiveQuality = 'balanced'; // profile actually applied
+let keyLight = null;
+let sceneDirty = true; // on-demand rendering: render once after change
+function markSceneDirty() { sceneDirty = true; }
+function qualityCaps() {
+  const nav = typeof navigator !== 'undefined' ? navigator : {};
+  const conn = nav.connection || {};
+  return {
+    hardwareConcurrency: nav.hardwareConcurrency,
+    deviceMemory: nav.deviceMemory,
+    devicePixelRatio: window.devicePixelRatio || 1,
+    screenWidth: window.innerWidth || 0,
+    saveData: !!conn.saveData,
+    effectiveType: conn.effectiveType || ''
+  };
+}
 let focusPulseUntil = 0;
 let spriteTex = null;
 
@@ -430,6 +446,22 @@ let tweens = [], jobQueue = [], processing = false, generation = 0;
 let rafId = 0, lastFrameTime = 0, elapsed = 0;
 let resizeObserver = null;
 let fpsFrames = 0, fpsTime = 0, fpsLowSeconds = 0, pixelRatioStep = 0;
+// Render budget (Milestone 3 smoothness): the board is decoration
+// behind the lobby, so it must never compete with scrolling.
+//  full    — room/game: every frame (gameplay + animations).
+//  lobby   — Play menu: cap ~30fps; paused while the lobby scrolls.
+//  covered — Social/Compete/Me or a modal: cap ~15fps (mostly hidden).
+let renderMode = 'lobby';
+let lobbyScrolling = false;
+let lastRenderAt = 0;
+const RENDER_INTERVAL_MS = { full: 0, lobby: 33, covered: 66 };
+function setRenderMode(mode) {
+  if (Object.prototype.hasOwnProperty.call(RENDER_INTERVAL_MS, mode)) {
+    renderMode = mode;
+    markSceneDirty();
+  }
+}
+function setLobbyScrolling(on) { lobbyScrolling = !!on; }
 
 const cam = {
   az: 0, polar: THREE.MathUtils.degToRad(42), zoom: 1,
@@ -683,9 +715,13 @@ function buildScene() {
   // Lights
   scene.add(new THREE.HemisphereLight(0xd7def5, 0x4a3421, 0.5));
   const key = new THREE.DirectionalLight(0xffe2b0, 2.4);
+  keyLight = key;
   key.position.set(9, 15, 7);
   key.castShadow = true;
-  key.shadow.mapSize.set(container.clientWidth < 700 ? 1024 : 2048, container.clientWidth < 700 ? 1024 : 2048);
+  const shadowSize = window.LudoPerf
+    ? window.LudoPerf.shadowMapSizeFor(effectiveQuality, container.clientWidth)
+    : (container.clientWidth < 700 ? 1024 : 2048);
+  key.shadow.mapSize.set(shadowSize || 1024, shadowSize || 1024);
   key.shadow.camera.left = -11.5; key.shadow.camera.right = 11.5;
   key.shadow.camera.top = 11.5; key.shadow.camera.bottom = -11.5;
   key.shadow.camera.near = 2; key.shadow.camera.far = 45;
@@ -932,9 +968,10 @@ function updateCamera(now) {
   );
   camera.lookAt(cam.target);
 }
-function markInteract() { cam.lastInteract = performance.now(); }
+function markInteract() { cam.lastInteract = performance.now(); markSceneDirty(); }
 
 function onResize() {
+  markSceneDirty();
   if (!renderer || !container) return;
   const w = container.clientWidth || window.innerWidth;
   const h = container.clientHeight || window.innerHeight;
@@ -1080,22 +1117,53 @@ function bindInput() {
 // -------------------------------------------------------------------- loop
 function frame(now) {
   rafId = requestAnimationFrame(frame);
-  if (document.hidden) { lastFrameTime = now; return; }
+  // Render decision (pure, js/core/perf.js): lobby/covered fps caps,
+  // scroll pause, hidden tab, and on-demand skipping of provably
+  // static reduced-motion scenes. Anything moving (tweens, queue,
+  // confetti, glow pulses, camera sway/drag, turn-glow pulse) or
+  // any dirty change renders immediately — no frozen-frame risk.
+  const idleMs = now - cam.lastInteract;
+  const cameraMoving = cam.dragging || cam.celebrateAz !== 0 ||
+    now < focusPulseUntil ||
+    (autoRotate && !reducedMotion && idleMs > 4000);
+  const animating = tweens.length > 0 || processing ||
+    jobQueue.length > 0 || confettiBursts.length > 0 ||
+    glowPulses.length > 0;
+  const pulsing = !reducedMotion && turnGlowGroup &&
+    turnGlowGroup.visible;
+  const render = !window.LudoPerf || window.LudoPerf.shouldRenderFrame({
+    documentHidden: document.hidden,
+    renderMode, lobbyScrolling,
+    intervalMs: RENDER_INTERVAL_MS[renderMode],
+    now, lastRenderAt,
+    animating, cameraMoving, pulsing,
+    sceneDirty, reducedMotion
+  });
+  if (!render) { lastFrameTime = now; return; }
+  sceneDirty = false;
+  lastRenderAt = now;
   const dt = clamp((now - lastFrameTime) / 1000, 0, 0.05) || 0.016;
   lastFrameTime = now;
   elapsed += dt;
 
-  // FPS monitor: degrade pixel ratio if sustained below 45fps.
-  fpsFrames++; fpsTime += dt;
+  // FPS monitor: sustained below 45fps in game steps the effective
+  // quality profile down (high -> balanced -> low), whatever the
+  // Settings choice was — playability first, graceful fallback.
+  // Re-applying Settings quality resets to the chosen profile.
+  if (renderMode === 'full') { fpsFrames++; fpsTime += dt; }
   if (fpsTime >= 1) {
     const fps = fpsFrames / fpsTime;
     fpsFrames = 0; fpsTime = 0;
     if (fps < 45) {
       fpsLowSeconds++;
-      if (fpsLowSeconds >= 3 && pixelRatioStep < 2) {
+      if (fpsLowSeconds >= 3 && effectiveQuality !== 'low') {
+        fpsLowSeconds = 0;
+        applyQualityProfile(window.LudoPerf
+          ? window.LudoPerf.degradeQuality(effectiveQuality) : 'low');
+      } else if (fpsLowSeconds >= 3 && pixelRatioStep < 2) {
         pixelRatioStep++;
         fpsLowSeconds = 0;
-        renderer.setPixelRatio(pixelRatioStep === 1 ? 1.35 : 1);
+        renderer.setPixelRatio(1);
         onResize();
       }
     } else fpsLowSeconds = 0;
@@ -1105,15 +1173,16 @@ function frame(now) {
   updateConfetti(dt);
   updateGlowPulses(dt);
 
-  // Highlight rings + bob. CONSTANT white/cyan double ring + strong
-  // emissive floor: no pulse, no off phase, screenshot-proof in base
-  // and on track, distinct from every seat colour (round-2 item 5).
+  // Highlight rings + bob. CONSTANT white/cyan double ring, no pulse,
+  // no off phase, screenshot-proof in base and on track. Emissive is a
+  // soft 0.45 floor (round-4: 0.9 bleached the pawn colour white);
+  // the ring, not the glow, carries visibility.
   if (pieceObjs.length) {
     for (let seat = 0; seat < 4; seat++) for (let idx = 0; idx < 4; idx++) {
       const o = pieceObjs[seat][idx];
       const active = highlightSet.has(seat * 4 + idx);
       o.ring.visible = active;
-      if (o.mat) o.mat.emissiveIntensity = active ? 0.9 : 0;
+      if (o.mat) o.mat.emissiveIntensity = active ? 0.45 : 0;
       if (active) {
         o.ring.position.x = o.group.position.x;
         o.ring.position.y = 0.2;
@@ -1249,7 +1318,13 @@ function init(containerEl, options) {
   container = containerEl;
   opts = options || {};
   renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(autoPixelRatio());
+  effectiveQuality = window.LudoPerf
+    ? window.LudoPerf.resolveQuality(qualityMode, qualityCaps())
+    : 'balanced';
+  renderer.setPixelRatio(window.LudoPerf
+    ? window.LudoPerf.pixelRatioFor(effectiveQuality,
+        window.devicePixelRatio || 1, window.innerWidth)
+    : autoPixelRatio());
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -1296,6 +1371,7 @@ function setPieces(pieces) {
   if (dice) { dice.position.copy(diceHome); dice.scale.set(1, 1, 1); }
   applyLayoutInstant();
   syncHighlightVisuals();
+  markSceneDirty();
 }
 
 function animateRoll(value) {
@@ -1310,6 +1386,7 @@ function setDiceFace(value) {
     dice.quaternion.copy(diceQuaternion(diceValue, 0.35));
     dice.scale.set(1, 1, 1);
   }
+  markSceneDirty();
 }
 function animateMove(seat, piece, from, to, captured) {
   if (!pieceObjs.length) return Promise.resolve();
@@ -1323,7 +1400,7 @@ function syncHighlightVisuals() {
   for (const row of pieceObjs) for (const o of row) {
     const active = highlightSet.has(o.seat * 4 + o.idx);
     o.ring.visible = active;
-    if (o.mat) o.mat.emissiveIntensity = active ? 0.9 : 0;
+    if (o.mat) o.mat.emissiveIntensity = active ? 0.45 : 0;
     if (active) {
       o.ring.position.set(o.group.position.x, 0.2, o.group.position.z);
       o.ring.scale.setScalar(Math.max(1, o.group.scale.x));
@@ -1336,13 +1413,16 @@ function syncHighlightVisuals() {
 function setHighlights(seat, pieceIndices) {
   highlightSet = new Set((pieceIndices || []).map((i) => seat * 4 + i));
   syncHighlightVisuals();
+  markSceneDirty();
 }
 function clearHighlights() {
   highlightSet = new Set();
   syncHighlightVisuals();
+  markSceneDirty();
 }
 function setTurnGlow(seatOrNull) {
   turnGlowSeat = seatOrNull;
+  markSceneDirty();
   if (!turnGlowGroup) return;
   if (seatOrNull === null || seatOrNull === undefined) {
     turnGlowGroup.visible = false;
@@ -1406,37 +1486,62 @@ function dispose() {
 }
 
 function autoPixelRatio() {
-  // Cap DPR harder on phone-sized screens; FPS monitor drops further.
-  const cap = window.innerWidth < 760 ? 1.75 : 2;
+  // Cap DPR harder on phone-sized screens (Milestone 3: 1.5 phone /
+  // 1.75 desktop in auto; the FPS monitor drops further if needed.
+  // Quality 'high' still allows 2, 'low' forces 1 + no shadows.)
+  const cap = window.innerWidth < 760 ? 1.5 : 1.75;
   return Math.min(window.devicePixelRatio || 1, cap);
 }
-function setQuality(mode) {
-  qualityMode = ['auto', 'high', 'low'].includes(mode) ? mode : 'auto';
+function applyQualityProfile(profile) {
+  effectiveQuality = window.LudoPerf &&
+    window.LudoPerf.QUALITY_PROFILES[profile] ? profile : 'balanced';
   if (!renderer) return;
-  if (qualityMode === 'low') {
-    renderer.setPixelRatio(1);
-    renderer.shadowMap.enabled = false;
-  } else if (qualityMode === 'high') {
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.shadowMap.enabled = true;
-  } else {
-    renderer.setPixelRatio(autoPixelRatio());
-    renderer.shadowMap.enabled = true;
-    pixelRatioStep = 0;
+  const spec = window.LudoPerf
+    ? window.LudoPerf.profileFor(effectiveQuality)
+    : { shadows: true };
+  renderer.setPixelRatio(window.LudoPerf
+    ? window.LudoPerf.pixelRatioFor(effectiveQuality,
+        window.devicePixelRatio || 1, window.innerWidth)
+    : autoPixelRatio());
+  renderer.shadowMap.enabled = !!spec.shadows;
+  if (keyLight && spec.shadows) {
+    const size = window.LudoPerf.shadowMapSizeFor(
+      effectiveQuality, window.innerWidth) || 1024;
+    if (keyLight.shadow.mapSize.x !== size) {
+      keyLight.shadow.mapSize.set(size, size);
+      if (keyLight.shadow.map) {
+        keyLight.shadow.map.dispose();
+        keyLight.shadow.map = null; // realloc at the new size
+      }
+    }
   }
   if (scene) scene.traverse((obj) => {
     if (obj.material) obj.material.needsUpdate = true;
   });
+  markSceneDirty();
   onResize();
 }
-function setReducedMotion(on) { reducedMotion = !!on; }
-function setAutoRotate(on) { autoRotate = !!on; }
+function setQuality(mode) {
+  qualityMode = ['auto', 'low', 'balanced', 'high'].includes(mode)
+    ? mode : 'auto';
+  pixelRatioStep = 0;
+  fpsLowSeconds = 0;
+  applyQualityProfile(window.LudoPerf
+    ? window.LudoPerf.resolveQuality(qualityMode, qualityCaps())
+    : (qualityMode === 'low' ? 'low' : 'balanced'));
+}
+function qualityState() {
+  return { setting: qualityMode, effective: effectiveQuality };
+}
+function setReducedMotion(on) { reducedMotion = !!on; markSceneDirty(); }
+function setAutoRotate(on) { autoRotate = !!on; markSceneDirty(); }
 function focusPulse() { focusPulseUntil = performance.now() + 900; }
 
 export const Board3D = {
   init, setPieces, animateRoll, setDiceFace, animateMove,
   setHighlights, clearHighlights, setTurnGlow, celebrate,
-  setQuality, setReducedMotion, setAutoRotate, focusPulse,
+  setQuality, qualityState, setReducedMotion, setAutoRotate, focusPulse,
+  setRenderMode, setLobbyScrolling,
   resetCamera, resize: () => { if (renderer) onResize(); }, dispose,
 };
 if (typeof window !== 'undefined') window.Board3D = Board3D;

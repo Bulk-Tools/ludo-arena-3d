@@ -52,19 +52,19 @@ html[lang="ur"] {
   --font-ui: "Noto Nastaliq Urdu", "Noto Naskh Arabic", "Segoe UI", Tahoma, Arial, sans-serif;
   --font-display: "Noto Nastaliq Urdu", "Noto Naskh Arabic", Georgia, serif;
 }
-html[lang="ur"] body { line-height: 1.9; }
+html[lang="ur"] body { line-height: 2.0; }
 html[lang="ur"] button,
 html[lang="ur"] input,
 html[lang="ur"] select,
 html[lang="ur"] textarea,
 html[lang="ur"] label,
 html[lang="ur"] p,
-html[lang="ur"] li { line-height: 1.85; }
+html[lang="ur"] li { line-height: 1.95; }
 html[lang="ur"] h1,
 html[lang="ur"] h2,
 html[lang="ur"] h3,
 html[lang="ur"] .panel-title,
-html[lang="ur"] .modal-title { line-height: 1.75; }
+html[lang="ur"] .modal-title { line-height: 1.85; }
 html[lang="ur"] .logo-text { letter-spacing: 0; }
 
 /* Arabic: Naskh is the suitable script style (same dynamic loader). */
@@ -160,9 +160,8 @@ html[lang="ar"] body { line-height: 1.7; }
   box-shadow: none;
 }
 @keyframes dot-pulse {
-  0% { box-shadow: 0 0 0 0 rgba(53, 196, 99, 0.55); }
-  70% { box-shadow: 0 0 0 7px rgba(53, 196, 99, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(53, 196, 99, 0); }
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.55; transform: scale(0.82); }
 }
 
 .icon-btn, .name-btn {
@@ -673,11 +672,13 @@ html[lang="ar"] body { line-height: 1.7; }
 .player-card.is-empty { opacity: 0.45; }
 .player-card.is-turn {
   border-color: var(--gold);
+  box-shadow: 0 0 0 1px rgba(217, 164, 65, 0.55), 0 0 22px rgba(217, 164, 65, 0.45), 0 8px 24px rgba(0, 0, 0, 0.45);
   animation: turn-glow 1.6s ease-in-out infinite;
 }
 @keyframes turn-glow {
-  0%, 100% { box-shadow: 0 0 0 1px rgba(217, 164, 65, 0.55), 0 0 18px rgba(217, 164, 65, 0.35), 0 8px 24px rgba(0, 0, 0, 0.45); }
-  50% { box-shadow: 0 0 0 2px rgba(239, 194, 106, 0.9), 0 0 30px rgba(217, 164, 65, 0.6), 0 8px 24px rgba(0, 0, 0, 0.45); }
+  /* Static shadow on .is-turn; pulse is opacity-only (no repaint). */
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.88; }
 }
 .player-info { flex: 1; min-width: 0; }
 .player-name {
@@ -1546,3 +1547,189 @@ html, body { height: 100vh; height: 100dvh; overflow-x: hidden; }
   }
   .chat-body .chat-lines { height: min(160px, 26dvh); }
 }
+
+/* ---------- Milestone 3: menu-first UX + smoothness ---------- */
+
+/* Main menu: bottom bar (thumb zone) on phone, side rail on PC.
+   Lobby only — hidden in room/game so board+dice stay primary. */
+.main-nav {
+  position: fixed;
+  z-index: 45;
+  left: calc(10px + var(--safe-left));
+  right: calc(10px + var(--safe-right));
+  bottom: calc(10px + var(--safe-bottom));
+  display: flex;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 20px;
+  background: rgba(24, 18, 13, 0.92);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+}
+.main-nav-btn {
+  flex: 1;
+  min-height: 52px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 6px 2px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  background: none;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: color .15s ease, background .15s ease, transform .1s ease;
+}
+.main-nav-btn .icon { width: 22px; height: 22px; }
+.main-nav-btn:active { transform: scale(0.96); }
+.main-nav-btn.is-active {
+  color: #2a1d08;
+  background: linear-gradient(160deg, var(--gold-bright), var(--gold) 55%, var(--gold-deep));
+}
+html[lang="ur"] .main-nav-btn { line-height: 1.6; padding-bottom: 8px; }
+
+/* One menu panel at a time; content clears the bottom nav. */
+.menu-panel { animation: panel-in .25s ease-out; }
+.lobby-wrap { padding-bottom: calc(104px + var(--safe-bottom)); }
+.menu-choice { width: 100%; margin-top: 12px; justify-content: flex-start; }
+.menu-sheet {
+  margin-top: 12px;
+  padding: 14px;
+  border: 1px solid var(--border-soft);
+  border-radius: 14px;
+  background: rgba(12, 9, 7, 0.35);
+}
+.me-menu { display: flex; flex-direction: column; }
+.me-menu .menu-choice:first-child { margin-top: 0; }
+
+/* FPS meter (Settings toggle) */
+.fps-meter {
+  position: fixed;
+  z-index: 60;
+  top: calc(64px + var(--safe-top));
+  inset-inline-end: calc(12px + var(--safe-right));
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(12, 9, 7, 0.85);
+  border: 1px solid var(--border);
+  color: var(--gold-bright);
+  font-size: 12.5px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+/* Long lists: skip off-screen rendering work while scrolling. */
+.room-card, .friend-row, .lb-row, .chat-line {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 64px;
+}
+.chat-line { contain-intrinsic-size: auto 28px; }
+
+/* Phone smoothness: backdrop blur over a moving 3D canvas is the
+   classic scroll-jank source on low-end Android — cap it hard and
+   lean on near-opaque panels instead (same look, far less GPU). */
+@media (max-width: 760px) {
+  .panel, .hero, .online-note, .lobby-footer, .online-pill,
+  .icon-btn, .name-btn, .player-card, .turn-banner, .chat-panel,
+  .modal-panel, .toast {
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+  }
+  .panel { background: rgba(28, 22, 17, 0.94); }
+  .hero { background: linear-gradient(180deg, rgba(24,18,13,.9), rgba(24,18,13,.78)); }
+}
+
+/* PC: side rail instead of bottom bar; lobby content shifts over. */
+@media (min-width: 900px) {
+  .main-nav {
+    left: calc(14px + var(--safe-left));
+    right: auto;
+    top: 50%;
+    bottom: auto;
+    transform: translateY(-50%);
+    flex-direction: column;
+    width: 92px;
+    padding: 8px;
+  }
+  [dir="rtl"] .main-nav {
+    left: auto;
+    right: calc(14px + var(--safe-right));
+  }
+  .main-nav-btn { min-height: 64px; font-size: 13px; }
+  .lobby-wrap {
+    padding-bottom: calc(30px + var(--safe-bottom));
+    padding-inline-start: calc(124px + var(--safe-left));
+  }
+}
+
+/* ---------- ChatGPT cycle 1: chat sheet, connection dots, empty states ---------- */
+/* Peek: one-line latest-message preview above the toggle. The panel
+   is anchored clear of the dice zone, so peek never covers dice. */
+.chat-peek {
+  display: flex; align-items: stretch; gap: 2px;
+  border-top: 1px solid var(--border-soft);
+  max-width: min(300px, calc(100vw - 20px));
+}
+.chat-peek[hidden] { display: none; }
+.chat-peek-open {
+  flex: 1; min-width: 0; background: none; border: none; cursor: pointer;
+  color: var(--ivory); font-size: 13.5px; text-align: start;
+  padding: 9px 6px 11px 14px; min-height: 44px;
+}
+[dir="rtl"] .chat-peek-open { padding: 9px 14px 11px 6px; }
+.chat-peek-text {
+  display: block; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-peek-close, .chat-close {
+  background: none; border: none; color: var(--muted); cursor: pointer;
+  font-size: 14px; min-width: 44px; min-height: 44px; flex: none;
+}
+.chat-body { position: relative; }
+.chat-close { position: absolute; top: -38px; inset-inline-end: 2px; }
+/* Desktop keeps the pill/panel: peek is a mobile sheet state only. */
+@media (min-width: 761px) {
+  .chat-peek { display: none !important; }
+}
+@media (max-width: 760px) {
+  /* Expanded sheet: bottom sheet over the lower part only, above
+     the dice/Roll zone; keyboard lift (visualViewport) overrides
+     bottom inline when the on-screen keyboard opens. */
+  .chat-panel[data-chat-state="expanded"] {
+    left: calc(10px + var(--safe-left));
+    right: calc(10px + var(--safe-right));
+    width: auto;
+    bottom: calc(118px + var(--safe-bottom));
+    max-height: 46dvh;
+  }
+  .chat-panel[data-chat-state="peek"] {
+    width: min(300px, calc(100vw - 20px));
+  }
+  html[lang="ur"] .chat-peek-text { line-height: 1.9; }
+}
+
+/* Per-seat connection dot: online / away / reconnecting. */
+.conn-dot {
+  width: 9px; height: 9px; border-radius: 50%; flex: none;
+  background: #6b5d49; display: inline-block;
+}
+.conn-dot.is-online { background: #35c463; box-shadow: 0 0 8px rgba(53,196,99,.8); }
+.conn-dot.is-away { background: #f0a500; box-shadow: 0 0 8px rgba(240,165,0,.7); }
+.conn-dot.is-reconnecting {
+  background: #d92b1f; box-shadow: 0 0 8px rgba(217,43,31,.7);
+  animation: conn-pulse 1.2s ease-in-out infinite;
+}
+@keyframes conn-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: .45; transform: scale(.8); }
+}
+body.reduced-motion .conn-dot.is-reconnecting { animation: none; }
+
+/* Empty states always explain the next step, never a blank panel. */
+.empty-state { margin: 6px 2px; line-height: 1.55; }
+.invites-empty { margin: 8px 2px 0; line-height: 1.55; }

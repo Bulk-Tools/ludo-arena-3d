@@ -112,6 +112,44 @@
     return SEAT_COLORS[seat] || '#d9a441';
   }
 
+  /*
+   * Per-seat connection indicator (ChatGPT cycle 1), derived only
+   * from data clients already receive: seat.bot/uid + the public
+   * presence heartbeat map. Thresholds mirror the server: heartbeat
+   * every 5s, away after 15s, bot takeover after 60s.
+   *   online       fresh heartbeat (or me, or local game)
+   *   away         heartbeat 15-60s old
+   *   reconnecting seat taken over by a bot / heartbeat >60s / gone
+   *   bot          a real bot seat (no dot; the Bot tag says it)
+   *   empty        no seat
+   * Pure + exported for tests. Presence is display-only: it never
+   * authorises anything (server decides turns/takeover).
+   */
+  function seatConnectionState(seatData, presence, nowMs, myUid) {
+    if (!seatData) return 'empty';
+    var uid = seatData.uid || '';
+    if (uid.indexOf('bot-') === 0) return 'bot';
+    if (myUid && uid === myUid) return 'online';
+    if (!presence) return 'online'; // local game: no presence map
+    var entry = presence[uid];
+    var age = entry && entry.ts ? (nowMs || Date.now()) - entry.ts
+      : Infinity;
+    if (seatData.bot) return 'reconnecting'; // human seat, bot driving
+    if (age <= 15000) return 'online';
+    if (age <= 60000) return 'away';
+    return 'reconnecting';
+  }
+  function connectionDot(seatData, presence, nowMs, myUid) {
+    var state = seatConnectionState(seatData, presence, nowMs, myUid);
+    if (state === 'bot' || state === 'empty') return null;
+    var label = state === 'online' ? t('online')
+      : state === 'away' ? t('connAway') : t('connReconnecting');
+    return el('span', {
+      class: 'conn-dot is-' + state,
+      attrs: { role: 'img', 'aria-label': label, title: label }
+    });
+  }
+
   /* ---------------- Toasts ---------------- */
 
   var toastTimers = [];
@@ -159,6 +197,90 @@
     if (lobby) lobby.hidden = name !== 'lobby';
     if (room) room.hidden = name !== 'room';
     if (hud) hud.hidden = name !== 'hud';
+    // Main menu belongs to the lobby only: in a room/game the board is
+    // primary and the nav must never cover dice/chat (Saud 14:33).
+    var nav = $('#main-nav');
+    if (nav) nav.hidden = name !== 'lobby';
+    document.body.setAttribute('data-screen', name);
+    // main.js listens to throttle the 3D render loop outside the game.
+    try {
+      document.dispatchEvent(new window.CustomEvent('ludo:screen', {
+        detail: { screen: name, menu: currentMenu }
+      }));
+    } catch (e) { /* older engines: board keeps full rate */ }
+  }
+
+  /* ---------------- Main menu (Milestone 3) ----------------
+   * Play / Social / Compete / Me. One panel visible at a time; every
+   * feature is <=2 taps away (docs/MENU-MAP.md). Buttons keep
+   * aria-current; ArrowLeft/Right move between tabs (RTL-aware). */
+  var MENUS = ['play', 'social', 'compete', 'me'];
+  var currentMenu = 'play';
+  function setMenu(name, focusBtn) {
+    if (MENUS.indexOf(name) === -1) name = 'play';
+    currentMenu = name;
+    document.body.setAttribute('data-menu', name);
+    $all('[data-menu-panel]').forEach(function (panel) {
+      panel.hidden = panel.getAttribute('data-menu-panel') !== name;
+    });
+    $all('.main-nav-btn').forEach(function (btn) {
+      var active = btn.getAttribute('data-menu') === name;
+      btn.classList.toggle('is-active', active);
+      if (active) btn.setAttribute('aria-current', 'page');
+      else btn.removeAttribute('aria-current');
+      if (active && focusBtn) btn.focus();
+    });
+    var lobby = $('#screen-lobby');
+    if (lobby) lobby.scrollTop = 0;
+    try {
+      document.dispatchEvent(new window.CustomEvent('ludo:screen', {
+        detail: { screen: currentScreen(), menu: name }
+      }));
+    } catch (e) { /* ignore */ }
+    return name;
+  }
+  function initMenu() {
+    var nav = $('#main-nav');
+    if (!nav) return;
+    $all('.main-nav-btn', nav).forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        setMenu(btn.getAttribute('data-menu'));
+      });
+      btn.addEventListener('keydown', function (e) {
+        if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+        e.preventDefault();
+        var rtl = document.documentElement.getAttribute('dir') === 'rtl';
+        var dir = (e.key === 'ArrowRight') !== rtl ? 1 : -1;
+        var i = MENUS.indexOf(currentMenu);
+        setMenu(MENUS[(i + dir + MENUS.length) % MENUS.length], true);
+      });
+    });
+    // Progressive disclosure sheets on the Play screen: Create Room and
+    // vs Computer options open in place; only one open at a time.
+    [['btn-open-create', 'create-sheet'], ['btn-open-vs', 'vs-sheet']]
+      .forEach(function (pair) {
+        var btn = document.getElementById(pair[0]);
+        var sheet = document.getElementById(pair[1]);
+        if (!btn || !sheet) return;
+        btn.addEventListener('click', function () {
+          var open = sheet.hidden;
+          ['create-sheet', 'vs-sheet'].forEach(function (id) {
+            var other = document.getElementById(id);
+            if (other) other.hidden = true;
+          });
+          $all('.menu-choice[aria-controls]').forEach(function (b) {
+            b.setAttribute('aria-expanded', 'false');
+          });
+          sheet.hidden = !open;
+          btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+          if (open) {
+            var first = sheet.querySelector('input,select,button');
+            if (first && window.matchMedia &&
+                window.matchMedia('(hover: hover)').matches) first.focus();
+          }
+        });
+      });
+    setMenu('play');
   }
 
   function currentScreen() {
@@ -375,6 +497,8 @@
           class: 'seat-chip seat-' + seat, text: seatSymbol(seat),
           attrs: { 'aria-hidden': 'true' }
         }),
+        connectionDot(seatData, handlers.presence,
+          handlers.nowMs, myUid),
         el('div', { class: 'seat-info' }, [
           el('div', { class: 'seat-color-name', text: seatName(seat) }),
           el('div', {
@@ -558,6 +682,9 @@
       }
       if (seatData && seatData.bot) subChildren.push(el('span', { class: 'tag tag-bot', text: t('bot') }));
       if (isMe) subChildren.push(el('span', { class: 'tag tag-you', text: t('you') }));
+      var connDot = connectionDot(seatData, uiState.presence,
+        uiState.nowMs, uiState.myUid);
+      if (connDot) subChildren.push(connDot);
       if (isTurn && !uiState.myTurn) {
         subChildren.push(el('span', { class: 'thinking', attrs: { 'aria-label': t('thinking') } }, [
           el('i'), el('i'), el('i')
@@ -605,11 +732,14 @@
 
     var specBanner = $('#spectator-banner');
     if (specBanner) {
-      specBanner.hidden = !role.spectator;
+      var specN = room.spectatorCount || 0;
+      // Spectator count visible to players too, not only spectators.
+      specBanner.hidden = !role.spectator && specN === 0;
       var specText = $('#spectator-banner-text');
-      if (specText && role.spectator) {
-        var n = room.spectatorCount || 0;
-        specText.textContent = t('spectating') + (n > 1 ? ' — ' + t('spectatorsCount', { n: n }) : '');
+      if (specText) {
+        specText.textContent = role.spectator
+          ? t('spectating') + (specN > 1 ? ' — ' + t('spectatorsCount', { n: specN }) : '')
+          : t('spectatorsCount', { n: specN });
       }
     }
 
@@ -841,10 +971,15 @@
     clearToasts: clearToasts,
     showScreen: showScreen,
     currentScreen: currentScreen,
+    initMenu: initMenu,
+    setMenu: setMenu,
+    MENUS: MENUS,
+    currentMenu: function () { return currentMenu; },
     renderOnline: renderOnline,
     renderNameButton: renderNameButton,
     renderSoundButton: renderSoundButton,
     setOnlineAvailable: setOnlineAvailable,
+    seatConnectionState: seatConnectionState,
     renderRooms: renderRooms,
     renderRoom: renderRoom,
     renderHud: renderHud,

@@ -91,8 +91,8 @@ Mobile · Performance · Process/Loop · Deferred/Cancelled
   Performance
 - **His words:** as realistic, secure, professional and smooth as
   possible; many playing rules; as many features as possible.
-- **Status:** in progress (v2.x feature pack live; smoothness is
-  Milestone 3, see #14).
+- **Status:** in progress (v2.x feature pack live; smoothness
+  built in Milestone 3 / v2.3.0, see #14, awaiting live proof).
 - **Where:** rules options (pieces 2/3/4, timer 15/30/60,
   capture/6 bonus, exact/bounce finish, bot difficulty, private
   rooms), `js/board3d.js`, `js/ludo-rules.js`.
@@ -166,8 +166,9 @@ Mobile · Performance · Process/Loop · Deferred/Cancelled
 - **Status:** in progress — Milestones 0–10 to v3.0, one at a time,
   `main` deployable after each. M0 + M1 done/live (v2.1.0); M2
   (shared core hardening + fix pack) = v2.2.0; v2.2.1 = round-2
-  fix pack; v2.2.2 = round-3 fix pack + #18 (in progress,
-  awaiting push + live re-test).
+  fix pack; v2.2.2 = round-3 fix pack + #18 (live, round-4
+  play-test ALL PASS); M3 (menu-first + smoothness) = v2.3.0
+  built, awaiting push + play-test.
 - **Where:** `docs/BASELINE-3.0.md`, `docs/ROADMAP-3.0.md`.
 
 ### 14. Menu-first UI + smoothness top priority
@@ -178,11 +179,16 @@ Mobile · Performance · Process/Loop · Deferred/Cancelled
   any Ludo game, everything under menus; categorize strategically
   as per human psychology. Scrolling feels laggy, not smooth — work
   most on this. Incorporate into the milestones.
-- **Status:** planned (Milestone 3 — "Menu-first UX + 3D/mobile
-  quality + smoothness", see ROADMAP). Not implemented in M2 by
-  design (architecture + fix pack only).
-- **Where:** `docs/ROADMAP-3.0.md` Milestone 3 (categories,
-  60 fps budget, acceptance criteria).
+- **Status:** in progress — built in v2.3.0 (Milestone 3):
+  Play/Social/Compete/Me bottom nav (phone) / side rail (PC), one
+  primary Play action, 4 primary choices, Create/vs-Computer
+  sheets, everything ≤2 taps (`docs/MENU-MAP.md`); smoothness:
+  board render modes (paused while lobby scrolls), phone blur
+  capped, DPR caps, content-visibility, FPS meter in Settings.
+  Not done/live until pushed + browser play-test + Saud's phone
+  check (loop rule #11).
+- **Where:** `index.html` nav/panels, `js/ui.js` menu,
+  `js/board3d.js` render modes, `css/style.css`, MENU-MAP.md.
 
 ### 15. Continuous loop with ChatGPT after every push
 - **Date:** 12 Dec 2026, 14:32 PKT · **Category:** Process/Loop
@@ -194,6 +200,24 @@ Mobile · Performance · Process/Loop · Deferred/Cancelled
   valid suggestions, then repeats.
 - **Status:** in progress (standing; sending messages in that
   ChatGPT chat is authorised by Saud for this project).
+- **ChatGPT cycle 1 (12 Dec 2026, after v2.2.2 play-test round 4
+  ALL PASS):** ChatGPT endorsed the direction (server-authoritative,
+  shared core, detail-level play-testing) with one condition —
+  Milestone 3 must be measurement-driven, not just design-driven.
+  Suggestions adopted into v2.3.0 before push: chat bottom sheet
+  3 states (closed pill+unread / peek latest-message preview /
+  expanded; never auto-opens, swipe-down + close, keyboard-safe);
+  Low/Balanced/High quality profiles with device auto-select +
+  measured-FPS degradation; FPS meter with median + p95 frame time
+  + long-frame count; empty states explaining the next step
+  (friends, rooms, leaderboard, lobby/room/DM chat, invites,
+  stats, live games); per-seat connection indicators
+  (online/away/reconnecting from presence heartbeat) + spectator
+  count visible to players; on-demand rendering for provably
+  static reduced-motion scenes. Deferred with reasons: distributed
+  rate limiting (no Redis account — Milestone 9), tournaments/
+  seasons (Phase 2, core match smoothness first), physical-device
+  FPS proof (Saud's A16 after push — meter now reports p95/long).
 
 ### 16. Mobile-first; game screen primary; room chat role tags
 - **Date:** 12 Dec 2026, 14:33 PKT (from playing on his phone) ·
@@ -208,7 +232,10 @@ Mobile · Performance · Process/Loop · Deferred/Cancelled
   derived role tags in v2.2.0 fix pack; chat collapsed-by-default
   hardened in v2.2.1 (markup ships collapsed, reset on room/game
   entry, panel clear of dice/Roll/Leave) and confirmed PASS in
-  round-3 play-test; full mobile-first redesign in Milestone 3.
+  round-3 play-test; mobile-first menu redesign built in v2.3.0
+  (Milestone 3, in progress — nav hidden in room/game so board +
+  dice stay primary; chat 3-state bottom sheet added in the
+  ChatGPT cycle-1 pack, still collapsed by default).
 - **Where:** `css/style.css` (chat collapsed/bottom-sheet, Play
   first), `api/_lib/game-service.js` chat `role`/`host` fields,
   `js/community.js` tag rendering. Root cause of "chat first":
@@ -232,8 +259,10 @@ Mobile · Performance · Process/Loop · Deferred/Cancelled
   translation; and it must use Nastaliq Urdu script/font
   (نستعلیق), not Naskh — load Noto Nastaliq Urdu when Urdu is
   selected, with proper line-height.
-- **Status:** in progress (v2.2.2, awaiting push + browser
-  re-test; not done/live until verified per #11).
+- **Status:** done/live in v2.2.2 (round-4 play-test PASS:
+  Nastaliq rendering, natural Urdu buttons, درجہ/کمرہ); v2.3.0
+  adds Nastaliq line-height breathing room (2.0/1.95) after
+  round-4 noted spacing tight-but-readable.
 - **Where:** all Urdu strings reviewed/rewritten in
   `js/i18n.js` (one term per concept: پاسا، گوٹی، باری، کاٹنا،
   گھر، جیت، کمرہ، کھلاڑی، درجہ، چھکا); dynamic Google Fonts

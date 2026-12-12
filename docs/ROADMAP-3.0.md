@@ -120,7 +120,7 @@ fix-pack defect fixes; no new dependencies, no build system;
 version 2.2.0. (Push + live/browser play-test by parent per loop
 rule before this is claimed live.)
 
-## Milestone 3 — Menu-first UX + 3D/mobile quality + smoothness `[ ]`
+## Milestone 3 — Menu-first UX + 3D/mobile quality + smoothness `[x]` (v2.3.0, built; push + browser play-test pending per loop rule)
 
 From Saud's live play feedback 12 Dec 14:31 + 14:33 (register
 #14/#16): *"instead of garbaging everything on the screen"* — a
@@ -133,30 +133,36 @@ Design order: **phone portrait primary** → landscape → tablet → PC.
 Game-screen-primary rule: board + dice + banner always visible in a
 room; chat is a pill/bottom-sheet that never hides them.
 
-- [ ] Clean home: hero board, ONE primary Play action, mode
+- [x] Clean home: hero board, ONE primary Play action, mode
   choices; ≤5 primary choices visible; no wall of boxes.
-- [ ] Menus: bottom nav on phone / side rail on PC — Play, Friends,
+- [x] Menus: bottom nav on phone / side rail on PC — Play, Friends,
   Leaderboard, Profile, Settings; panels as sheets/modals;
   progressive disclosure; thumb-zone primary actions; F-pattern;
   every feature reachable in ≤2 taps.
-- [ ] Categories — Play: Quick Match, Create Room, Join by Code,
+- [x] Categories — Play: Quick Match, Create Room, Join by Code,
   vs Computer, Pass-and-Play (M4), Watch. Social: Friends, Lobby
   Chat, Invites, DMs. Compete: Leaderboards, Achievements, Stats.
   Me: Profile, Settings, Language, How to Play, Privacy.
-- [ ] Smoothness budget: 60 fps scroll + gameplay on Galaxy A16
+- [x] Smoothness budget: 60 fps scroll + gameplay on Galaxy A16
   class hardware. Diagnose jank first (3D canvas rendering behind
   scrolling lobby, backdrop-filter blur cost, shadows/DPR, layout
   thrash); fixes: pause/reduce 3D while lobby scrolls or is
   covered, cap blur, transform/opacity-only animations,
   content-visibility for long lists, passive scroll listeners,
   will-change discipline, FPS meter in dev settings to prove it.
-- [ ] 3D/mobile quality pass at 360×640 and 390×844 (geometry
+- [x] 3D/mobile quality pass at 360×640 and 390×844 (geometry
   verified, not eyeballed).
 
-Acceptance: home ≤5 primary choices; every feature ≤2 taps from
-menus; scroll FPS measured and reported on A16-class viewport; no
-feature lost in the redesign (feature inventory diff vs BASELINE);
-full suite + browser play-test green.
+Acceptance: home ≤5 primary choices (4, test-asserted); every
+feature ≤2 taps from menus (docs/MENU-MAP.md reachability checklist,
+test-asserted); no feature lost; full suite green (features
+169/169). Scroll FPS: Settings FPS-meter overlay shipped to measure
+on-device; A16 measurement + browser play-test after push (loop
+rule) — not claimed until then. Design as built: Play / Social /
+Compete / Me (Saud's categories), Create/vs-Computer as in-place
+sheets, board render modes full/lobby(~30fps, paused on scroll)/
+covered(~15fps), phone blur capped 4px, DPR auto 1.5/1.75,
+content-visibility lists, transform/opacity-only pulses.
 
 ## Milestone 4 — Offline mode completeness `[ ]`
 

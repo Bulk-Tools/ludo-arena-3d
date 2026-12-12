@@ -189,6 +189,29 @@ function activeUid() {
   return myUid;
 }
 
+/* Public presence heartbeats (display-only connection dots).
+ * Local vs-computer has no presence map: null means "all online". */
+function presenceMapNow() {
+  return activeKind === 'online' && onlineSession &&
+    typeof onlineSession.presenceMap === 'function'
+    ? onlineSession.presenceMap() : null;
+}
+let lastConnectionSignature = '';
+function refreshConnectionIndicators() {
+  if (!currentRoom || !UI.seatConnectionState) return;
+  const presence = presenceMapNow();
+  const signature = (currentRoom.seats || []).map((seat) =>
+    UI.seatConnectionState(seat, presence, Date.now(), activeUid())
+  ).join(',') + '|' + (currentRoom.spectatorCount || 0);
+  if (signature === lastConnectionSignature) return;
+  lastConnectionSignature = signature;
+  if (currentRoom.status === 'waiting') {
+    UI.renderRoom(currentRoom, currentRole, activeUid(), roomHandlers());
+  } else {
+    renderHudState();
+  }
+}
+
 // Prefer a human-readable server error; never surface raw error codes.
 function friendlyError(session, fallback) {
   const err = session && session.lastError;
@@ -520,6 +543,7 @@ function computeTurn() {
     deadlineMs: turnDeadlineMs(room),
     turnMs: turnMsForRoom(room),
     nowMs: Date.now(),
+    presence: presenceMapNow(),
     myUid: activeUid()
   };
 }
@@ -589,7 +613,7 @@ function renderLocalStats() {
   host.textContent = stats
     ? t('localStatsLine', { played: stats.played, won: stats.won }) +
       ' · ' + stats.captures + ' ' + t('captures')
-    : '';
+    : t('noStatsYet');
 }
 
 function maybeShowWinner() {
@@ -707,6 +731,8 @@ async function roomIntent(action, failureMessage) {
 
 function roomHandlers() {
   return {
+    presence: presenceMapNow(),
+    nowMs: Date.now(),
     inviteUrl: currentRoom ? inviteUrl(currentRoom.id) : '',
     onReady: (ready) => {
       roomIntent(() => activeSession.setReady(ready),
@@ -1269,6 +1295,7 @@ function createOnlineSession() {
     onlineSession.onOnline((count) => {
       const n = typeof count === 'number' ? count : count && count.count;
       UI.renderOnline(typeof n === 'number' ? n : null);
+      refreshConnectionIndicators();
     });
     if (typeof onlineSession.onConnectionState === 'function') {
       // Lifecycle states: connecting / reconnecting / recovering /
@@ -1477,8 +1504,48 @@ function startTimerLoop() {
 
 /* ---------------- settings / language / community ---------------- */
 
+/* FPS meter (Settings toggle): frame-time detail, updated twice a
+ * second — FPS + median + p95 frame time + long-frame (>50ms) count
+ * over the last ~4s, so smoothness on the player's own phone is
+ * measured, not guessed (average FPS alone hides freezes). */
+let fpsMeterRaf = 0;
+function setFpsMeter(on) {
+  const node = document.getElementById('fps-meter');
+  if (!node) return;
+  node.hidden = !on;
+  if (!on) {
+    if (fpsMeterRaf) window.cancelAnimationFrame(fpsMeterRaf);
+    fpsMeterRaf = 0;
+    return;
+  }
+  if (fpsMeterRaf) return;
+  const samples = []; // rAF deltas, ring of the last 240 frames
+  let last = performance.now();
+  let since = last;
+  const tick = (now) => {
+    const delta = now - last;
+    last = now;
+    if (delta > 0 && delta < 1000) {
+      samples.push(delta);
+      if (samples.length > 240) samples.shift();
+    }
+    if (now - since >= 500 && window.LudoPerf) {
+      const stats = window.LudoPerf.frameStats(samples);
+      node.textContent = t('fpsDetail', {
+        n: stats.fps,
+        median: stats.medianMs.toFixed(1),
+        p95: stats.p95Ms.toFixed(1),
+        long: stats.longFrames
+      });
+      since = now;
+    }
+    fpsMeterRaf = window.requestAnimationFrame(tick);
+  };
+  fpsMeterRaf = window.requestAnimationFrame(tick);
+}
 function applySettings(settings) {
   if (!settings) return;
+  setFpsMeter(!!settings.showFps);
   sound('setVolume', settings.volume);
   boardCall('setQuality', settings.quality);
   boardCall('setAutoRotate', settings.autoRotate);
@@ -1576,6 +1643,24 @@ function boot() {
   }
   wireCommunity();
   initBoard();
+  UI.initMenu();
+  // Smoothness budget: board throttles behind menus, full rate in game.
+  document.addEventListener('ludo:screen', (event) => {
+    const detail = event.detail || {};
+    const mode = detail.screen !== 'lobby' ? 'full'
+      : (detail.menu === 'play' ? 'lobby' : 'covered');
+    boardCall('setRenderMode', mode);
+  });
+  const lobbyEl = document.getElementById('screen-lobby');
+  if (lobbyEl) {
+    let scrollIdleTimer = 0;
+    lobbyEl.addEventListener('scroll', () => {
+      boardCall('setLobbyScrolling', true);
+      window.clearTimeout(scrollIdleTimer);
+      scrollIdleTimer = window.setTimeout(
+        () => boardCall('setLobbyScrolling', false), 160);
+    }, { passive: true });
+  }
   loadingProgress(55, t('connectingShort') + '…');
   UI.renderSoundButton(muted);
   UI.renderNameButton(myName);

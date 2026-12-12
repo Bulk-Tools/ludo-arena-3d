@@ -647,7 +647,7 @@ function makeWorld() {
   }
 
   // Item 5: constant highlight, no off phase.
-  check(boardJs.includes('emissiveIntensity = active ? 0.9 : 0') &&
+  check(boardJs.includes('emissiveIntensity = active ? 0.45 : 0') &&
     boardJs.includes('depthTest: false') &&
     boardJs.includes('0xffffff') && boardJs.includes('0x63e6ff') &&
     !boardJs.includes('ring.material.opacity'),
@@ -667,10 +667,10 @@ function makeWorld() {
     boardJs.includes("addEventListener('pointercancel'"),
     'R8: glowing piece wins raycast, nearest fallback, 800ms tap');
   // Root cause guard: SW network-first so fixes take effect live.
-  check(swJs.includes("ludo-arena-v2.2.2") &&
+  check(swJs.includes("ludo-arena-v" + require('../package.json').version) &&
     swJs.indexOf('fetch(event.request)') <
       swJs.indexOf('caches.match(event.request)'),
-    'R0: service worker network-first, cache v2.2.2');
+    'R0: service worker network-first, cache tracks version');
 
 
   // ---------------- round-3 play-test + Nastaliq pack (v2.2.2) -------
@@ -685,15 +685,15 @@ function makeWorld() {
       path.join(__dirname, '..', 'vercel.json'), 'utf8');
 
     // 1: visible version, one synced constant (footer + Settings).
-    check(pkg.version === '2.2.2' &&
+    check(pkg.version === '2.3.0' &&
       require('../js/core/version.js') === pkg.version &&
       versionJs.includes("return '" + pkg.version + "';") &&
-      html.includes('id="app-version"') && html.includes('>v2.2.2<') &&
+      html.includes('id="app-version"') && html.includes('>v' + pkg.version + '<') &&
       html.indexOf('js/core/version.js') < html.indexOf('js/community.js') &&
       communityJs.includes('window.LudoVersion') &&
       communityJs.includes("t('versionLabel'") &&
       mainJs.includes('function renderVersion()'),
-      'V1: v2.2.2 visible in footer + Settings/About, synced constant');
+      'V1: version visible in footer + Settings/About, synced constant');
 
     // 2: legacy lobby duplicates collapse by normalised name+text,
     // ignoring pid/level/flag/ts/id, even when non-consecutive and
@@ -831,7 +831,7 @@ function makeWorld() {
       vercel.includes('https://fonts.gstatic.com') &&
       css.includes('html[lang="ur"]') &&
       css.includes('"Noto Nastaliq Urdu"') &&
-      css.includes('line-height: 1.9') &&
+      css.includes('line-height: 2.0') &&
       css.includes('html[lang="ar"]') &&
       css.includes('"Noto Naskh Arabic"'),
       'V8: CSP font origins + Nastaliq CSS with tall line-height');
@@ -845,8 +845,246 @@ function makeWorld() {
         .every((w) => urText.includes(w)),
       'V9: Urdu uses پاسا/گوٹی/باری/کاٹنا/گھر/جیت/کمرہ/کھلاڑی only');
     check(Object.keys(I3.STRINGS).every((code) =>
-      Object.keys(I3.STRINGS[code]).length === 317),
-      'V9: 317 keys in all 9 languages (about/version/hint added)');
+      Object.keys(I3.STRINGS[code]).length === 335),
+      'V9: 335 keys in all 9 languages (M3 + ChatGPT cycle 1)');
+  }
+
+  // ---- Milestone 3: menu-first UX + smoothness (v2.3.0) ----
+  {
+    const menuMap = fs.readFileSync(
+      path.join(__dirname, '..', 'docs', 'MENU-MAP.md'), 'utf8');
+    // Nav: 4 categories, bottom bar + PC side rail, lobby-only.
+    check(['play', 'social', 'compete', 'me'].every((m) =>
+      html.includes('data-menu="' + m + '"') &&
+      html.includes('data-menu-panel="' + m + '"')) &&
+      html.includes('id="main-nav"') &&
+      uiJs.includes('initMenu') && uiJs.includes('setMenu') &&
+      uiJs.includes("nav.hidden = name !== 'lobby'") &&
+      css.includes('.main-nav') && css.includes('min-width: 900px') &&
+      css.includes('var(--safe-bottom)'),
+      'M3: Play/Social/Compete/Me nav + panels, hidden in game');
+    // <=5 primary choices on Play; sheets start hidden (disclosure).
+    const primary = (html.match(/data-primary-choice/g) || []).length;
+    check(primary >= 1 && primary <= 5 &&
+      html.includes('id="create-sheet" class="menu-sheet" hidden') &&
+      html.includes('id="vs-sheet" class="menu-sheet" hidden') &&
+      html.includes('aria-expanded="false"'),
+      'M3: Play has ' + primary + ' primary choices (<=5), sheets collapsed');
+    // Reachability: every mapped feature id inside its panel.
+    const panelOf = (id) => {
+      const at = html.indexOf('id="' + id + '"');
+      if (at === -1) return null;
+      const before = html.slice(0, at);
+      const panels = [...before.matchAll(/data-menu-panel="(\w+)"/g)];
+      return panels.length ? panels[panels.length - 1][1] : null;
+    };
+    const reach = {
+      play: ['btn-quick', 'btn-create', 'room-options', 'btn-vs-computer',
+        'color-picker', 'btn-rejoin-open', 'rooms-list', 'lobby-name-input'],
+      social: ['friends-list', 'btn-add-friend', 'lobby-chat-lines',
+        'btn-lobby-chat-send'],
+      compete: ['leaderboard-list', 'local-stats'],
+      me: ['profile-card']
+    };
+    check(Object.entries(reach).every(([panel, ids]) =>
+      ids.every((id) => panelOf(id) === panel)) &&
+      (html.match(/data-open-modal=/g) || []).length === 4 &&
+      menuMap.includes('Reachability checklist'),
+      'M3: no feature lost — every id reachable in its menu (<=2 taps)');
+    // Smoothness: render modes + scroll pause + DPR caps + blur cap.
+    check(boardJs.includes('RENDER_INTERVAL_MS') &&
+      boardJs.includes("lobby: 33") && boardJs.includes('covered: 66') &&
+      boardJs.includes('setLobbyScrolling') &&
+      boardJs.includes("window.innerWidth < 760 ? 1.5 : 1.75") &&
+      mainJs.includes("{ passive: true }") &&
+      mainJs.includes("boardCall('setRenderMode', mode)") &&
+      css.includes('content-visibility: auto') &&
+      css.includes('backdrop-filter: blur(4px)') &&
+      !css.includes('@keyframes dot-pulse {\n  0% { box-shadow'),
+      'M3: board throttled/paused on scroll, DPR+blur capped, lists virtualised');
+    // FPS meter setting + overlay.
+    check(html.includes('id="fps-meter"') &&
+      communityJs.includes("'showFps', 'fpsMeter'") &&
+      mainJs.includes('setFpsMeter') && mainJs.includes("t('fpsDetail'"),
+      'M3: FPS meter toggle in Settings + overlay');
+    // Round-4 minor fixes.
+    check(communityJs.includes('refreshOpenModal') &&
+      communityJs.includes('modalReopen') &&
+      (boardJs.match(/emissiveIntensity = active \? 0\.45/g) || []).length === 2 &&
+      !boardJs.includes('emissiveIntensity = active ? 0.9') &&
+      css.includes('line-height: 2.0') && css.includes('line-height: 1.95'),
+      'M3: settings modal live-language, softer highlight, Nastaliq air');
+    // Touch targets for nav + choices.
+    check(css.includes('.main-nav-btn') && css.includes('min-height: 52px') &&
+      css.includes('.menu-choice'),
+      'M3: nav/choice touch targets >=44px');
+  }
+
+
+  // ---- ChatGPT review cycle 1 (v2.3.0, pre-push) ----
+  {
+    const Perf = require('../js/core/perf.js');
+    const I4 = require('../js/i18n.js');
+
+    // 1: chat bottom sheet 3 states; new messages never auto-open.
+    global.window = {
+      I18N: I4, addEventListener() {},
+      location: { origin: 'x', pathname: '/' },
+      localStorage: { getItem: () => null, setItem() {} },
+      matchMedia: () => ({ matches: true })
+    };
+    global.document = {
+      getElementById: () => null, querySelectorAll: () => [],
+      addEventListener() {},
+      createElement: () => ({ style: {}, classList: { add() {}, toggle() {} },
+        setAttribute() {}, appendChild() {} })
+    };
+    global.localStorage = global.window.localStorage;
+    delete require.cache[require.resolve('../js/community.js')];
+    require('../js/community.js');
+    const next = global.window.Community.nextChatState;
+    check(next('closed', 'newMessage', true) === 'peek' &&
+      next('peek', 'newMessage', true) === 'peek' &&
+      next('expanded', 'newMessage', true) === 'expanded' &&
+      next('closed', 'newMessage', false) === 'closed' &&
+      next('peek', 'peekTap', true) === 'expanded' &&
+      next('closed', 'toggle', true) === 'expanded' &&
+      next('expanded', 'toggle', true) === 'closed' &&
+      next('expanded', 'swipeDown', true) === 'closed' &&
+      next('expanded', 'close', true) === 'closed' &&
+      next('peek', 'peekDismiss', true) === 'closed' &&
+      next('expanded', 'reset', true) === 'closed',
+      'C1: chat closed/peek/expanded machine, never auto-opens');
+    check(html.includes('id="chat-peek"') &&
+      html.includes('id="chat-peek-open"') &&
+      html.includes('id="chat-close"') &&
+      communityJs.includes('chatPeekDismissedFor') &&
+      communityJs.includes("'touchstart'") &&
+      communityJs.includes('visualViewport') &&
+      css.includes('.chat-peek') &&
+      css.includes('data-chat-state="expanded"') &&
+      css.includes('@media (min-width: 761px)') ,
+      'C1: peek preview + close + swipe-down + keyboard lift wired');
+
+    // 2: quality profiles, auto-select, degradation, settings options.
+    check(Perf.chooseQualityProfile({}) === 'balanced' &&
+      Perf.chooseQualityProfile({ hardwareConcurrency: 2 }) === 'low' &&
+      Perf.chooseQualityProfile({ deviceMemory: 2 }) === 'low' &&
+      Perf.chooseQualityProfile({ saveData: true }) === 'low' &&
+      Perf.chooseQualityProfile({ effectiveType: '2g' }) === 'low' &&
+      Perf.chooseQualityProfile({ hardwareConcurrency: 8,
+        deviceMemory: 8, screenWidth: 1440,
+        devicePixelRatio: 2 }) === 'high' &&
+      Perf.chooseQualityProfile({ hardwareConcurrency: 8,
+        deviceMemory: 4, screenWidth: 390,
+        devicePixelRatio: 3 }) === 'balanced' &&
+      Perf.resolveQuality('balanced', {}) === 'balanced' &&
+      Perf.resolveQuality('bogus', {}) === 'balanced' &&
+      Perf.degradeQuality('high') === 'balanced' &&
+      Perf.degradeQuality('balanced') === 'low' &&
+      Perf.degradeQuality('low') === 'low' &&
+      Perf.pixelRatioFor('balanced', 3, 390) === 1.5 &&
+      Perf.pixelRatioFor('balanced', 3, 1440) === 1.75 &&
+      Perf.pixelRatioFor('low', 3, 1440) === 1 &&
+      Perf.pixelRatioFor('high', 3, 390) === 2 &&
+      Perf.profileFor('low').shadows === false &&
+      Perf.shadowMapSizeFor('balanced', 390) === 1024 &&
+      Perf.shadowMapSizeFor('high', 390) === 2048,
+      'C2: Low/Balanced/High profiles + conservative auto-select');
+    check(communityJs.includes("['balanced', t('qualityBalanced')]") &&
+      boardJs.includes('resolveQuality') &&
+      boardJs.includes('degradeQuality') &&
+      boardJs.includes('qualityState') &&
+      html.includes('js/core/perf.js') &&
+      swJs.includes('./js/core/perf.js'),
+      'C2: Settings Auto/Low/Balanced/High, board applies + degrades');
+
+    // 3: FPS meter frame-time detail.
+    const stats = Perf.frameStats(
+      [16, 16, 17, 16, 100, 16, 17, 16, 16, 200]);
+    check(stats.count === 10 && stats.medianMs === 16 &&
+      stats.p95Ms === 200 && stats.longFrames === 2 &&
+      stats.fps > 0 && Perf.frameStats([]).fps === 0 &&
+      Perf.frameStats([16.7, 16.7]).longFrames === 0,
+      'C3: frameStats median/p95/long-frame math');
+    check(mainJs.includes('frameStats') &&
+      mainJs.includes("t('fpsDetail'") &&
+      Object.keys(I4.STRINGS).every((c) =>
+        ['{n}', '{median}', '{p95}', '{long}'].every((ph) =>
+          I4.STRINGS[c].fpsDetail.includes(ph))),
+      'C3: meter shows FPS + median + p95 + long in all languages');
+
+    // 4: empty states explain the next step everywhere.
+    check(communityJs.includes("t('lobbyChatEmpty')") &&
+      communityJs.includes("t('roomChatEmpty')") &&
+      communityJs.includes("t('dmEmpty')") &&
+      communityJs.includes("t('noFriendsYet')") &&
+      communityJs.includes("t('noRankedYet')") &&
+      communityJs.includes('invites-empty') &&
+      html.includes('id="invites-empty"') &&
+      html.includes("data-i18n=\"noRooms\"") &&
+      mainJs.includes("t('noStatsYet')") &&
+      I4.STRINGS.en.noLiveGames.includes('Quick Match') &&
+      Object.keys(I4.STRINGS).every((c) =>
+        ['lobbyChatEmpty', 'roomChatEmpty', 'dmEmpty', 'noInvites',
+         'noStatsYet', 'noFriendsYet', 'noRooms', 'noRankedYet',
+         'noLiveGames'].every((k) =>
+          typeof I4.STRINGS[c][k] === 'string' &&
+          I4.STRINGS[c][k].length > 10)),
+      'C4: friends/rooms/leaderboard/chat/DM/invites/stats empties');
+
+    // 5: connection indicators from presence heartbeat.
+    global.window = { I18N: I4 };
+    global.document = {
+      querySelector: () => null, querySelectorAll: () => [],
+      createElement: () => ({ style: {}, setAttribute() {},
+        appendChild() {}, addEventListener() {} })
+    };
+    delete require.cache[require.resolve('../js/ui.js')];
+    require('../js/ui.js');
+    const conn = global.window.UI.seatConnectionState;
+    const now = 1000000;
+    check(conn(null, {}, now, 'me') === 'empty' &&
+      conn({ uid: 'bot-1-X', bot: true }, {}, now, 'me') === 'bot' &&
+      conn({ uid: 'me' }, {}, now, 'me') === 'online' &&
+      conn({ uid: 'a' }, null, now, 'me') === 'online' &&
+      conn({ uid: 'a' }, { a: { ts: now - 5000 } }, now, 'me') === 'online' &&
+      conn({ uid: 'a' }, { a: { ts: now - 30000 } }, now, 'me') === 'away' &&
+      conn({ uid: 'a' }, { a: { ts: now - 90000 } }, now, 'me') === 'reconnecting' &&
+      conn({ uid: 'a', bot: true },
+        { a: { ts: now } }, now, 'me') === 'reconnecting' &&
+      conn({ uid: 'a' }, {}, now, 'me') === 'reconnecting',
+      'C5: online/away/reconnecting thresholds mirror server');
+    check(uiJs.includes('connectionDot') &&
+      uiJs.includes("t('spectatorsCount'") &&
+      mainJs.includes('presenceMapNow') &&
+      mainJs.includes('refreshConnectionIndicators') &&
+      css.includes('.conn-dot.is-away') &&
+      css.includes('.conn-dot.is-reconnecting'),
+      'C5: dots in room + HUD, spectator count for players too');
+
+    // 6: on-demand rendering decision.
+    const base = { renderMode: 'full', intervalMs: 0, now: 1000,
+      lastRenderAt: 0, reducedMotion: true };
+    check(Perf.shouldRenderFrame(base) === false &&
+      Perf.shouldRenderFrame({ ...base, sceneDirty: true }) === true &&
+      Perf.shouldRenderFrame({ ...base, animating: true }) === true &&
+      Perf.shouldRenderFrame({ ...base, cameraMoving: true }) === true &&
+      Perf.shouldRenderFrame({ ...base, pulsing: true }) === true &&
+      Perf.shouldRenderFrame({ ...base, reducedMotion: false }) === true &&
+      Perf.shouldRenderFrame({ ...base, documentHidden: true,
+        sceneDirty: true }) === false &&
+      Perf.shouldRenderFrame({ renderMode: 'lobby',
+        lobbyScrolling: true, sceneDirty: true }) === false &&
+      Perf.shouldRenderFrame({ renderMode: 'covered', intervalMs: 66,
+        now: 100, lastRenderAt: 90, sceneDirty: true }) === false &&
+      Perf.shouldRenderFrame({ renderMode: 'covered', intervalMs: 66,
+        now: 200, lastRenderAt: 90, sceneDirty: true }) === true,
+      'C6: static reduced-motion frames skipped, motion never');
+    check(boardJs.includes('shouldRenderFrame') &&
+      boardJs.includes('markSceneDirty') &&
+      boardJs.includes('sceneDirty = false'),
+      'C6: board dirty-flag wiring (mutators mark, frame clears)');
   }
 
   console.log('features: ' + (checks - failures) + '/' + checks + ' checks passed');

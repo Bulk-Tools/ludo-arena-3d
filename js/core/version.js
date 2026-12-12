@@ -14,5 +14,5 @@
   }
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
-  return '2.2.2';
+  return '2.3.0';
 });

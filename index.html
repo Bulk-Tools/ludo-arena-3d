@@ -84,9 +84,33 @@
   </div>
 </header>
 
+<div id="fps-meter" class="fps-meter" hidden aria-hidden="true"></div>
+
+<!-- Main menu (Milestone 3): bottom nav on phone, side rail on PC.
+     Play / Social / Compete / Me — everything else lives behind these. -->
+<nav id="main-nav" class="main-nav" aria-label="Main menu" data-i18n-aria="menuAria">
+  <button class="main-nav-btn is-active" type="button" data-menu="play" aria-current="page">
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l13-7.5-13-7.5z" fill="currentColor"/></svg>
+    <span data-i18n="menuPlay">Play</span>
+  </button>
+  <button class="main-nav-btn" type="button" data-menu="social">
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3 19c1-3 3.2-4.5 6-4.5s5 1.5 6 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M16 5.2a3.5 3.5 0 0 1 0 5.9M18.5 14.9c1.4.7 2.3 2 2.8 4.1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+    <span data-i18n="menuSocial">Social</span>
+  </button>
+  <button class="main-nav-btn" type="button" data-menu="compete">
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v5a5 5 0 0 1-10 0V4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M7 5H4.5a2.5 2.5 0 0 0 2.7 4M17 5h2.5a2.5 2.5 0 0 1-2.7 4M12 14v3M8.5 20h7M10 17h4l.7 3H9.3L10 17z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <span data-i18n="menuCompete">Compete</span>
+  </button>
+  <button class="main-nav-btn" type="button" data-menu="me">
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M4.5 20c1.4-3.4 4.2-5 7.5-5s6.1 1.6 7.5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+    <span data-i18n="menuMe">Me</span>
+  </button>
+</nav>
+
 <!-- ============ LOBBY ============ -->
 <main id="screen-lobby" class="screen screen-lobby">
   <div class="lobby-wrap">
+    <div class="menu-panel" data-menu-panel="play">
     <section class="hero">
       <p class="hero-kicker" data-i18n="heroKicker">The classic race, in 3D</p>
       <h1 class="hero-title">Ludo Arena <span class="hero-title-accent">3D</span></h1>
@@ -110,7 +134,7 @@
                  placeholder="e.g. Saud" data-i18n-placeholder="nameExample" spellcheck="false">
         </div>
 
-        <button id="btn-quick" class="btn btn-primary btn-big online-action" type="button">
+        <button id="btn-quick" class="btn btn-primary btn-big online-action" type="button" data-primary-choice>
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
             <path d="M13 2 4.5 13.5H11L9.5 22 19 10h-6.5L13 2z" fill="currentColor"/>
           </svg>
@@ -118,8 +142,11 @@
         </button>
         <p class="action-hint" data-i18n="quickHint">Jump straight into a game with players waiting now.</p>
 
-        <div class="divider" role="separator"><span data-i18n="or">or</span></div>
-
+        <button id="btn-open-create" class="btn btn-ghost btn-big menu-choice online-action" type="button" data-primary-choice aria-expanded="false" aria-controls="create-sheet">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+          <span data-i18n="createRoom">Create Room</span>
+        </button>
+        <div id="create-sheet" class="menu-sheet" hidden>
         <div class="field">
           <label class="field-label" for="room-name-input" data-i18n="createPrivateRoom">Create a private room</label>
           <div class="field-row">
@@ -149,11 +176,12 @@
             <label class="check-label"><input type="checkbox" id="opt-private"> <span data-i18n="privateRoom">Private room (invite only)</span></label>
           </div>
         </details>
-        <button id="btn-rejoin-open" class="btn btn-ghost online-action" type="button">
-          <span data-i18n="rejoin">Rejoin a game</span>
+        </div>
+        <button id="btn-open-vs" class="btn btn-ghost btn-big menu-choice" type="button" data-primary-choice aria-expanded="false" aria-controls="vs-sheet">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="6" y="8" width="12" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 8V4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="9.5" cy="12.5" r="1.3" fill="currentColor"/><circle cx="14.5" cy="12.5" r="1.3" fill="currentColor"/></svg>
+          <span data-i18n="vsComputer">Play vs Computer</span>
         </button>
-
-        <div class="divider" role="separator"><span data-i18n="or">or</span></div>
+        <div id="vs-sheet" class="menu-sheet" hidden>
 
         <div class="field">
           <span class="field-label" id="color-picker-label" data-i18n="vsComputerPick">Play vs Computer — pick your colour</span>
@@ -186,6 +214,10 @@
           <span data-i18n="vsComputer">Play vs Computer</span>
         </button>
         <p class="action-hint" data-i18n="vsHint">Three computer rivals, no waiting. No connection needed.</p>
+        </div>
+        <button id="btn-rejoin-open" class="btn btn-ghost menu-choice online-action" type="button" data-primary-choice>
+          <span data-i18n="rejoin">Rejoin a game</span>
+        </button>
       </section>
 
       <section class="panel lobby-rooms" aria-label="Live rooms" data-i18n-aria="liveRooms">
@@ -207,29 +239,19 @@
       </section>
     </div>
 
+    </div><!-- /play panel -->
+
+    <div class="menu-panel" data-menu-panel="social" hidden>
     <div class="lobby-grid community-grid">
-      <section class="panel" aria-label="Profile" data-i18n-aria="profile">
-        <h2 class="panel-title" data-i18n="profile">Profile</h2>
-        <div id="profile-card" class="profile-card"></div>
-        <div id="local-stats" class="local-stats"></div>
-      </section>
       <section class="panel" aria-label="Friends" data-i18n-aria="friends">
         <h2 class="panel-title" data-i18n="friends">Friends</h2>
         <div id="friends-list" class="friends-list"></div>
+        <p id="invites-empty" class="muted invites-empty" hidden data-i18n="noInvites">No invites right now — friends can invite you to their room.</p>
         <div class="field-row">
           <input id="friend-code-input" class="text-input" type="text" maxlength="8"
                  placeholder="Friend code" data-i18n-placeholder="friendCode" spellcheck="false">
           <button id="btn-add-friend" class="btn btn-ghost" type="button"><span data-i18n="addFriend">Add friend</span></button>
         </div>
-      </section>
-      <section class="panel" aria-label="Leaderboard" data-i18n-aria="leaderboard">
-        <h2 class="panel-title" data-i18n="leaderboard">Leaderboard</h2>
-        <div class="lb-tabs" role="tablist">
-          <button class="lb-tab is-active" type="button" data-lb="wins" data-i18n="allTimeWins">All-time wins</button>
-          <button class="lb-tab" type="button" data-lb="weekly" data-i18n="weeklyWins">Weekly wins</button>
-          <button class="lb-tab" type="button" data-lb="rating" data-i18n="rating">Rating</button>
-        </div>
-        <div id="leaderboard-list" class="leaderboard-list"></div>
       </section>
       <section class="panel" aria-label="Lobby chat" data-i18n-aria="lobbyChat">
         <h2 class="panel-title" data-i18n="lobbyChat">Lobby chat</h2>
@@ -241,8 +263,42 @@
         </div>
       </section>
     </div>
+    </div><!-- /social panel -->
 
-    <p class="lobby-footer"><span data-i18n="noSignIn">No sign-in. Free to play.</span> · <span id="app-version" class="app-version">v2.2.2</span></p>
+    <div class="menu-panel" data-menu-panel="compete" hidden>
+    <div class="lobby-grid community-grid">
+      <section class="panel" aria-label="Leaderboard" data-i18n-aria="leaderboard">
+        <h2 class="panel-title" data-i18n="leaderboard">Leaderboard</h2>
+        <div class="lb-tabs" role="tablist">
+          <button class="lb-tab is-active" type="button" data-lb="wins" data-i18n="allTimeWins">All-time wins</button>
+          <button class="lb-tab" type="button" data-lb="weekly" data-i18n="weeklyWins">Weekly wins</button>
+          <button class="lb-tab" type="button" data-lb="rating" data-i18n="rating">Rating</button>
+        </div>
+        <div id="leaderboard-list" class="leaderboard-list"></div>
+      </section>
+      <section class="panel" aria-label="Stats" data-i18n-aria="stats">
+        <h2 class="panel-title" data-i18n="stats">Stats</h2>
+        <div id="local-stats" class="local-stats"></div>
+      </section>
+    </div>
+    </div><!-- /compete panel -->
+
+    <div class="menu-panel" data-menu-panel="me" hidden>
+    <div class="lobby-grid community-grid">
+      <section class="panel" aria-label="Profile" data-i18n-aria="profile">
+        <h2 class="panel-title" data-i18n="profile">Profile</h2>
+        <div id="profile-card" class="profile-card"></div>
+      </section>
+      <section class="panel me-menu" aria-label="Me" data-i18n-aria="menuMe">
+        <button class="btn btn-ghost btn-big menu-choice" type="button" data-open-modal="settings"><span data-i18n="settings">Settings</span></button>
+        <button class="btn btn-ghost btn-big menu-choice" type="button" data-open-modal="howto"><span data-i18n="howToPlay">How to Play</span></button>
+        <button class="btn btn-ghost btn-big menu-choice" type="button" data-open-modal="privacy"><span data-i18n="privacy">Privacy</span></button>
+        <button class="btn btn-ghost btn-big menu-choice" type="button" data-open-modal="fairplay"><span data-i18n="fairPlay">Fair Play</span></button>
+      </section>
+    </div>
+    </div><!-- /me panel -->
+
+    <p class="lobby-footer"><span data-i18n="noSignIn">No sign-in. Free to play.</span> · <span id="app-version" class="app-version">v2.3.0</span></p>
     <p class="lobby-footer lobby-links">
       <button id="btn-privacy" class="link-btn" type="button" data-i18n="privacy">Privacy</button> ·
       <button id="btn-fairplay" class="link-btn" type="button" data-i18n="fairPlay">Fair Play</button>
@@ -365,7 +421,14 @@
   <button id="chat-toggle" class="chat-toggle" type="button" aria-expanded="false">
     <span data-i18n="chat">Chat</span><span id="chat-badge" class="chat-badge" hidden></span>
   </button>
+  <div id="chat-peek" class="chat-peek" hidden>
+    <button id="chat-peek-open" class="chat-peek-open" type="button" aria-label="Open chat" data-i18n-aria="openChat">
+      <span id="chat-peek-text" class="chat-peek-text"></span>
+    </button>
+    <button id="chat-peek-close" class="chat-peek-close" type="button" aria-label="Close" data-i18n-aria="close">✕</button>
+  </div>
   <div id="chat-body" class="chat-body" hidden>
+    <button id="chat-close" class="chat-close" type="button" aria-label="Close" data-i18n-aria="close">✕</button>
     <div id="chat-lines" class="chat-lines"></div>
     <div class="emote-row" id="emote-row"></div>
     <div class="field-row">
@@ -450,6 +513,7 @@
 <script src="js/core/game-config.js"></script>
 <script src="js/core/validation.js"></script>
 <script src="js/core/dice-orientation.js"></script>
+<script src="js/core/perf.js"></script>
 <script src="js/services/error-manager.js"></script>
 <script src="js/sound.js"></script>
 <script src="js/net.js"></script>

@@ -4,6 +4,87 @@ All notable changes to Ludo Arena 3D are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.3.0] - 2026-12-12
+
+Milestone 3 — menu-first UX + smoothness + 3D/mobile quality
+(Saud 12 Dec 14:31/14:33 PKT, register #14/#16). Built and tested
+locally; not live until pushed and browser play-tested per the
+standing loop. Security model unchanged: server-authoritative,
+clients send intents only, no new client writes, CSP untouched.
+
+### Added
+- Main menu: Play / Social / Compete / Me — bottom navigation in
+  the thumb zone on phones, side rail on PC (≥900px), safe-area
+  aware, RTL-correct, keyboard arrows, `aria-current`. Lobby-only:
+  hidden in room/game so board + dice stay primary.
+- Play screen: ONE primary action (Quick Match), 4 primary choices
+  total (Quick Match, Create Room, vs Computer, Rejoin); Create and
+  vs-Computer options open as in-place sheets (progressive
+  disclosure, one at a time); Live rooms (Join/Watch) below.
+- Social = Friends + Lobby chat; Compete = Leaderboard + Stats;
+  Me = Profile + Settings/How to Play/Privacy/Fair Play. Every
+  feature ≤2 taps, none lost — `docs/MENU-MAP.md` reachability
+  checklist, asserted by tests.
+- FPS meter: Settings toggle + overlay (UI frame rate, 2×/s) to
+  prove the 60fps budget on the player's own phone.
+- 8 i18n keys × 9 languages (menu labels, Stats, FPS meter) —
+  325 keys each; Urdu menu in natural terms (کھیلیں/دوست/مقابلہ/میں).
+
+### Changed (smoothness)
+- Board render budget: full rate in room/game, ~30fps cap behind
+  the Play menu, ~15fps behind Social/Compete/Me, and paused while
+  the lobby scrolls (passive listener) so scrolling owns the frame.
+- Phone backdrop blur capped 14px → 4px with near-opaque panels
+  (blur over a moving 3D canvas was the main scroll-jank source).
+- Auto DPR cap 1.5 phone / 1.75 desktop (was 1.75/2); High still 2,
+  Low still 1 + no shadows; FPS degradation monitor full-mode only.
+- Online-dot + turn-glow pulses are transform/opacity only
+  (box-shadow keyframes repainted); `content-visibility: auto` on
+  room cards, friend/leaderboard rows, chat lines.
+
+### Fixed (play-test round 4 minors)
+- Settings (and How to/Privacy/Fair Play) modal re-renders live in
+  the new language when language changes inside it.
+- Movable-piece highlight emissive 0.9 → 0.45: pawn colour no
+  longer bleached white; white/cyan ring unchanged.
+- Nastaliq line-height breathing room (body 2.0, controls 1.95).
+
+### Added (ChatGPT review cycle 1, same v2.3.0)
+- Chat bottom sheet, 3 states on mobile: closed (pill + unread
+  badge) / peek (latest-message preview with role symbol, tap to
+  expand, dismissible, never covers dice) / expanded (messages +
+  input, close button, swipe-down on the header, keyboard-safe via
+  visualViewport lift). New messages never auto-open; desktop keeps
+  the pill/panel. Role tags preserved.
+- Graphics quality profiles Low/Balanced/High (Settings:
+  Auto/Low/Balanced/High; Balanced default). Auto-selects from
+  cores/memory/DPR/screen/data-saver; sustained <45 FPS in game
+  steps the effective profile down. Pure logic in `js/core/perf.js`,
+  table in `docs/PERFORMANCE.md`.
+- FPS meter upgraded: FPS + median + p95 frame time + long-frame
+  (>50ms) count over the last 240 frames.
+- Empty states with a next step everywhere: friends, live rooms,
+  leaderboard, lobby chat, room chat, DMs, invites, stats, featured
+  live games — never a blank panel.
+- Per-seat connection indicators (online/away/reconnecting) in the
+  room and HUD, from the public presence heartbeat (thresholds
+  mirror the server: 15s away, 60s takeover); spectator count now
+  visible to players too. Display-only, no new client writes.
+- On-demand rendering: provably static reduced-motion scenes skip
+  frames (dirty-flagged mutators); anything moving renders at once.
+- 10 more i18n keys × 9 languages (335 each), Urdu natural.
+
+### Tests
+- `npm run test:all` green: validate OK, rules 93, bot-games
+  280,597, net-flow 54, api-cheating 10,131, features 180/180
+  (7 M3 checks + 11 ChatGPT cycle-1 checks: chat state machine,
+  quality auto-select/degradation, frameStats math, empty states,
+  connection thresholds, render decision), stabilisation 67,
+  fuzz green.
+- Browser-only after push: menu look/feel, real scroll smoothness
+  + FPS meter (median/p95/long) on Galaxy A16, Nastaliq nav labels,
+  chat peek/sheet behaviour + keyboard, connection dots live.
+
 ## [2.2.2] - 2026-12-12
 
 Fix pack from browser play-test round 3 of live v2.2.1 (chat
