@@ -66,6 +66,10 @@ below is catalogued here.
 | 429 | `rate_limited` | Slow mode: wait a few seconds | Yes (`errRateLimited`) |
 | 404 | `invite_expired` | Invite expired | Server text |
 | 404 | `player_not_found` | Player not found / Profile not found / No player with that code | Server text |
+| 404 | `recovery_not_found` | Recovery request not found | Yes (`errRecoveryNotFound`) |
+| 403 | `recovery_unavailable` | Seat is not available for recovery | Yes (`errRecoveryUnavailable`). Generic: active seat, bot seat, wrong name/profile all look the same |
+| 403 | `recovery_pending` | Recovery not approved yet | Yes (`errRecoveryPending`) |
+| 403 | `recovery_declined` | Recovery was declined | Yes (`errRecoveryDeclined`) |
 
 ## Idempotency / reclaim codes
 

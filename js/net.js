@@ -969,6 +969,22 @@
         { roomId: id }).then(function () {});
     }
 
+    function enterFromData(data, body, wantRoomId) {
+      if (!data) throw new Error(session.lastError || "Online action failed");
+      if (data.rejoinToken && data.rejoinCode) {
+        lastRejoin = {
+          roomId: data.roomId || (body && body.roomId),
+          seat: data.seat,
+          rejoinToken: data.rejoinToken,
+          rejoinCode: data.rejoinCode
+        };
+        if (typeof session.onRejoin === "function") session.onRejoin(clone(lastRejoin));
+      }
+      var id = wantRoomId ? data.roomId : (body && body.roomId);
+      if (!id) throw new Error("Online server returned no room");
+      enterRoom(String(id), data.role);
+      return wantRoomId ? String(id) : clone(role);
+    }
     function enterFromIntent(action, body, wantRoomId) {
       var previous = roomId;
       var leaveFirst = previous && previous !== (body && body.roomId)
@@ -979,20 +995,7 @@
           ? intentIdempotent(action, body)
           : intent(action, body);
       }).then(function (data) {
-        if (!data) throw new Error(session.lastError || "Online action failed");
-        if (data.rejoinToken && data.rejoinCode) {
-          lastRejoin = {
-            roomId: data.roomId || body.roomId,
-            seat: data.seat,
-            rejoinToken: data.rejoinToken,
-            rejoinCode: data.rejoinCode
-          };
-          if (typeof session.onRejoin === "function") session.onRejoin(clone(lastRejoin));
-        }
-        var id = wantRoomId ? data.roomId : body.roomId;
-        if (!id) throw new Error("Online server returned no room");
-        enterRoom(String(id), data.role);
-        return wantRoomId ? String(id) : clone(role);
+        return enterFromData(data, body, wantRoomId);
       });
     }
 
@@ -1142,12 +1145,61 @@
         return enterFromIntent("create-room", body, true);
       },
       quickMatch: function (teamMode) {
-        var body = { name: name, teamMode: teamMode === true };
-        if (profile) {
-          body.playerId = profile.playerId;
-          body.profileToken = profile.profileToken;
-        }
-        return enterFromIntent("quick-match", body, true);
+        // Ranked band widening (M8): server may answer {waiting:true}
+        // while holding out for a close-rating room; retry with the
+        // elapsed wait until it seats us (close/wide/new-room).
+        var startedAt = now();
+        var attempt = function () {
+          var body = {
+            name: name, teamMode: teamMode === true,
+            waitMs: Math.max(0, now() - startedAt)
+          };
+          if (profile) {
+            body.playerId = profile.playerId;
+            body.profileToken = profile.profileToken;
+          }
+          return intent("quick-match", body).then(function (data) {
+            if (!data) throw new Error(session.lastError || "Quick match failed");
+            if (data.waiting) {
+              if (typeof session.onMatchWaiting === "function") {
+                session.onMatchWaiting(data.band);
+              }
+              return new Promise(function (resolve) {
+                scheduler.setTimeout(resolve, data.retryAfterMs || 3000);
+              }).then(attempt);
+            }
+            if (data.matchQuality &&
+                typeof session.onMatchQuality === "function") {
+              session.onMatchQuality(data.matchQuality, data.band);
+            }
+            return enterFromData(data, body, true);
+          });
+        };
+        return attempt();
+      },
+      claimRecovery: function (roomId, requestId) {
+        // Poll the host decision, then claim the approved seat.
+        var startedAt = now();
+        var attempt = function () {
+          var body = { roomId: String(roomId), requestId: String(requestId) };
+          if (profile) {
+            body.playerId = profile.playerId;
+            body.profileToken = profile.profileToken;
+          }
+          return intent("recovery-request", body).then(function (data) {
+            if (!data) throw new Error(session.lastError || "Recovery failed");
+            if (data.status === "pending") {
+              if (now() - startedAt > 5 * 60 * 1000) {
+                throw new Error("Recovery request expired");
+              }
+              return new Promise(function (resolve) {
+                scheduler.setTimeout(resolve, 3000);
+              }).then(attempt);
+            }
+            return enterFromData(data, body, false);
+          });
+        };
+        return attempt();
       },
       joinRoom: function (id) {
         var body = { roomId: String(id), name: name };

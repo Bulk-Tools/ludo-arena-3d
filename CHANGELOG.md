@@ -4,11 +4,72 @@ All notable changes to Ludo Arena 3D are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.8.0] - 2026-12-12
+
+Milestone 8 remainder + advanced AI + round-8 fixes, ONE batch per
+Saud's order (register #19/#20). Built and tested locally; not live
+until pushed and browser play-tested. Security invariants unchanged:
+server-authoritative, intents only, secrets server-only, no client
+score path.
+
+### Added
+- Advanced AI with measurable difficulty: easy makes greedy mistakes,
+  normal keeps the heuristic, hard adds lookahead (capture value,
+  safety/threat, blockade, home race, team play, endgame exact-finish
+  planning; expectimax-style over dice outcomes, no dice knowledge).
+  Seeded benchmark in `tests/ai-benchmark.test.js`: hard beats normal 267-233 (53.4%) and normal beats easy 391-109
+  (78.2%) over 500 seeded games each; hard vs easy 163-37 (81.5%);
+  hard `chooseMove` averages 0.10 ms. Honest note: Ludo dice variance
+  caps the head-to-head skill edge — large-sample self-play puts hard
+  at ~53-55% vs normal, not a rout.
+- Rating/season (`js/core/progression.js`, shared client+server):
+  Elo K=32 bounded [100, 4000], zero-sum before clamp, property
+  tested; monthly season record + Season leaderboard tab; soft reset
+  halfway toward 1000 per elapsed season (max 3 steps) on rollover.
+- Achievements expansion, server-recorded only: first/10 team wins,
+  100 wins, 100 games, 1000 captures, win streaks 3/5, rating 1500
+  (20 total).
+- Leaderboard integrity anti-farming: bot-only/guest-only games earn
+  XP/stats but no ranked rating; repeat-opponent transfers decay
+  x1/x0.5/x0.25/x0.1 within 24 h; rating board needs >=3 ranked games
+  vs >=3 distinct opponents; suspicious patterns flagged only in
+  server-only `secrets/integrity` (never shown publicly).
+- Ranked matchmaking quality: rating band +-100 widening +100 per
+  5 s waited; server holds out (`{waiting:true}`) up to 15 s for a
+  close room, then joins nearest/new room with a clear message in
+  9 languages. Team/solo separation preserved.
+- Host-approve recovery (re-evaluated, implemented safely): a player
+  who lost their rejoin code asks the host from the Rejoin panel;
+  only a bot-taken-over human seat is eligible, exact name (+ profile
+  proof when the seat has one), host-only approve/decline, 5-minute
+  expiry, per-room/seat/uid caps, claim re-validates the seat, fresh
+  rejoin secrets issued, audit events + server-only record.
+  3 new actions (`recovery-request/list/decide`), 31 total.
+- 28 new i18n keys x9 languages (465 total; natural Urdu, Nastaliq),
+  structured recovery log events localised in all 9.
+
+### Fixed
+- Round-8 board-controls: collapsed bar is mouse/touch clickable
+  (44 px, pointer-events restored — `.hud` had disabled it), panel is
+  anchored physical-left in both LTR and RTL so it never covers the
+  dice/Roll (Urdu included), height-capped with internal scroll,
+  move log/FPS hidden while open, phone sheet sits above dice/chat,
+  short-landscape column kept clear of the centred dice.
+
+### Tests
+- New `tests/progression.test.js` (rating/season property tests,
+  anti-farming, matchmaking band, recovery abuse matrix, season
+  leaderboard, round-8 CSS guards) + `tests/ai-benchmark.test.js`,
+  wired into `npm test`/`test:unit`/`test:security`.
+  `npm run test:all` green: validate OK (31 actions), rules 93,
+  bot-games, net-flow 54, api-cheating 10131, features 180, offline
+  188, stabilisation 67, reliability 424, fuzz, accessibility 8837,
+  team 222, progression 1711, ai-benchmark 6.
+
 ## [2.7.0] - 2026-12-12
 
 2v2 Team Mode (ChatGPT cycle-2 order: 2v2 before advanced AI), one
-batch per Saud's order (register #19). Built and tested locally; not
-live until pushed and browser play-tested. Security model unchanged:
+batch per Saud's order (register #19). Live. Security model unchanged:
 server-authoritative, intents only, no new client writes.
 
 ### Added

@@ -112,6 +112,18 @@
     {
       "source": "/api/report-player",
       "destination": "/api/action?action=report-player"
+    },
+    {
+      "source": "/api/recovery-request",
+      "destination": "/api/action?action=recovery-request"
+    },
+    {
+      "source": "/api/recovery-list",
+      "destination": "/api/action?action=recovery-list"
+    },
+    {
+      "source": "/api/recovery-decide",
+      "destination": "/api/action?action=recovery-decide"
     }
   ],
   "headers": [

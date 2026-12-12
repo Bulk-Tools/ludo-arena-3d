@@ -1973,3 +1973,146 @@ body.large-text .main-nav-btn, body.large-text .menu-choice { min-height: 52px; 
 .player-card.team-1 { box-shadow: inset 3px 0 0 rgba(168, 216, 185, 0.55); }
 [dir="rtl"] .player-card.team-0, [dir="rtl"] .player-card.team-1 { box-shadow: inset -3px 0 0 rgba(242, 184, 160, 0.55); }
 .player-card.is-effective { outline: 2px dashed var(--accent, #d9a441); outline-offset: -2px; }
+
+/* ---------- v2.8.0 round-8 fix F: board-controls bar/panel ----------
+   Defects fixed here (appended last, so these win on equal specificity):
+   1. Dead summary: .hud is pointer-events:none and only .btn/.dice-btn
+      were re-enabled, so the <summary> (not a .btn) never got mouse or
+      touch clicks. The bar, its summary and its move buttons now opt
+      back in explicitly.
+   2. RTL covered Roll: inset-inline-start put the bar bottom-RIGHT in
+      RTL, exactly on the physical bottom-right dice. The bar is now
+      anchored to the physical LEFT in both directions: desktop dice is
+      physical right, phone dice is centre, desktop chat is top-right
+      (LTR) / top-left (RTL, z-60 above this), phone chat is a pill /
+      sheet on the inline-end side. Logical properties are deliberately
+      NOT used for the anchor; text inside still follows direction.
+   3. Expanded panel covered the move log and grew without bound: the
+      panel is height-capped with internal scroll, and the log (and the
+      FPS meter, which painted over the bar at z-60) hide while it is
+      open, same :has pattern the expanded chat already uses on phone.
+   Stacking: z-index 30 inside .hud (z-20) = above canvas/vignette/log,
+   below topbar (40), chat/modals (60+), toasts (90). */
+.semantic-board {
+  position: absolute;
+  left: calc(10px + var(--safe-left));
+  right: auto;
+  inset-inline-start: auto;
+  inset-inline-end: auto;
+  bottom: calc(10px + var(--safe-bottom));
+  z-index: 30;
+  pointer-events: auto;
+  width: auto;
+  max-width: min(300px, calc(100vw - 20px));
+  padding: 0 10px 8px;
+}
+[dir="rtl"] .semantic-board {
+  /* Physical left even in RTL: dice/Roll stays physical right. */
+  left: calc(10px + var(--safe-left));
+  right: auto;
+}
+.semantic-board summary {
+  pointer-events: auto;
+  cursor: pointer;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 4px;
+  list-style: none;
+}
+.semantic-board summary::-webkit-details-marker { display: none; }
+.semantic-board summary::before {
+  content: "+";
+  flex: none;
+  font-weight: 800;
+  color: var(--gold-bright);
+}
+.semantic-board[open] summary::before { content: "−"; }
+html[lang="ur"] .semantic-board summary { min-height: 48px; line-height: 1.9; }
+body.large-text .semantic-board summary { min-height: 48px; }
+.semantic-board[open] {
+  width: min(300px, calc(100vw - 20px));
+  max-height: min(44dvh, 460px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}
+.semantic-board[open] summary {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel-solid);
+  /* Span the panel padding so scrolled content cannot peek beside it. */
+  margin-inline: -10px;
+  padding-inline: 14px;
+}
+.semantic-players, .semantic-moves { pointer-events: auto; }
+.semantic-moves .btn { pointer-events: auto; min-height: 44px; }
+/* Open panel replaces the log/FPS meter instead of overlapping them. */
+body:has(.semantic-board[open]) .move-log,
+body:has(.semantic-board[open]) .fps-meter { display: none; }
+
+/* Desktop stack, bottom-left column: bar (bottom 10, ~54px tall),
+   FPS meter above it, move log above that. Nothing paints over the
+   collapsed bar; dice/chat on the right stay clear in LTR and RTL. */
+@media (min-width: 761px) {
+  .fps-meter { bottom: calc(72px + var(--safe-bottom)); }
+  .move-log { bottom: calc(104px + var(--safe-bottom)); }
+}
+
+/* Phone: dice is bottom-centre, hud-actions bottom inline-end, chat
+   pill bottom 134px inline-end, log bottom-left at 132px. Collapsed
+   bar stays bottom-left but is capped so its right edge never reaches
+   the centred dice (half-width 44px + gap); the summary wraps instead.
+   Expanded, it becomes a sheet ABOVE the dice zone (dice top ~145px)
+   and above the chat pill (top ~178px), full width, capped height
+   with internal scroll; the log hides via the :has rule above, and
+   expanded chat (z-60) still paints above it by design. */
+@media (max-width: 760px) {
+  .semantic-board { max-width: min(300px, calc(50vw - 58px)); }
+  .semantic-board[open] {
+    left: calc(10px + var(--safe-left));
+    right: calc(10px + var(--safe-right));
+    width: auto;
+    max-width: none;
+    bottom: calc(186px + var(--safe-bottom));
+    max-height: min(38dvh, max(150px, calc(100dvh - 416px)));
+  }
+  [dir="rtl"] .semantic-board[open] {
+    left: calc(10px + var(--safe-left));
+    right: calc(10px + var(--safe-right));
+  }
+  /* FPS above the (possibly two-line) collapsed bar, below the log. */
+  .fps-meter { bottom: calc(84px + var(--safe-bottom)); }
+}
+
+/* Short landscape (e.g. 844x390, 740x360): log is already hidden,
+   chat sits bottom 108px on its side, actions top inline-end. The
+   sheet-above-dice phone position would waste the short height, so
+   the panel returns to the bottom-left column in both directions,
+   width-capped so it cannot reach a centred dice (<=760px wide) and
+   far from the physical-right dice (>760px wide); height capped
+   with internal scroll. Overrides the phone block above. */
+@media (max-height: 500px) and (max-width: 900px) {
+  .semantic-board {
+    left: calc(10px + var(--safe-left));
+    right: auto;
+    bottom: calc(10px + var(--safe-bottom));
+    max-width: min(300px, calc(100vw - 20px));
+  }
+  .semantic-board[open] {
+    left: calc(10px + var(--safe-left));
+    right: auto;
+    width: min(300px, calc(50vw - 52px));
+    max-width: min(300px, calc(100vw - 20px));
+    bottom: calc(10px + var(--safe-bottom));
+    max-height: min(58dvh, calc(100dvh - 70px));
+  }
+  [dir="rtl"] .semantic-board[open] {
+    left: calc(10px + var(--safe-left));
+    right: auto;
+  }
+  .fps-meter { bottom: calc(72px + var(--safe-bottom)); }
+}

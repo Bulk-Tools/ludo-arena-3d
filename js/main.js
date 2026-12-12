@@ -256,7 +256,9 @@ const ERROR_MESSAGE_KEYS = {
   dice_already_rolled: 'errDiceRolled', roll_first: 'errRollFirst',
   game_not_playing: 'errGameNotPlaying', game_finished: 'errGameFinished',
   host_only: 'errHostOnly', seat_taken: 'errSeatTaken',
-  invalid_rejoin_code: 'errRejoinCode', server_error: 'errServer',
+  invalid_rejoin_code: 'errRejoinCode', recovery_not_found: 'errRecoveryNotFound',
+  recovery_unavailable: 'errRecoveryUnavailable', recovery_pending: 'errRecoveryPending',
+  recovery_declined: 'errRecoveryDeclined', server_error: 'errServer',
   need_four_players: 'needFourPlayers', need_two_players: 'needTwoPlayers'
 };
 function friendlyError(session, fallback) {
@@ -1674,6 +1676,11 @@ function createOnlineSession() {
       rules: window.LudoRules,
       bot: window.LudoBot
     });
+    onlineSession.onMatchWaiting = () => UI.toast(t('matchSearching'));
+    onlineSession.onMatchQuality = (quality) => {
+      if (quality === 'wide') UI.toast(t('matchWide'));
+      else if (quality === 'new-room') UI.toast(t('matchNewRoom'));
+    };
     onlineAvailable = true;
     UI.setOnlineAvailable(true);
     subscribeRoom(onlineSession, 'online');
@@ -2056,6 +2063,14 @@ function wireCommunity() {
   hooks.onJoinRoom = (roomId) => joinOnlineRoom(roomId, false);
   hooks.onWatchRoom = (roomId) => joinOnlineRoom(roomId, true);
   hooks.onReclaim = (roomId, secret) => reclaimOnlineRoom(roomId, secret);
+  hooks.onRecovery = (roomId, requestId) => {
+    enterOnlineRoom(
+      (s) => s.claimRecovery(roomId, requestId),
+      t('errRecoveryDeclined')
+    ).then(() => {
+      if (currentRoom) UI.toast(t('recoveryApprovedToast'), 'success');
+    });
+  };
   hooks.applySettings = applySettings;
   hooks.setLanguage = setLanguage;
   hooks.getRoom = () => currentRoom;

@@ -23,6 +23,7 @@ const bot = require('../../js/bot.js');
 const gameConfig = require('../../js/core/game-config.js');
 const validation = require('../../js/core/validation.js');
 const gameEvents = require('../../js/core/events.js');
+const progression = require('../../js/core/progression.js');
 
 const {
   ROOM_CODE_ALPHABET, ROOM_ID_RE, UID_RE, PLAYER_ID_RE,
@@ -85,10 +86,23 @@ function randomCode(len) {
 }
 
 // ------------------------------------------------------- rating / XP / badges
-/** Elo-style: winner vs average opponent rating (bots count as 1000). */
+// Milestone 8 (v2.8.0): rating/season/anti-farming maths lives in the
+// shared pure core (js/core/progression.js) so client + server agree.
 function ratingDelta(winnerRating, avgOpponentRating) {
-  const expected = 1 / (1 + Math.pow(10, (avgOpponentRating - winnerRating) / 400));
-  return Math.round(32 * (1 - expected));
+  return progression.ratingGain(winnerRating, avgOpponentRating);
+}
+/** Apply season rollover to a profile in place; true if it changed. */
+function applySeasonRollover(profile, t) {
+  const key = progression.seasonKey(t);
+  if (!profile.season || !profile.season.key) {
+    profile.season = { key, wins: 0, played: 0, rating: profile.rating };
+    return true;
+  }
+  if (profile.season.key === key) return false;
+  const elapsed = progression.seasonsBetween(profile.season.key, key);
+  profile.rating = progression.softResetRating(profile.rating, elapsed);
+  profile.season = { key, wins: 0, played: 0, rating: profile.rating };
+  return true;
 }
 function levelForXp(xp) {
   return Math.floor(Math.sqrt(Math.max(0, xp) / 100)) + 1;
@@ -105,7 +119,17 @@ const ACHIEVEMENTS = [
   { id: 'streak-3', test: (p) => p.streak >= 3 },
   { id: 'streak-7', test: (p) => p.streak >= 7 },
   { id: 'rating-1100', test: (p) => p.rating >= 1100 },
-  { id: 'rating-1300', test: (p) => p.rating >= 1300 }
+  { id: 'rating-1300', test: (p) => p.rating >= 1300 },
+  // Milestone 8 expansion: team wins, capture/win/game milestones,
+  // win streaks (consecutive wins, distinct from the day streak).
+  { id: 'team-win-1', test: (p) => (p.stats.teamWon || 0) >= 1 },
+  { id: 'team-wins-10', test: (p) => (p.stats.teamWon || 0) >= 10 },
+  { id: 'wins-100', test: (p) => p.stats.won >= 100 },
+  { id: 'games-100', test: (p) => p.stats.played >= 100 },
+  { id: 'captures-1000', test: (p) => p.stats.captures >= 1000 },
+  { id: 'win-streak-3', test: (p) => (p.stats.bestWinStreak || 0) >= 3 },
+  { id: 'win-streak-5', test: (p) => (p.stats.bestWinStreak || 0) >= 5 },
+  { id: 'rating-1500', test: (p) => p.rating >= 1500 }
 ];
 function isoWeekKey(t) {
   const d = new Date(t);
@@ -181,7 +205,11 @@ const MESSAGE_CODES = {
   'Invite expired': 'invite_expired',
   'Player not found': 'player_not_found',
   'Profile not found': 'player_not_found',
-  'No player with that code': 'player_not_found'
+  'No player with that code': 'player_not_found',
+  'Recovery request not found': 'recovery_not_found',
+  'Seat is not available for recovery': 'recovery_unavailable',
+  'Recovery not approved yet': 'recovery_pending',
+  'Recovery was declined': 'recovery_declined'
 };
 function fail(status, error, code) {
   return {
@@ -435,6 +463,7 @@ function normalizeRoom(raw) {
             .map(([k, v]) => [k, {
               xpGain: toInt(v.xpGain, 0),
               ratingDelta: toInt(v.ratingDelta, 0),
+              ranked: v.ranked === true,
               achievements: toArray(v.achievements)
                 .filter((a) => typeof a === 'string')
                 .slice(0, 16)
@@ -875,8 +904,29 @@ function createService(opts) {
         played: Math.max(0, toInt(stats.played, 0)),
         won: Math.max(0, toInt(stats.won, 0)),
         captures: Math.max(0, toInt(stats.captures, 0)),
-        sixes: Math.max(0, toInt(stats.sixes, 0))
+        sixes: Math.max(0, toInt(stats.sixes, 0)),
+        teamPlayed: Math.max(0, toInt(stats.teamPlayed, 0)),
+        teamWon: Math.max(0, toInt(stats.teamWon, 0)),
+        winStreak: Math.max(0, toInt(stats.winStreak, 0)),
+        bestWinStreak: Math.max(0, toInt(stats.bestWinStreak, 0))
       },
+      // Milestone 8: current-season record + ranked eligibility counts.
+      // Integrity detail (opponent history, flags) is server-only in
+      // secrets/integrity and never part of this public profile.
+      season: isObj(raw.season) && /^\d{4}-\d{2}$/.test(String(raw.season.key || ''))
+        ? {
+            key: String(raw.season.key),
+            wins: Math.max(0, toInt(raw.season.wins, 0)),
+            played: Math.max(0, toInt(raw.season.played, 0)),
+            rating: progression.clampRating(toInt(raw.season.rating, 1000))
+          }
+        : { key: '', wins: 0, played: 0, rating: 1000 },
+      ranked: isObj(raw.ranked)
+        ? {
+            games: Math.max(0, toInt(raw.ranked.games, 0)),
+            opponents: Math.max(0, toInt(raw.ranked.opponents, 0))
+          }
+        : { games: 0, opponents: 0 },
       weekly: isObj(raw.weekly)
         ? { week: String(raw.weekly.week || ''), wins: Math.max(0, toInt(raw.weekly.wins, 0)) }
         : { week: '', wins: 0 },
@@ -1095,24 +1145,42 @@ function createService(opts) {
         }
       }
     }
-    // Ranked preference: nearest average seat rating first, then fullest.
+    // Ranked matchmaking quality (Milestone 8): rating-band preference
+    // that widens with wait time. Team/solo separation above is absolute.
+    // While a close match may still appear we ask the client to wait and
+    // retry instead of dropping the player into a far-off room; after
+    // MATCH_WAIT_MAX_MS we fall back to the nearest room (or a fresh
+    // arena) and say so via matchQuality so the UI can explain.
+    const waitMs = Math.max(0, Math.min(toInt(body.waitMs, 0), 120000));
+    const band = progression.matchBand(waitMs);
     const avgRating = (room) => {
-      const rated = room.seats.filter((s) => s && s.rating);
+      const rated = room.seats.filter((s) => s && s.rating && !s.bot);
       if (!rated.length) return 1000;
       return rated.reduce((sum, s) => sum + s.rating, 0) / rated.length;
     };
+    candidates.forEach((c) => {
+      c.ratingDiff = Math.abs(avgRating(c.room) - myRating);
+    });
     candidates.sort((a, b) => {
-      const byRating =
-        Math.abs(avgRating(a.room) - myRating) -
-        Math.abs(avgRating(b.room) - myRating);
-      if (byRating !== 0) return byRating;
+      if (a.ratingDiff !== b.ratingDiff) return a.ratingDiff - b.ratingDiff;
       const byFilled = filledCount(b.room) - filledCount(a.room);
       return byFilled !== 0 ? byFilled : b.room.createdAt - a.room.createdAt;
     });
-
-    for (const candidate of candidates) {
+    const inBand = candidates.filter((c) => c.ratingDiff <= band);
+    if (!inBand.length && candidates.length &&
+        waitMs < progression.MATCH_WAIT_MAX_MS) {
+      return ok({
+        waiting: true, retryAfterMs: 3000, band,
+        matchQuality: 'waiting'
+      });
+    }
+    const pool = inBand.length ? inBand : candidates;
+    for (const candidate of pool) {
       const joined = await joinRoom(uid, { roomId: candidate.roomId, name, playerId: body.playerId, profileToken: body.profileToken });
       if (joined.status === 200 && joined.body.seat !== null) {
+        joined.body.matchQuality =
+          candidate.ratingDiff <= band ? 'close' : 'wide';
+        joined.body.band = band;
         return joined;
       }
       if (joined.status === 200 && joined.body.spectator) {
@@ -1123,11 +1191,16 @@ function createService(opts) {
     const arenaName =
       (wantTeam ? '2v2 Arena ' : 'Arena ') +
       String(1000 + Math.floor(Math.random() * 9000));
-    return createRoom(uid, {
+    const created = await createRoom(uid, {
       name, roomName: arenaName,
       options: wantTeam ? { teamMode: true } : undefined,
       playerId: body.playerId, profileToken: body.profileToken
     });
+    if (created.status === 200) {
+      created.body.matchQuality = 'new-room';
+      created.body.band = band;
+    }
+    return created;
   }
 
   // ----------------------------------------------------------- lobby control
@@ -1938,6 +2011,246 @@ function createService(opts) {
     return issued;
   }
 
+  // ------------------------------------------------- host-approve recovery
+  /**
+   * Milestone 8 re-evaluation: IMPLEMENTED, with tight bounds. A player
+   * who lost their rejoin code can ask the host to approve giving back
+   * a bot-taken-over seat. Safety rails:
+   *  - only a taken-over human seat (bot flag, human uid) in a playing
+   *    room is eligible; pure bot seats and active human seats never are;
+   *  - the requester must use the seat's exact display name, and when
+   *    the seat has a profile, must prove that profile (pid + token);
+   *  - only the current seated host can list/decide; host cannot
+   *    approve a transfer to themselves;
+   *  - requests live server-only (secrets/recovery), expire in 5 min,
+   *    max 4 pending per room / 1 per uid / 1 per seat;
+   *  - approval alone moves nothing: the requester must claim, and the
+   *    seat is re-validated (same original uid, still taken over) in
+   *    the claim transaction; fresh rejoin secrets are issued then;
+   *  - every step is audit-logged (structured room event + decidedBy/at
+   *    in the server-only record).
+   */
+  const RECOVERY_TTL_MS = 5 * 60 * 1000;
+  function normalizeRecovery(raw, t) {
+    const out = {};
+    if (!isObj(raw) || !isObj(raw.requests)) return out;
+    for (const id of Object.keys(raw.requests)) {
+      const r = raw.requests[id];
+      if (!/^[a-z0-9]{10,20}$/.test(id) || !isObj(r)) continue;
+      if (!validUid(r.uid) || !Number.isInteger(r.seat)) continue;
+      out[id] = {
+        uid: r.uid,
+        seat: r.seat,
+        seatUid: typeof r.seatUid === 'string' ? r.seatUid : '',
+        name: typeof r.name === 'string' ? r.name.slice(0, MAX_NAME_LEN) : '',
+        pid: typeof r.pid === 'string' && PLAYER_ID_RE.test(r.pid) ? r.pid : null,
+        status: ['pending', 'approved', 'declined', 'claimed'].includes(r.status)
+          ? r.status : 'pending',
+        ts: toInt(r.ts, 0),
+        expiresAt: toInt(r.expiresAt, 0),
+        decidedBy: typeof r.decidedBy === 'string' ? r.decidedBy : null,
+        decidedAt: toInt(r.decidedAt, 0)
+      };
+      if (out[id].status === 'pending' && out[id].expiresAt <= t) {
+        delete out[id]; // expired pending requests vanish
+      }
+    }
+    return out;
+  }
+  async function transactRecovery(roomId, t, fn) {
+    let outcome = null;
+    await db.transact('secrets/recovery/' + roomId, (raw) => {
+      const requests = normalizeRecovery(raw, t);
+      outcome = fn(requests);
+      if (!outcome || outcome.error || outcome.noop) return undefined;
+      return Object.keys(requests).length
+        ? { requests, updatedAt: t } : null;
+    });
+    return outcome;
+  }
+  function recoverySeatEligible(room, seatIdx, uid) {
+    if (!room || room.status !== 'playing') return null;
+    const seat = room.seats[seatIdx];
+    if (!seat || !seat.bot || isBotSeatUid(seat.uid)) return null;
+    if (seat.uid === uid || room.host === uid) return null;
+    return seat;
+  }
+
+  async function recoveryRequest(uid, input) {
+    const bad = guardUid(uid);
+    if (bad) return bad;
+    const body = payloadOf(input);
+    const badRoom = guardRoomId(body);
+    if (badRoom) return badRoom;
+    const roomId = body.roomId;
+    const t = now();
+    const generic = fail(403, 'Seat is not available for recovery');
+
+    // Claim / status poll for an existing request.
+    if (typeof body.requestId === 'string' && body.requestId) {
+      if (!/^[a-z0-9]{10,20}$/.test(body.requestId)) {
+        return fail(404, 'Recovery request not found');
+      }
+      const requests = normalizeRecovery(
+        await db.get('secrets/recovery/' + roomId), t);
+      const req = requests[body.requestId];
+      if (!req || req.uid !== uid) {
+        return fail(404, 'Recovery request not found');
+      }
+      if (req.status === 'pending') {
+        return ok({ status: 'pending', expiresAt: req.expiresAt });
+      }
+      if (req.status === 'declined') {
+        return fail(403, 'Recovery was declined');
+      }
+      // approved or already claimed by this uid: (re)claim the seat.
+      const prof = await profileForSeat(body);
+      if (prof.error) return prof.error;
+      if (req.pid && (!prof.profile || prof.profile.playerId !== req.pid)) {
+        return generic;
+      }
+      const claimed = await transactRoom(roomId, (room) => {
+        if (!room) return { error: generic };
+        const seat = room.seats[req.seat];
+        if (!seat || isBotSeatUid(seat.uid)) return { error: generic };
+        if (seat.uid === uid && !seat.bot) {
+          return { result: ok(roleBody(roomId, room, uid)), noop: true };
+        }
+        if (!seat.bot || seat.uid !== req.seatUid) {
+          return { error: generic };
+        }
+        const oldUid = seat.uid;
+        seat.uid = uid;
+        seat.bot = false;
+        if (prof.profile) {
+          Object.assign(seat, seatProfileFields(prof.profile));
+        }
+        delete room.spectators[uid];
+        if (room.host === oldUid) room.host = uid;
+        pushLog(room, ev('recoveryApproved', { name: seat.name }));
+        return { result: ok(roleBody(roomId, room, uid)), room };
+      });
+      if (claimed.status !== 200) return claimed;
+      await transactRecovery(roomId, t, (reqs) => {
+        if (reqs[body.requestId]) reqs[body.requestId].status = 'claimed';
+        return { result: ok({}) };
+      });
+      return attachRejoin(claimed, roomId, uid);
+    }
+
+    // New request.
+    const name = cleanName(body.name);
+    if (!name || !validSeat(body.seat)) return fail(400, 'Invalid name');
+    const prof = await profileForSeat(body);
+    if (prof.error) return prof.error;
+    const room = normalizeRoom(await db.get('rooms/' + roomId));
+    const seat = recoverySeatEligible(room, body.seat, uid);
+    if (!seat) return generic;
+    if (seat.name.toLowerCase() !== name.toLowerCase()) return generic;
+    if (seat.pid && (!prof.profile || prof.profile.playerId !== seat.pid)) {
+      return generic;
+    }
+    const requestId = randomCode(12).toLowerCase();
+    const created = await transactRecovery(roomId, t, (requests) => {
+      const pending = Object.values(requests)
+        .filter((r) => r.status === 'pending');
+      if (pending.length >= 4 ||
+          pending.some((r) => r.uid === uid || r.seat === body.seat)) {
+        return { error: fail(429, 'Too many recovery requests', 'rate_limited') };
+      }
+      requests[requestId] = {
+        uid, seat: body.seat, seatUid: seat.uid, name: seat.name,
+        pid: seat.pid || (prof.profile ? prof.profile.playerId : null),
+        status: 'pending', ts: t, expiresAt: t + RECOVERY_TTL_MS,
+        decidedBy: null, decidedAt: 0
+      };
+      return { result: ok({ requestId, status: 'pending', expiresAt: t + RECOVERY_TTL_MS }) };
+    });
+    if (!created || created.error) {
+      return created && created.error ? created.error : generic;
+    }
+    await transactRoom(roomId, (roomNow) => {
+      if (!roomNow) return { error: generic };
+      pushLog(roomNow, ev('recoveryRequested', { name: seat.name }));
+      return { result: ok({}), room: roomNow };
+    });
+    return created.result;
+  }
+
+  async function recoveryList(uid, input) {
+    const bad = guardUid(uid);
+    if (bad) return bad;
+    const body = payloadOf(input);
+    const badRoom = guardRoomId(body);
+    if (badRoom) return badRoom;
+    const room = normalizeRoom(await db.get('rooms/' + body.roomId));
+    if (!room || room.host !== uid || findSeat(room, uid) === -1 ||
+        room.seats[findSeat(room, uid)].bot) {
+      return fail(403, 'Host only');
+    }
+    const requests = normalizeRecovery(
+      await db.get('secrets/recovery/' + body.roomId), now());
+    return ok({
+      requests: Object.entries(requests)
+        .filter(([, r]) => r.status === 'pending')
+        .map(([requestId, r]) => ({
+          requestId, seat: r.seat, name: r.name,
+          ts: r.ts, expiresAt: r.expiresAt
+        }))
+    });
+  }
+
+  async function recoveryDecide(uid, input) {
+    const bad = guardUid(uid);
+    if (bad) return bad;
+    const body = payloadOf(input);
+    const badRoom = guardRoomId(body);
+    if (badRoom) return badRoom;
+    if (typeof body.requestId !== 'string' ||
+        !/^[a-z0-9]{10,20}$/.test(body.requestId) ||
+        typeof body.approve !== 'boolean') {
+      return fail(400, 'Invalid recovery decision');
+    }
+    const roomId = body.roomId;
+    const t = now();
+    const room = normalizeRoom(await db.get('rooms/' + roomId));
+    if (!room || room.host !== uid || findSeat(room, uid) === -1 ||
+        room.seats[findSeat(room, uid)].bot) {
+      return fail(403, 'Host only');
+    }
+    let decided = null;
+    const outcome = await transactRecovery(roomId, t, (requests) => {
+      const req = requests[body.requestId];
+      if (!req || req.status !== 'pending') {
+        return { error: fail(404, 'Recovery request not found') };
+      }
+      if (req.uid === uid) {
+        return { error: fail(403, 'Seat is not available for recovery') };
+      }
+      const seat = recoverySeatEligible(room, req.seat, req.uid);
+      if (!seat || seat.uid !== req.seatUid) {
+        return { error: fail(403, 'Seat is not available for recovery') };
+      }
+      req.status = body.approve ? 'approved' : 'declined';
+      req.decidedBy = uid;
+      req.decidedAt = t;
+      decided = req;
+      return { result: ok({ requestId: body.requestId, status: req.status }) };
+    });
+    if (!outcome || outcome.error) {
+      return outcome && outcome.error
+        ? outcome.error : fail(404, 'Recovery request not found');
+    }
+    if (!body.approve && decided) {
+      await transactRoom(roomId, (roomNow) => {
+        if (!roomNow) return { error: fail(404, 'Room not found') };
+        pushLog(roomNow, ev('recoveryDeclined', { name: decided.name }));
+        return { result: ok({}), room: roomNow };
+      });
+    }
+    return outcome.result;
+  }
+
   // ---------------------------------------------------------------- profile
   async function claimProfile(uid, input) {
     const bad = guardUid(uid);
@@ -1959,7 +2272,12 @@ function createService(opts) {
         const profile = {
           name, avatar, flag,
           xp: 0, level: 1, rating: 1000,
-          stats: { played: 0, won: 0, captures: 0, sixes: 0 },
+          stats: {
+            played: 0, won: 0, captures: 0, sixes: 0,
+            teamPlayed: 0, teamWon: 0, winStreak: 0, bestWinStreak: 0
+          },
+          season: { key: progression.seasonKey(t), wins: 0, played: 0, rating: 1000 },
+          ranked: { games: 0, opponents: 0 },
           weekly: { week: isoWeekKey(t), wins: 0 },
           streak: 0, lastPlayedDay: '', achievements: [],
           friends: {}, blocked: {},
@@ -1993,6 +2311,7 @@ function createService(opts) {
       profile.name = name;
       profile.avatar = avatar;
       profile.flag = flag;
+      applySeasonRollover(profile, now());
       profile.lastSeen = now();
       updated = profile;
       const stored = clone(profile);
@@ -2248,6 +2567,44 @@ function createService(opts) {
    * weekly wins, streak, achievements. Only server-written results count;
    * there is no client intent that submits a score.
    */
+  // ------------------------------------------------- integrity (server-only)
+  // Anti-farming history lives in secrets/integrity/{pid}: opponent-set
+  // hashes + meeting outcomes + suspicious-pattern flags. It is never
+  // part of the public profile and never shown to other players.
+  function oppSetKey(pids) {
+    return sha256Hex('opp|' + pids.slice().sort().join(',')).slice(0, 32);
+  }
+  function pidHash(pid) {
+    return sha256Hex('pid|' + pid).slice(0, 32);
+  }
+  async function loadIntegrity(pid) {
+    try {
+      const raw = await db.get('secrets/integrity/' + pid);
+      if (!isObj(raw)) return { meetings: [], opponents: [], flags: [] };
+      return {
+        meetings: toArray(raw.meetings).filter(isObj).map((m) => ({
+          ts: toInt(m.ts, 0), won: m.won === true,
+          oppKey: String(m.oppKey || '').slice(0, 32)
+        })).filter((m) => m.oppKey),
+        opponents: toArray(raw.opponents)
+          .filter((x) => typeof x === 'string').slice(0, 500),
+        flags: toArray(raw.flags).filter((x) => typeof x === 'string')
+      };
+    } catch (err) {
+      return { meetings: [], opponents: [], flags: [] };
+    }
+  }
+  async function saveIntegrity(pid, data, t) {
+    try {
+      await db.put('secrets/integrity/' + pid, {
+        meetings: data.meetings.slice(-200),
+        opponents: data.opponents.slice(0, 500),
+        flags: data.flags,
+        updatedAt: t
+      });
+    } catch (err) { /* best effort; rating already recorded */ }
+  }
+
   async function recordGameResult(roomId) {
     let snapshot = null;
     await db.transact('rooms/' + roomId, (raw) => {
@@ -2268,23 +2625,58 @@ function createService(opts) {
     const seats = snapshot.seats
       .map((seat, i) => ({ seat, i }))
       .filter((x) => x.seat);
-    const ratingOf = (x) => (x.seat.bot ? 1000 : x.seat.rating || 1000);
     const isWinnerSeat = (i) => teamMode
       ? (winTeam !== null && i % 2 === winTeam)
       : i === winnerSeat;
-    // Rating: solo winner vs average opponent; 2v2 winning TEAM average
-    // vs losing team average, same delta magnitude for every player on
-    // a side (both teammates gain, both opponents lose).
     const winners = seats.filter((x) => isWinnerSeat(x.i));
     const losers = seats.filter((x) => !isWinnerSeat(x.i));
+    // A seat counts for ranked rating only when a human profile holder
+    // actually played it (not a bot seat, not a bot takeover).
+    const rankedSeat = (x) =>
+      !!(x.seat.pid && !x.seat.bot && !isBotSeatUid(x.seat.uid));
+    const rankedWinners = winners.filter(rankedSeat);
+    const rankedLosers = losers.filter(rankedSeat);
+    // Anti-farming: bot-only / guest-only opposition earns XP and stats
+    // but NO ranked rating. Ranked needs profile humans on both sides.
+    const ranked = rankedWinners.length > 0 && rankedLosers.length > 0;
+
+    // Season rollover first, so deltas apply to post-reset ratings.
+    const currentRating = {};
+    for (const x of seats) {
+      if (!x.seat.pid || isBotSeatUid(x.seat.uid)) continue;
+      const updated = await updateOwnProfile(x.seat.pid, (p) => {
+        applySeasonRollover(p, t);
+      });
+      currentRating[x.i] = updated ? updated.rating : (x.seat.rating || 1000);
+    }
+    const ratingOf = (x) => currentRating[x.i] || x.seat.rating || 1000;
     const avg = (list) => list.length
       ? list.reduce((sum, x) => sum + ratingOf(x), 0) / list.length : 1000;
-    const gain = ratingDelta(avg(winners), avg(losers));
-    // Solo keeps the historical split (losers share the winner's gain);
-    // 2v2 applies the full team delta to every player on the side.
-    const loserPids = losers.filter((x) => x.seat.pid);
-    const soloLossEach = loserPids.length
-      ? Math.round(gain / loserPids.length) : 0;
+
+    // Repeat-opponent diminishing returns: the game factor is the
+    // smallest participant factor, keeping the transfer symmetric.
+    const integrity = {};
+    let gameFactor = 1;
+    if (ranked) {
+      for (const x of seats.filter(rankedSeat)) {
+        const opponents = (isWinnerSeat(x.i) ? rankedLosers : rankedWinners)
+          .map((y) => y.seat.pid);
+        const key = oppSetKey(opponents);
+        const data = await loadIntegrity(x.seat.pid);
+        const recentSame = data.meetings.filter((m) =>
+          m.oppKey === key && t - m.ts < progression.REPEAT_WINDOW_MS).length;
+        const factor = progression.repeatFactor(recentSame + 1);
+        if (factor < gameFactor) gameFactor = factor;
+        integrity[x.i] = { data, key, opponents };
+      }
+    }
+    const gain = ranked
+      ? Math.round(ratingDelta(avg(rankedWinners), avg(rankedLosers)) * gameFactor)
+      : 0;
+    // Solo: losers share the winner's gain (zero-sum). 2v2: full team
+    // delta per player on each side (also zero-sum across the table).
+    const soloLossEach = rankedLosers.length
+      ? Math.round(gain / rankedLosers.length) : 0;
     const summary = {};
     for (const { seat, i } of seats) {
       if (!seat.pid || isBotSeatUid(seat.uid)) continue;
@@ -2292,16 +2684,35 @@ function createService(opts) {
       const captures = snapshot.state.stats.captures[i] || 0;
       const sixes = snapshot.state.stats.sixes[i] || 0;
       const xpGain = 20 + (won ? 50 : 0) + captures * 2 + sixes;
-      const delta = won ? gain : (teamMode ? -gain : -soloLossEach);
+      const delta = !rankedSeat({ seat, i }) ? 0
+        : won ? gain : (teamMode ? -gain : -soloLossEach);
       let unlocked = [];
+      const integ = integrity[i];
       await updateOwnProfile(seat.pid, (p) => {
+        applySeasonRollover(p, t);
         p.stats.played += 1;
         if (won) p.stats.won += 1;
+        if (teamMode) {
+          p.stats.teamPlayed += 1;
+          if (won) p.stats.teamWon += 1;
+        }
+        p.stats.winStreak = won ? (p.stats.winStreak || 0) + 1 : 0;
+        p.stats.bestWinStreak = Math.max(
+          p.stats.bestWinStreak || 0, p.stats.winStreak);
         p.stats.captures += captures;
         p.stats.sixes += sixes;
         p.xp += xpGain;
         p.level = levelForXp(p.xp);
-        p.rating = Math.min(4000, Math.max(100, p.rating + delta));
+        p.rating = progression.clampRating(p.rating + delta);
+        p.season.played += 1;
+        if (won) p.season.wins += 1;
+        p.season.rating = progression.clampRating(p.season.rating + delta);
+        if (integ) {
+          p.ranked.games += 1;
+          const known = new Set(integ.data.opponents);
+          integ.opponents.forEach((pid) => known.add(pidHash(pid)));
+          p.ranked.opponents = known.size;
+        }
         const week = isoWeekKey(t);
         if (p.weekly.week !== week) p.weekly = { week, wins: 0 };
         if (won) p.weekly.wins += 1;
@@ -2323,7 +2734,23 @@ function createService(opts) {
           }
         }
       });
-      summary[String(i)] = { xpGain, ratingDelta: delta, achievements: unlocked };
+      if (integ) {
+        const data = integ.data;
+        data.meetings = data.meetings
+          .filter((m) => t - m.ts < 30 * progression.REPEAT_WINDOW_MS);
+        data.meetings.push({ ts: t, won, oppKey: integ.key });
+        const known = new Set(data.opponents);
+        integ.opponents.forEach((pid) => known.add(pidHash(pid)));
+        data.opponents = Array.from(known);
+        const flags = progression.integrityFlags(data.meetings, t);
+        flags.forEach((f) => {
+          if (!data.flags.includes(f)) data.flags.push(f);
+        });
+        await saveIntegrity(seat.pid, data, t);
+      }
+      summary[String(i)] = {
+        xpGain, ratingDelta: delta, ranked, achievements: unlocked
+      };
     }
     if (Object.keys(summary).length) {
       await db.transact('rooms/' + roomId, (raw) => {
@@ -2353,6 +2780,9 @@ function createService(opts) {
     chat,
     hostMute,
     reclaimSeat,
+    recoveryRequest,
+    recoveryList,
+    recoveryDecide,
     claimProfile,
     friendAdd,
     friendRemove,
@@ -2384,6 +2814,8 @@ module.exports = {
   DEFAULT_OPTIONS,
   cleanOptions,
   ratingDelta,
+  progression,
+  applySeasonRollover,
   levelForXp,
   ACHIEVEMENTS,
   EMOTES,

@@ -323,8 +323,15 @@ Mobile · Performance · Process/Loop · Deferred/Cancelled
   blockades, both-teammates-home win, finished player moves teammate
   pieces, team-aware bots, team scoring, grouped lobby/team banners/
   chat tags, structured team events, 9 languages. Awaiting the one
-  push + browser play-test (#11/#19). **Host-approve recovery** stays
-  deferred to Milestone 8 re-evaluation.
+  push + browser play-test (#11/#19); v2.7.0 live. **Milestone 8
+  remainder BUILT as v2.8.0** (12 Dec): advanced AI with seeded
+  benchmark, rating/season/soft-reset, achievements expansion,
+  anti-farming (bot games unranked, repeat decay, distinct-opponent
+  minimum, server-only flags), rating-band matchmaking with widening
+  wait, round-8 board-controls fixes. **Host-approve recovery**
+  re-evaluated and IMPLEMENTED safely in v2.8.0 (host approves, server
+  validates, rate-limited, audit event) — not live until push +
+  play-test.
 - **Tournaments/clubs** — Phase 2 / post-3.0 (moderation +
   scheduling design needed).
 - **Distributed rate limiting (Redis)** — no account exists;

@@ -273,7 +273,7 @@ const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
     css.includes('max-height: calc(100dvh - 118px - 150px)'),
     'A: desktop chat top-right below Leave, capped above dice zone');
   check(communityJs.includes('dedupeChat'), 'C: chat dedupe present');
-  check(communityJs.includes('Number(p.stats.played) > 0'),
+  check(communityJs.includes('Number(p.stats.played) <= 0'),
     'D: zero-game profiles hidden from leaderboard');
   check(boardJs.includes('0x63e6ff') && !boardJs.includes('emissive: 0xffb300'),
     'E: highlight is white-cyan, not gold');

@@ -81,7 +81,7 @@ version 2.1.0.
   ~1550 lines of coupled UI flow; a coordinator extraction now is a
   risky rewrite with no behaviour gain. Revisit in Milestone 4
   (pass-and-play needs a third session type — the natural seam).
-- [x] `docs/CONTRACTS.md`: all 28 `/api` actions (fields, response
+- [x] `docs/CONTRACTS.md`: all 31 `/api` actions (28 at M2; +3 recovery at M8) (fields, response
   shapes, error codes, idempotency, rate buckets), state schema
   (room/seat/options/chat incl. `id`/`role`/`host`/log, piece
   encoding, offsets, safe squares), transport contract.
@@ -293,20 +293,47 @@ retention policy, profile privacy controls (friends/blocked visibility).
 Acceptance: abuse-case tests (spam, block evasion, invite flooding)
 green; moderation runbook documented.
 
-## Milestone 8 — Progression & competition `[~]`
+## Milestone 8 — Progression & competition `[x]`
 
-**2v2 team mode shipped as v2.7.0** (built + tested locally, awaiting
-the one push + browser play-test): Red+Yellow vs Green+Blue in create
-room, Quick Match preference and offline vs/pass; four seats required
-(bots fill); teammates never capture/block each other, team blockades
-bar the other team, safe squares unchanged; team wins only when both
-teammates finish, and a finished player's turns move the teammate's
-pieces; team-aware bots; team result/XP/rating per player; grouped
-lobby, team banners/chat tags, structured team events, 9 languages.
-**Order (ChatGPT cycle 2, adopted): 2v2 before advanced AI** — done.
-Remaining in this milestone: rating/season design, achievements
-expansion, leaderboards integrity (anti-farming), ranked matchmaking
-quality, host-approve recovery re-evaluation.
+**2v2 team mode shipped as v2.7.0** (live): Red+Yellow vs Green+Blue
+in create room, Quick Match preference and offline vs/pass; four seats
+required (bots fill); teammates never capture/block each other, team
+blockades bar the other team, safe squares unchanged; team wins only
+when both teammates finish, and a finished player's turns move the
+teammate's pieces; team-aware bots; team result/XP/rating per player;
+grouped lobby, team banners/chat tags, structured team events,
+9 languages. **Order (ChatGPT cycle 2, adopted): 2v2 before advanced
+AI** — done.
+
+**Remainder shipped as v2.8.0** (built + tested locally, awaiting the
+one push + browser play-test):
+- [x] Advanced AI: measurable difficulty by decision quality (easy
+  mistakes/greedy, normal heuristic, hard lookahead — capture value,
+  safety/threat, blockade, home race, team play, endgame exact-finish;
+  no dice knowledge), seeded benchmark hard > normal and normal >
+  easy, both > 55% (`tests/ai-benchmark.test.js`).
+- [x] Rating/season: shared `js/core/progression.js`; Elo K=32
+  bounded [100,4000], zero-sum before clamp, property-tested; monthly
+  season record + season leaderboard + soft reset halfway to 1000 per
+  elapsed season (max 3 steps), server-side only.
+- [x] Achievements expansion (server-recorded only): team wins,
+  100 wins/games, 1000 captures, win streaks 3/5, rating 1500.
+- [x] Leaderboard integrity anti-farming: bot/guest-only games earn
+  no ranked rating; repeat-opponent transfer decays x1/x0.5/x0.25/x0.1
+  within 24 h; rating board needs >=3 ranked games vs >=3 distinct
+  opponents; suspicious patterns flagged only in
+  `secrets/integrity/{pid}` (never public).
+- [x] Ranked matchmaking: rating band +-100 widening with wait,
+  `{waiting:true}` hold-out up to 15 s, then nearest-room/new-room
+  fallback explained in 9 languages; team/solo separation absolute.
+- [x] Host-approve recovery: implemented safely (taken-over human
+  seat only, exact name, profile proof when present, host-only
+  approve/decline, 5-min expiry, caps, claim re-validation, audit
+  events + server-only record; 3 new actions, 31 total).
+- [x] Round-8 fixes: board-controls bar mouse-clickable (44px,
+  pointer-events), panel physical-left in RTL+LTR so it never covers
+  Roll, height-capped with internal scroll, move log/FPS hidden while
+  open; phone sheet above dice/chat.
 Android nearby play stays a later native milestone (needs a native
 shell/Bluetooth/Wi-Fi Direct; not a web milestone).
 

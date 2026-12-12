@@ -85,7 +85,10 @@ const uiJs = read('js/ui.js');
     { e: 'noMove', s: 3 }, { e: 'muted', name: 'Ali' },
     { e: 'unmuted', name: 'Ali' },
     { e: 'teamGameStarted' }, { e: 'seatFinished', s: 2, team: 0 },
-    { e: 'teamWon', s: 0, team: 0 }
+    { e: 'teamWon', s: 0, team: 0 },
+    { e: 'recoveryRequested', name: 'Ali' },
+    { e: 'recoveryApproved', name: 'Ali' },
+    { e: 'recoveryDeclined', name: 'Ali' }
   ];
   check(samples.length === Events.TYPES.length,
     'every event type has a localisation sample');

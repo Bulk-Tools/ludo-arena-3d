@@ -69,7 +69,7 @@ Profile-bearing intents carry `{ playerId, profileToken }`; the token
 is verified against its salted hash server-side. Client-supplied
 stats/rating/XP are always ignored — only the server writes them.
 
-## 3. Actions (28)
+## 3. Actions (31)
 
 Rate = per-uid requests / 10 s sliding window; IP = extra per-IP
 bucket (hashed first `x-forwarded-for` hop) where listed.
@@ -80,7 +80,7 @@ bucket (hashed first `x-forwarded-for` hop) where listed.
 | `create-room` | 6 | 18 | `name`, `roomName?`, `options?`, `playerId?`, `profileToken?` | `RoleBody + { name, rejoinToken?, rejoinCode? }` |
 | `join-room` | 40 | – | `roomId`, `name`, `playerId?`, `profileToken?` | `RoleBody + { rejoinToken?, rejoinCode? }` (spectator role when full/playing) |
 | `leave-room` | 40 | – | `roomId` | `{ roomId, left, deleted }` |
-| `quick-match` | 10 | 30 | `name`, `playerId?`, `profileToken?` | `RoleBody (+ name/rejoin when a room was created)`; never joins private rooms |
+| `quick-match` | 10 | 30 | `name`, `teamMode?`, `waitMs?`, `playerId?`, `profileToken?` | `RoleBody + { matchQuality: close\|wide\|new-room, band }`, or `{ waiting:true, retryAfterMs, band }` while holding out for a close-rating room (band widens with wait, §10); never joins private rooms; team/solo never mix |
 | `set-ready` | 40 | – | `roomId`, `ready:boolean` | `{ roomId, seat, ready }` |
 | `add-bot` | 40 | – | `roomId`, `seat` (host only, waiting) | `{ roomId, seat }` |
 | `remove-bot` | 40 | – | `roomId`, `seat` (host only, waiting) | `{ roomId, seat }` |
@@ -105,6 +105,9 @@ bucket (hashed first `x-forwarded-for` hop) where listed.
 | `send-dm` | 30 | – | `playerId`, `profileToken`, `friendId`, `text` (1–200); friends only, block-aware | `{}` |
 | `get-dms` | 60 | – | `playerId`, `profileToken`, `friendId` | `{ messages:[{fromPid,name,text,ts}] }` (last 50) |
 | `report-player` | 10 | – | `playerId`, `profileToken`, `reason: abuse\|cheating\|spam\|other`, `targetId?`, `roomId?` | `{ reported:true }` |
+| `recovery-request` | 20 | 40 | `roomId`, `seat`, `name`, `playerId?`, `profileToken?` — or `roomId`, `requestId` to poll/claim | `{ requestId, status:'pending', expiresAt }`, `{ status:'pending' }`, or on claim `RoleBody + { rejoinToken, rejoinCode }` |
+| `recovery-list` | 40 | – | `roomId` (host only) | `{ requests:[{requestId,seat,name,ts,expiresAt}] }` (no requester uid) |
+| `recovery-decide` | 20 | – | `roomId`, `requestId`, `approve:boolean` (host only) | `{ requestId, status:'approved'\|'declined' }` |
 
 Notes:
 
@@ -144,7 +147,8 @@ presence/{uid}     { name, ts, pid? }        public read, own-uid write (validat
 rooms/{roomId}     Room (below)              public read, server-uid write only
 players/{playerId} Profile (below)           public read, server-uid write only
 lobbyChat          { messages: [LobbyMsg] }  public read, server-uid write only
-secrets/…          rejoin/profile hashes, reclaim attempts   server-only read+write
+secrets/…          rejoin/profile hashes, reclaim attempts,
+                   recovery requests, integrity history   server-only read+write
 invites/{pid}/…    pending invites           server-only read+write
 dms/{pidA_pidB}    { messages: [DmMsg] }     server-only read+write
 reports/{id}       { fromPid, targetId, reason, roomId?, ts } server-only
@@ -162,7 +166,7 @@ type Room = {
   log: string[];                              // last 30, no consecutive dupes
   muted: { [uid]: true };
   resultRecorded: boolean;
-  resultSummary: { [seat]: { xpGain, ratingDelta, achievements[] } }|null;
+  resultSummary: { [seat]: { xpGain, ratingDelta, ranked, achievements[] } }|null;
   idem: { [sha256]: { fingerprint, result, expiresAt } };
 };
 type SeatState = { uid, name, bot:boolean, ready:boolean,
@@ -197,7 +201,10 @@ type ChatMsg = {
 type LobbyMsg = { id, pid, name, flag, level, text, ts };  // last 50
 type Profile = {
   name, avatar, flag, xp, level, rating,          // rating 100..4000, start 1000
-  stats: { played, won, captures, sixes },
+  stats: { played, won, captures, sixes, teamPlayed, teamWon,
+           winStreak, bestWinStreak },
+  season: { key:'YYYY-MM', wins, played, rating },
+  ranked: { games, opponents },   // counts only; history is secret
   weekly: { week, wins }, streak, lastPlayedDay,
   achievements: string[], friends: {[pid]:true},
   blocked: {[pid]:true}, createdAt, lastSeen
@@ -288,3 +295,36 @@ Reported: last, median, p95, sample count. Quality label from the
 median: **good ≤ 250 ms, fair ≤ 700 ms, poor > 700 ms** (turn-based
 play remains usable well past "fair"; the label is diagnostic only).
 Settings → Connection shows median + quality + p95, localised × 9.
+
+
+## 10. Rating, seasons, anti-farming, matchmaking (Milestone 8, v2.8.0)
+
+Maths lives in shared `js/core/progression.js` (client + server).
+
+- **Rating**: Elo K=32, bounded [100, 4000], start 1000. Solo winner
+  gains `gain`, losers share `-gain`; 2v2 each teammate `+gain`, each
+  opponent `-gain` — zero-sum before the bound clamp. Property-tested.
+- **Ranked only profile-vs-profile**: bot-only or guest-only opposition
+  earns XP/stats/achievements but **no rating**. A seat under bot
+  takeover does not count as a ranked participant.
+- **Repeat-opponent diminishing returns**: same opponent set again
+  within 24 h scales the transfer ×1 → ×0.5 → ×0.25 → ×0.1 (game
+  factor = smallest participant factor, keeping it symmetric).
+- **Leaderboard integrity**: rating tab requires ≥3 ranked games and
+  ≥3 distinct ranked opponents. Opponent history + suspicious-pattern
+  flags (8+ wins vs same set/24 h; ≥90% over ≥20 games/7 d vs ≤2 sets)
+  live only in `secrets/integrity/{pid}` — never public, never an
+  accusation shown to players.
+- **Seasons**: calendar month (UTC). Season record `{key, wins,
+  played, rating}`; season leaderboard counts current season only.
+  Rollover soft-resets career rating halfway toward 1000 per elapsed
+  season (max 3 steps) on the next recorded game / profile update.
+- **Matchmaking**: rating band ±100 widening +100 per 5 s waited
+  (cap ±1000). While only far rooms exist and wait < 15 s, the server
+  answers `{waiting:true}` and the client retries; afterwards it joins
+  the nearest room (`matchQuality:'wide'`) or creates one
+  (`'new-room'`), and the UI explains. Team/solo separation absolute.
+- **Host-approve recovery**: implemented with the bounds in
+  `recoveryRequest` (taken-over human seat only, exact name, profile
+  proof when the seat has one, host-only decide, 5-min expiry, caps,
+  claim re-validates, audit event + server-only record).

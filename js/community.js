@@ -23,7 +23,12 @@
     'captures-100': 'achCaptures100', 'captures-500': 'achCaptures500',
     'sixes-100': 'achSixes100', 'streak-3': 'achStreak3',
     'streak-7': 'achStreak7', 'rating-1100': 'achRating1100',
-    'rating-1300': 'achRating1300'
+    'rating-1300': 'achRating1300',
+    'team-win-1': 'achTeamWin1', 'team-wins-10': 'achTeamWins10',
+    'wins-100': 'achWins100', 'games-100': 'achGames100',
+    'captures-1000': 'achCaptures1000',
+    'win-streak-3': 'achWinStreak3', 'win-streak-5': 'achWinStreak5',
+    'rating-1500': 'achRating1500'
   };
   var AVATAR_KEYS = {
     star: 'avatarStar', moon: 'avatarMoon', sun: 'avatarSun',
@@ -713,9 +718,19 @@
   // ----------------------------------------------------------- leaderboard
   var lastPlayers = null;
   var lastLobbyMessages = null;
+  function currentSeasonKey() {
+    return window.LudoProgression
+      ? window.LudoProgression.seasonKey(Date.now()) : '';
+  }
   function leaderboardScore(p, mode) {
     if (mode === 'rating') return p.rating || 1000;
     if (mode === 'weekly') return p.weekly && p.weekly.wins ? p.weekly.wins : 0;
+    if (mode === 'season') {
+      // Only the CURRENT season counts; stale season records read 0
+      // until the server rolls them over on the next recorded game.
+      return p.season && p.season.key === currentSeasonKey()
+        ? (p.season.wins || 0) : 0;
+    }
     return (p.stats && p.stats.won) || 0;
   }
   // Pure + exported for tests: zero-game profiles (test/idle accounts)
@@ -726,10 +741,29 @@
     var rows = Object.keys(players || {}).map(function (pid) {
       return Object.assign({ playerId: pid }, players[pid]);
     }).filter(function (p) {
-      return p && p.stats && Number(p.stats.played) > 0;
+      if (!p || !p.stats || Number(p.stats.played) <= 0) return false;
+      // Anti-farming: rating board needs a minimum of distinct ranked
+      // opponents + ranked games (server-recorded counts only).
+      if (mode === 'rating') {
+        var minOpp = window.LudoProgression
+          ? window.LudoProgression.MIN_RANKED_OPPONENTS : 3;
+        var minGames = window.LudoProgression
+          ? window.LudoProgression.MIN_RANKED_GAMES : 3;
+        return p.ranked && Number(p.ranked.opponents) >= minOpp &&
+          Number(p.ranked.games) >= minGames;
+      }
+      if (mode === 'season') {
+        return p.season && p.season.key === currentSeasonKey() &&
+          Number(p.season.played) > 0;
+      }
+      return true;
     });
     rows.sort(function (a, b) {
-      return leaderboardScore(b, mode) - leaderboardScore(a, mode);
+      var byScore = leaderboardScore(b, mode) - leaderboardScore(a, mode);
+      if (byScore !== 0) return byScore;
+      var ar = mode === 'season' && a.season ? a.season.rating : a.rating;
+      var br = mode === 'season' && b.season ? b.season.rating : b.rating;
+      return (br || 1000) - (ar || 1000);
     });
     return rows.slice(0, 50);
   }
@@ -958,6 +992,7 @@
     syncChatOpen();
     var inRoom = !!room && room.status !== undefined;
     panel.hidden = !inRoom;
+    syncRecoveryPoll(inRoom && role && role.host ? room.id : null);
     if (!inRoom) { chatSeenCount = 0; return; }
     var lines = $('chat-lines');
     var chat = dedupeChat(room.chat || []);
@@ -1052,6 +1087,53 @@
       var ok = await hooks.sendChat(payload);
       if (!ok) toast(t('messageNotThrough'), 'error');
     }
+  }
+
+  // ------------------------------------------- host-approve recovery (M8)
+  var recoveryTimer = null;
+  var recoveryRoomId = null;
+  var recoveryShown = {};
+  function syncRecoveryPoll(roomId) {
+    if (roomId === recoveryRoomId) return;
+    recoveryRoomId = roomId;
+    if (recoveryTimer) {
+      window.clearInterval(recoveryTimer);
+      recoveryTimer = null;
+    }
+    if (roomId) {
+      pollRecovery();
+      recoveryTimer = window.setInterval(pollRecovery, 5000);
+    }
+  }
+  async function pollRecovery() {
+    var s = session();
+    if (!s || !s.intent || !recoveryRoomId) return;
+    var res = await s.intent('recovery-list', { roomId: recoveryRoomId });
+    if (!res || !res.requests || !res.requests.length) return;
+    var req = res.requests[0];
+    if (recoveryShown[req.requestId]) return;
+    recoveryShown[req.requestId] = true;
+    openModal(t('recoveryAskHost'), function (body) {
+      para(body, t('recoveryHostPrompt', { name: req.name }));
+      var approve = el('button', 'btn btn-primary btn-big', t('recoveryApprove'));
+      approve.type = 'button';
+      approve.addEventListener('click', async function () {
+        closeModal();
+        await s.intent('recovery-decide', {
+          roomId: recoveryRoomId, requestId: req.requestId, approve: true
+        });
+      });
+      var decline = el('button', 'btn btn-ghost btn-big', t('recoveryDecline'));
+      decline.type = 'button';
+      decline.addEventListener('click', async function () {
+        closeModal();
+        await s.intent('recovery-decide', {
+          roomId: recoveryRoomId, requestId: req.requestId, approve: false
+        });
+      });
+      body.appendChild(approve);
+      body.appendChild(decline);
+    });
   }
 
   // --------------------------------------------------------------- invites
@@ -1150,6 +1232,41 @@
       body.appendChild(roomInput);
       body.appendChild(codeInput);
       body.appendChild(btn);
+      // Lost code: ask the host to approve seat recovery (M8).
+      para(body, t('recoveryHelp'));
+      var seatSel = el('select', 'text-input');
+      seatSel.setAttribute('aria-label', t('recoverySeat'));
+      ['colorRed', 'colorGreen', 'colorYellow', 'colorBlue']
+        .forEach(function (key, i) {
+          var opt = el('option', null, t(key));
+          opt.value = String(i);
+          seatSel.appendChild(opt);
+        });
+      var askBtn = el('button', 'btn btn-ghost btn-big', t('recoveryAskHost'));
+      askBtn.type = 'button';
+      askBtn.addEventListener('click', async function () {
+        var roomId = roomInput.value.trim().toUpperCase();
+        if (roomId.length !== 6) {
+          toast(t('enterCodes'), 'error');
+          return;
+        }
+        var s = session();
+        if (!s || !s.intent) return;
+        var res = await s.intent('recovery-request', credsBody({
+          roomId: roomId,
+          seat: Number(seatSel.value),
+          name: hooks.getName ? hooks.getName() : ''
+        }));
+        if (!res || !res.requestId) {
+          toast((s && s.lastError) || t('errRecoveryUnavailable'), 'error');
+          return;
+        }
+        toast(t('recoverySent'));
+        closeModal();
+        if (hooks.onRecovery) hooks.onRecovery(roomId, res.requestId);
+      });
+      body.appendChild(seatSel);
+      body.appendChild(askBtn);
     });
   }
 

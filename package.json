@@ -8,14 +8,14 @@
   "private": true,
   "scripts": {
     "start": "python3 -m http.server 8765",
-    "test": "node tests/rules.test.js && node tests/bot-games.test.js && node tests/net-flow.test.js && node tests/api-cheating.test.js && node tests/features.test.js && node tests/offline.test.js && node tests/stabilisation.test.js && node tests/reliability.test.js && node tests/fuzz.test.js && node tests/accessibility.test.js && node tests/team.test.js",
+    "test": "node tests/rules.test.js && node tests/bot-games.test.js && node tests/net-flow.test.js && node tests/api-cheating.test.js && node tests/features.test.js && node tests/offline.test.js && node tests/stabilisation.test.js && node tests/reliability.test.js && node tests/fuzz.test.js && node tests/accessibility.test.js && node tests/team.test.js && node tests/progression.test.js && node tests/ai-benchmark.test.js",
     "test:live": "LUDO_LIVE=1 node tests/live-api.test.js",
     "test:live-http": "LUDO_LIVE_HTTP=1 node tests/live-http.test.js",
     "test:live-v2": "LUDO_LIVE_HTTP=1 node tests/live-v2.test.js",
-    "test:unit": "node tests/rules.test.js && node tests/bot-games.test.js && node tests/net-flow.test.js && node tests/fuzz.test.js && node tests/offline.test.js && node tests/team.test.js",
-    "test:security": "node tests/api-cheating.test.js && node tests/features.test.js && node tests/stabilisation.test.js && node tests/reliability.test.js && node tests/accessibility.test.js && node tests/team.test.js",
+    "test:unit": "node tests/rules.test.js && node tests/bot-games.test.js && node tests/net-flow.test.js && node tests/fuzz.test.js && node tests/offline.test.js && node tests/team.test.js && node tests/progression.test.js && node tests/ai-benchmark.test.js",
+    "test:security": "node tests/api-cheating.test.js && node tests/features.test.js && node tests/stabilisation.test.js && node tests/reliability.test.js && node tests/accessibility.test.js && node tests/team.test.js && node tests/progression.test.js",
     "validate": "node scripts/validate-deploy.js",
     "test:all": "npm run validate && npm test"
   },
-  "version": "2.7.0"
+  "version": "2.8.0"
 }

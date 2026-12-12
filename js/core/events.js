@@ -22,7 +22,9 @@
     'enteredTrack', 'won', 'timeoutAuto', 'timeout', 'threeSixes',
     'noMoveRollAgain', 'noMove', 'muted', 'unmuted',
     // 2v2 team mode (v2.7.0), replay/history-ready structured types:
-    'teamGameStarted', 'seatFinished', 'teamWon'
+    'teamGameStarted', 'seatFinished', 'teamWon',
+    // Host-approve recovery audit events (v2.8.0):
+    'recoveryRequested', 'recoveryApproved', 'recoveryDeclined'
   ];
   function isObj(x) { return !!x && typeof x === 'object' && !Array.isArray(x); }
   function seatOk(s) { return Number.isInteger(s) && s >= 0 && s <= 3; }

@@ -59,7 +59,7 @@ or move out of turn.
   and the local session used for vs-computer (in-memory transport,
   same game-flow code, no server — that mode has no scores to
   protect).
-- `api/action.js` — the single serverless dispatcher for all 28
+- `api/action.js` — the single serverless dispatcher for all 31
   intent endpoints (`/api/create-room` … `/api/report-player`, rewritten
   in `vercel.json`): method/body checks, token verification, per-action
   rate limits, then the game service. One function because the Vercel
