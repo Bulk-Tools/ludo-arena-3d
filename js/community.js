@@ -290,6 +290,40 @@
         row(pair[1], check);
       });
 
+      // Profile privacy (Milestone 7): friends/blocked visibility
+      // and online status, enforced server-side (set-privacy +
+      // profile-view + presence pid omission). Profile holders only.
+      if (profileCreds && profile) {
+        heading(body, t('privacySettings'));
+        para(body, t('privacySettingsHint'));
+        [['showFriends', 'privacyShowFriends'],
+         ['showBlocked', 'privacyShowBlocked'],
+         ['showOnline', 'privacyShowOnline']].forEach(function (pair) {
+          var check = el('input');
+          check.type = 'checkbox';
+          var privacy = profile.privacy || {};
+          check.checked = pair[0] === 'showBlocked'
+            ? privacy.showBlocked === true
+            : privacy[pair[0]] !== false;
+          check.addEventListener('change', async function () {
+            var sess2 = session();
+            if (!sess2 || !sess2.intent) return;
+            var payload = credsBody({});
+            payload[pair[0]] = check.checked;
+            var res = await sess2.intent('set-privacy', payload);
+            if (res && res.privacy) {
+              profile.privacy = res.privacy;
+              saveCreds(); // presence pid follows showOnline at once
+              toast(t('privacySaved'), 'success');
+            } else {
+              check.checked = !check.checked;
+              toast(sess2.lastError || t('privacyFailed'), 'error');
+            }
+          });
+          row(pair[1], check);
+        });
+      }
+
       var resetBtn = el('button', 'btn btn-ghost', t('resetSettings'));
       resetBtn.type = 'button';
       resetBtn.addEventListener('click', resetSettings);
@@ -357,7 +391,14 @@
   function saveCreds() {
     if (profileCreds) storageSet('ludoProfile', JSON.stringify(profileCreds));
     var s = session();
-    if (s && s.setProfile) s.setProfile(profileCreds);
+    if (s && s.setProfile) {
+      var wire = profileCreds ? Object.assign({}, profileCreds) : null;
+      if (wire) {
+        wire.showOnline = !(profile && profile.privacy &&
+          profile.privacy.showOnline === false);
+      }
+      s.setProfile(wire);
+    }
   }
   function loadCreds() {
     try {
@@ -578,12 +619,48 @@
   }
   async function refreshProfile() {
     if (!profileCreds) return;
-    var fresh = await readPlayer(profileCreds.playerId);
-    if (fresh) {
-      profile = fresh;
+    // Own social data (friends/blocked/privacy) is server-only
+    // since v2.9.0: refresh through claim-profile with the current
+    // name/avatar/flag so nothing is overwritten.
+    var s = session();
+    if (!s || !s.intent) return;
+    var res = await s.intent('claim-profile', credsBody({
+      name: (profile && profile.name) ||
+        (hooks.getName ? hooks.getName() : 'Player'),
+      avatar: profile ? profile.avatar : undefined,
+      flag: profile ? profile.flag : undefined
+    }));
+    if (res && res.profile) {
+      profile = res.profile;
+      saveCreds();
       renderProfile();
       renderFriends();
     }
+  }
+  // Privacy-enforced view of another player (profile-view intent).
+  async function showProfileView(pid) {
+    var s = session();
+    if (!s || !s.intent || !pid) return;
+    var res = await s.intent('profile-view',
+      credsBody({ targetId: pid }));
+    if (!res || !res.profile) {
+      toast(s.lastError || t('playerNotFound'), 'error');
+      return;
+    }
+    var view = res.profile;
+    openModal(view.name, function (body) {
+      para(body, t('level') + ' ' + view.level + ' · ' +
+        t('rating') + ' ' + view.rating);
+      if (view.online !== undefined) {
+        para(body, view.online ? t('onlineNow') : t('offlineNow'));
+      }
+      if (view.friends) {
+        para(body, t('friends') + ': ' + view.friends.length);
+      }
+      if (view.blocked) {
+        para(body, t('blockedList') + ': ' + view.blocked.length);
+      }
+    });
   }
   async function addFriend() {
     var input = $('friend-code-input');
@@ -627,7 +704,10 @@
           var payload = credsBody({ targetId: pid, reason: reason });
           if (roomId) payload.roomId = roomId;
           var res = await s.intent('report-player', payload);
-          toast(res ? t('reportSent') : (s.lastError || t('reportFailed')),
+          toast(res
+            ? t(res.action === 'chat-restricted'
+              ? 'reportActionTaken' : 'reportSent')
+            : (s.lastError || t('reportFailed')),
             res ? 'success' : 'error');
           closeModal();
         });
@@ -805,6 +885,9 @@
         ' · ' + t('levelShort', { n: p.level || 1 })));
       row.appendChild(el('strong', null, String(score(p))));
       if (!mine) {
+        row.appendChild(smallBtn('👁', t('viewProfile'), function () {
+          showProfileView(p.playerId);
+        }));
         row.appendChild(smallBtn('＋', t('addFriend'), function () {
           var input = $('friend-code-input');
           if (input) input.value = p.playerId;
@@ -916,9 +999,15 @@
             closeModal();
             blockFriend(m.pid, true);
           });
+          var view = el('button', 'btn btn-ghost report-reason', t('viewProfile'));
+          view.type = 'button';
+          view.addEventListener('click', function () {
+            showProfileView(m.pid);
+          });
           var report = el('button', 'btn btn-ghost report-reason', t('report'));
           report.type = 'button';
           report.addEventListener('click', function () { reportPlayer(m.pid); });
+          body.appendChild(view);
           body.appendChild(add);
           body.appendChild(block);
           body.appendChild(report);
@@ -995,7 +1084,11 @@
     syncRecoveryPoll(inRoom && role && role.host ? room.id : null);
     if (!inRoom) { chatSeenCount = 0; return; }
     var lines = $('chat-lines');
-    var chat = dedupeChat(room.chat || []);
+    var blockedMap = (profile && profile.blocked) || {};
+    var chat = dedupeChat(room.chat || []).filter(function (m) {
+      return !m.pid || !blockedMap[m.pid] ||
+        (profileCreds && m.pid === profileCreds.playerId);
+    });
     lines.textContent = '';
     if (!chat.length) {
       lines.appendChild(el('p', 'muted empty-state',
@@ -1029,7 +1122,7 @@
       line.appendChild(el('strong', null, m.name + ': '));
       line.appendChild(el('span', null, m.emote ? emoteGlyph(m.emote) : m.text));
       if (role && role.host && m.seat != null &&
-          !(room.muted && room.muted[m.uid])) {
+          !(room.muted && room.muted[String(m.seat)])) {
         line.appendChild(smallBtn('🔇', t('muteInRoom'), function () {
           hostMute(m.seat, true);
         }));
@@ -1500,6 +1593,7 @@
     ensureProfile: ensureProfile,
     refreshProfile: refreshProfile,
     renderRoomChat: renderRoomChat,
+    showProfileView: showProfileView,
     resetChat: resetChat,
     leaderboardRows: leaderboardRows,
     leaderboardHintNeeded: leaderboardHintNeeded,

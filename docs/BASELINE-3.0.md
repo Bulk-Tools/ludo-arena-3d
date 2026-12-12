@@ -181,21 +181,28 @@ Gated live suites (not part of `npm test`, need production env):
   hidden information). It contains seat uids (needed by clients for
   presence matching and role derivation), display names, optional
   profile id/flag/level/rating, spectator uids+names, room chat
-  (uid, name, seat, text/emote, ts; capped at 30), muted uid set, move
-  log (capped 30), and game state. No hashes, tokens, or emails are
-  stored in `rooms/` (rejoin/profile secrets are hashed in `secrets/`).
-- `players/` is world-readable: profile fields incl. friends/blocked
-  maps (player ids), stats, rating, achievements. No token material.
+  (pid, name, seat, text/emote, ts; capped at 30 — no uid since
+  v2.9.0), seat-keyed muted set, move log (capped 30), and game
+  state (dice roller is a seat index). No hashes, tokens, or emails
+  are stored in `rooms/` (rejoin/profile secrets are hashed in
+  `secrets/`).
+- `players/` is world-readable: name/avatar/flag, stats, rating,
+  achievements (leaderboard). Friends/blocked/privacy/activity
+  moved to server-only `secrets/social/` in v2.9.0 (legacy fields
+  stripped on next profile write). No token material.
 - `lobbyChat/` is world-readable: last 50 messages (pid, name, flag,
-  level, filtered text, ts).
-- `presence/` is world-readable: name, ts, optional pid per uid.
+  level, filtered text, ts), 24 h retention.
+- `presence/` is world-readable: ts per uid, plus pid only when the
+  owner shows online status (no name since v2.9.0).
+- Server-only: `secrets/` (profile hashes, social, moderation),
+  `invites/`, `dms/` (last 50/conversation, 90 days), `reports/`
+  queue. See docs/THREAT-MODEL.md + docs/MODERATION.md.
 - Private rooms are *unlisted* (excluded from lobby list, quick match,
   featured), not secret: the room node is still readable by anyone who
   knows/guesses the 6-char code. Documented honest limit.
-- Known minimisation candidates for later milestones: seat/spectator
-  uids and chat uids are anonymous-auth ids (rotatable, no personal
-  data), but a future presence/role redesign could avoid publishing
-  raw uids; friends/blocked maps could move behind an intent.
+- Remaining exposure (documented residual, v2.9.0): seat/host/
+  spectator uids + lobby pid are pseudonymous and needed for client
+  self-recognition; everything else minimised above.
 
 ## Known limitations / deferred at baseline
 

@@ -44,17 +44,19 @@ const ACTIONS = {
   'recovery-request': { method: 'recoveryRequest', rate: 20, bucket: 'recovery', ipRate: 40 },
   'recovery-list': { method: 'recoveryList', rate: 40, bucket: 'recovery' },
   'recovery-decide': { method: 'recoveryDecide', rate: 20, bucket: 'recovery' },
-  'claim-profile': { method: 'claimProfile', rate: 10, bucket: 'profile' },
-  'friend-add': { method: 'friendAdd', rate: 20, bucket: 'friend' },
-  'friend-remove': { method: 'friendRemove', rate: 20, bucket: 'friend' },
-  'block-player': { method: 'blockPlayer', rate: 20, bucket: 'friend' },
-  'invite-friend': { method: 'inviteFriend', rate: 20, bucket: 'invite' },
+  'claim-profile': { method: 'claimProfile', rate: 10, bucket: 'profile', ipRate: 30 },
+  'friend-add': { method: 'friendAdd', rate: 10, bucket: 'friend', ipRate: 30 },
+  'friend-remove': { method: 'friendRemove', rate: 20, bucket: 'friend', ipRate: 60 },
+  'block-player': { method: 'blockPlayer', rate: 20, bucket: 'friend', ipRate: 60 },
+  'invite-friend': { method: 'inviteFriend', rate: 10, bucket: 'invite', ipRate: 30 },
   'list-invites': { method: 'listInvites', rate: 40, bucket: 'invite' },
-  'invite-respond': { method: 'inviteRespond', rate: 20, bucket: 'invite' },
+  'invite-respond': { method: 'inviteRespond', rate: 20, bucket: 'invite', ipRate: 60 },
   'lobby-chat': { method: 'lobbyChat', rate: 20, bucket: 'lobbychat', ipRate: 60 },
-  'send-dm': { method: 'sendDm', rate: 30, bucket: 'dm' },
-  'get-dms': { method: 'getDms', rate: 60, bucket: 'dm' },
-  'report-player': { method: 'reportPlayer', rate: 10, bucket: 'report' }
+  'send-dm': { method: 'sendDm', rate: 20, bucket: 'dm', ipRate: 60 },
+  'get-dms': { method: 'getDms', rate: 30, bucket: 'dmread', ipRate: 90 },
+  'report-player': { method: 'reportPlayer', rate: 10, bucket: 'report', ipRate: 30 },
+  'set-privacy': { method: 'setPrivacy', rate: 10, bucket: 'privacy', ipRate: 30 },
+  'profile-view': { method: 'profileView', rate: 30, bucket: 'profileview', ipRate: 90 }
 };
 
 function actionFromRequest(req) {

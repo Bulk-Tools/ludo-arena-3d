@@ -124,6 +124,14 @@
     {
       "source": "/api/recovery-decide",
       "destination": "/api/action?action=recovery-decide"
+    },
+    {
+      "source": "/api/set-privacy",
+      "destination": "/api/action?action=set-privacy"
+    },
+    {
+      "source": "/api/profile-view",
+      "destination": "/api/action?action=profile-view"
     }
   ],
   "headers": [
@@ -132,7 +140,7 @@
       "headers": [
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; script-src 'self' 'sha256-9JIeeSTvG2Cz37H1ICnORDZBkBSF1veiXZQPPghQLVs=' https://www.gstatic.com; connect-src 'self' https://*.firebasedatabase.app wss://*.firebasedatabase.app https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; img-src 'self' data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+          "value": "default-src 'self'; script-src 'self' 'sha256-9JIeeSTvG2Cz37H1ICnORDZBkBSF1veiXZQPPghQLVs=' https://www.gstatic.com; connect-src 'self' https://*.firebasedatabase.app wss://*.firebasedatabase.app https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; img-src 'self' data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; object-src 'none'; worker-src 'self'; manifest-src 'self'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
         },
         {
           "key": "X-Content-Type-Options",

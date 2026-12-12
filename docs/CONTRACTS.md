@@ -89,22 +89,24 @@ bucket (hashed first `x-forwarded-for` hop) where listed.
 | `move` | 40 | – | `roomId`, `piece:0..3`, `moveSeq`, `seat?`, `idempotencyKey?` | `{ roomId, seat, piece, from, to, captured:[{seat,piece}], moveSeq, turn, winner:Seat\|null }` |
 | `tick` | 120 | – | `roomId` | `{ roomId, acted, deleted }` — drives pass/forfeit/takeover/cleanup; safe for anyone to call |
 | `rematch` | 40 | – | `roomId`, `idempotencyKey?` (finished games) | `{ roomId, status:'playing' }` |
-| `spectate-join` | 40 | – | `roomId`, `name` | `RoleBody` |
+| `spectate-join` | 40 | – | `roomId`, `name`, `playerId?`+`profileToken?` (block check) | `RoleBody`; 403 `blocked_room` generic |
 | `spectate-leave` | 40 | – | `roomId` | `{ roomId, left }` |
 | `chat` | 20 | 60 | `roomId`, exactly one of `text` (1–120 chars) / `emote` (preset) | `{ roomId }` |
 | `host-mute` | 20 | – | `roomId`, `seat`, `muted:boolean` (host only) | `{ roomId, seat, muted }` |
 | `reclaim-seat` | 10 | 30 | `roomId`, `token?` or `code?` (8 chars), `idempotencyKey?` | `RoleBody + { rejoinToken, rejoinCode }` (rotated) |
-| `claim-profile` | 10 | – | `name`, `avatar?`, `flag?` (ISO 2-letter), `playerId?`+`profileToken?` to update | `{ playerId, profileToken? (create only), profile }` |
-| `friend-add` | 20 | – | `playerId`, `profileToken`, `friendCode` | `{ friend:{playerId,name,flag,level} }` |
-| `friend-remove` | 20 | – | `playerId`, `profileToken`, `friendId` | `{}` |
-| `block-player` | 20 | – | `playerId`, `profileToken`, `targetId`, `block?` (default true) | `{ blocked }` |
-| `invite-friend` | 20 | – | `playerId`, `profileToken`, `roomId`, `friendId` (must be friend, sender seated) | `{ inviteId }` |
+| `claim-profile` | 10 | 30 | `name`, `avatar?`, `flag?` (ISO 2-letter), `playerId?`+`profileToken?` to update | `{ playerId, profileToken? (create only), profile }` |
+| `friend-add` | 10 | 30 | `playerId`, `profileToken`, `friendCode` | `{ friend:{playerId,name,flag,level} }`; cap 200 both sides (`friend_list_full`) |
+| `friend-remove` | 20 | 60 | `playerId`, `profileToken`, `friendId` | `{}`; also deletes their pending invites to you |
+| `block-player` | 20 | 60 | `playerId`, `profileToken`, `targetId`, `block?` (default true) | `{ blocked }`; cap 200 (`block_list_full`); purges invites + friendship |
+| `invite-friend` | 10 | 30 | `playerId`, `profileToken`, `roomId`, `friendId` (must be friend, sender seated) | `{ inviteId, refreshed? }`; 2-min expiry, dedupe per sender+room, max 3/sender, inbox 20 (`invite_limit`) |
 | `list-invites` | 40 | – | `playerId`, `profileToken` | `{ invites:[{inviteId,fromPid,fromName,roomId,ts}] }` |
-| `invite-respond` | 20 | – | `playerId`, `profileToken`, `inviteId`, `accept` | `{ roomId: RoomId\|null }` |
+| `invite-respond` | 20 | 60 | `playerId`, `profileToken`, `inviteId`, `accept` | `{ roomId: RoomId\|null }` |
 | `lobby-chat` | 20 | 60 | `playerId`, `profileToken`, `text` (1–200) | `{}`; 3 s slow mode per profile |
-| `send-dm` | 30 | – | `playerId`, `profileToken`, `friendId`, `text` (1–200); friends only, block-aware | `{}` |
-| `get-dms` | 60 | – | `playerId`, `profileToken`, `friendId` | `{ messages:[{fromPid,name,text,ts}] }` (last 50) |
-| `report-player` | 10 | – | `playerId`, `profileToken`, `reason: abuse\|cheating\|spam\|other`, `targetId?`, `roomId?` | `{ reported:true }` |
+| `send-dm` | 20 | 60 | `playerId`, `profileToken`, `friendId`, `text` (1–200); mutual friends only, block-aware | `{}` / `{ deduped:true }`; 1.5 s slow mode, identical dedupe 10 s, cap 50, 90-day retention, auto-mute applies |
+| `get-dms` | 30 | 90 | `playerId`, `profileToken`, `friendId` | `{ messages:[{fromPid,name,text,ts}] }` (last 50, ≤90 days) |
+| `report-player` | 10 | 30 | `playerId`, `profileToken`, `reason: abuse\|cheating\|spam\|other`, `targetId` (required), `roomId?` | `{ reported:true, duplicate, action:'recorded'\|'chat-restricted' }`; server-only queue, 24 h dedupe, 10/day cap, distinct-reporter mute tiers (docs/MODERATION.md) |
+| `set-privacy` | 10 | 30 | `playerId`, `profileToken`, `showFriends?`/`showBlocked?`/`showOnline?` booleans | `{ privacy }` |
+| `profile-view` | 30 | 90 | `targetId`, `playerId?`+`profileToken?` | `{ profile }` privacy-enforced: friends only if owner shows, blocked only if owner opted in, online only if owner shows; blocker sees 404 |
 | `recovery-request` | 20 | 40 | `roomId`, `seat`, `name`, `playerId?`, `profileToken?` — or `roomId`, `requestId` to poll/claim | `{ requestId, status:'pending', expiresAt }`, `{ status:'pending' }`, or on claim `RoleBody + { rejoinToken, rejoinCode }` |
 | `recovery-list` | 40 | – | `roomId` (host only) | `{ requests:[{requestId,seat,name,ts,expiresAt}] }` (no requester uid) |
 | `recovery-decide` | 20 | – | `roomId`, `requestId`, `approve:boolean` (host only) | `{ requestId, status:'approved'\|'declined' }` |

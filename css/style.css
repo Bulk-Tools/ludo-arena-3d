@@ -1842,8 +1842,11 @@ html[lang="ur"] .dice-label { line-height: 1.7; padding-bottom: 5px; }
    bottom:134px phone), dice and toasts at every size. */
 .hud-actions {
   position: absolute;
+  /* Physical right in LTR and RTL alike (round-9 fix): inline-end
+     put Pause/Leave over the top-left player cards in RTL. */
   top: calc(64px + var(--safe-top));
-  inset-inline-end: calc(14px + var(--safe-right));
+  right: calc(14px + var(--safe-right));
+  left: auto;
   display: flex;
   gap: 8px;
   z-index: 30;
@@ -1863,14 +1866,16 @@ html[lang="ur"] .dice-label { line-height: 1.7; padding-bottom: 5px; }
   .hud-actions {
     top: auto;
     bottom: calc(18px + var(--safe-bottom));
-    inset-inline-end: calc(12px + var(--safe-right));
+    right: calc(12px + var(--safe-right));
+    left: auto;
   }
 }
 @media (max-height: 500px) and (max-width: 900px) {
   .hud-actions {
     top: calc(58px + var(--safe-top));
     bottom: auto;
-    inset-inline-end: calc(12px + var(--safe-right));
+    right: calc(12px + var(--safe-right));
+    left: auto;
   }
 }
 /* SW update toast (round 6): top-centre under the topbar, clear of

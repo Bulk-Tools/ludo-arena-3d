@@ -335,4 +335,13 @@ Mobile · Performance · Process/Loop · Deferred/Cancelled
 - **Tournaments/clubs** — Phase 2 / post-3.0 (moderation +
   scheduling design needed).
 - **Distributed rate limiting (Redis)** — no account exists;
-  Milestone 9 if Saud provisions one.
+  Milestone 9 if Saud provisions one. Still deferred at v2.9.0.
+- **Milestones 7 + 9 BUILT as v2.9.0** (12 Dec, one batch #19/#20,
+  incl. round-9 fixes: shared 2v2 preference, team-aware offline
+  copy ×9, RTL Pause/Leave physical-right + board-controls guard):
+  community hardening + moderation tiers + runbook, block
+  consistency, privacy controls ×9, threat model, public-data
+  minimisation, SRI/CSP/secrets audit. Not live until the one push
+  (publish database.rules.json presence ts-only first/with) +
+  browser play-test (#11). Remaining: Milestone 10 release
+  hardening → v3.0.

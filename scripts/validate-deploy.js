@@ -62,8 +62,8 @@ if (rulesDoc) {
   check(uidNode['.write'] === 'auth != null && auth.uid === $uid',
     'rules: presence write must be owner-only');
   check(typeof uidNode['.validate'] === 'string' &&
-    uidNode['.validate'].includes("hasChildren(['name', 'ts'])"),
-    'rules: presence must validate name+ts children');
+    uidNode['.validate'].includes("hasChildren(['ts'])"),
+    'rules: presence must validate ts child (name optional, v2.9.0)');
   check(uidNode.$other && uidNode.$other['.validate'] === false,
     'rules: presence must reject extra keys');
   const raw = fs.readFileSync(path.join(root, 'database.rules.json'), 'utf8');
@@ -114,6 +114,34 @@ if (vercel) {
     'vercel.json: CSP style-src must allow fonts.googleapis.com');
   check(/font-src[^;]*https:\/\/fonts\.gstatic\.com/.test(csp),
     'vercel.json: CSP font-src must allow fonts.gstatic.com');
+  check(/worker-src 'self'/.test(csp) && /object-src 'none'/.test(csp) &&
+    /frame-ancestors 'none'/.test(csp) && /base-uri 'self'/.test(csp),
+    'vercel.json: CSP must lock worker/object/frame/base');
+  // Dependency review (M9): the only external scripts are the pinned
+  // Firebase compat builds, each with an SRI hash; Three.js is
+  // self-hosted and pinned (lib/three.module.js, importmap local).
+  const indexForScripts = fs.readFileSync(
+    path.join(root, 'index.html'), 'utf8');
+  const externalScripts = [...indexForScripts.matchAll(
+    /<script src="(https:\/\/[^"]+)"([^>]*)>/g)];
+  check(externalScripts.length === 3,
+    'index.html: expected exactly 3 external scripts, found ' +
+    externalScripts.length);
+  for (const m of externalScripts) {
+    check(m[1].startsWith(
+      'https://www.gstatic.com/firebasejs/10.12.2/firebase-'),
+      'index.html: external script not pinned Firebase 10.12.2: ' + m[1]);
+    check(/integrity="sha384-[A-Za-z0-9+/=]+"/.test(m[2]) &&
+      /crossorigin="anonymous"/.test(m[2]),
+      'index.html: external script missing SRI: ' + m[1]);
+  }
+  check(indexForScripts.includes(
+    '{"imports":{"three":"./lib/three.module.js"}}'),
+    'index.html: three importmap must stay self-hosted');
+  const threeHead = fs.readFileSync(
+    path.join(root, 'lib/three.module.js'), 'utf8').slice(0, 2000);
+  check(threeHead.includes("const REVISION = '160'"),
+    'lib/three.module.js: Three.js must stay pinned at r160');
 }
 
 // ------------------------------------------------------------ package
@@ -186,7 +214,8 @@ if (manifest) {
       'js/i18n.js: dynamic Noto Nastaliq Urdu loader missing');
   }
   for (const doc of ['docs/CONTRACTS.md', 'docs/INSTRUCTIONS.md',
-    'docs/ROADMAP-3.0.md', 'docs/BASELINE-3.0.md', 'docs/ERRORS.md']) {
+    'docs/ROADMAP-3.0.md', 'docs/BASELINE-3.0.md', 'docs/ERRORS.md',
+    'docs/MODERATION.md', 'docs/THREAT-MODEL.md']) {
     check(fs.existsSync(path.join(root, doc)), doc + ' missing');
   }
   check((scripts.test || '').includes('tests/fuzz.test.js'),
@@ -214,7 +243,15 @@ const SECRET_PATTERNS = [
   { re: /(password|secret|token|api[_-]?key)\s*[:=]\s*['"][A-Za-z0-9_\-+/=]{24,}['"]/i,
     label: 'long secret-looking literal assignment' },
   { re: /Bearer\s+[A-Za-z0-9_\-.]{30,}/, label: 'bearer token literal' },
-  { re: /AIza[0-9A-Za-z_\-]{35}/, label: 'Google API key outside allowlist' }
+  { re: /AIza[0-9A-Za-z_\-]{35}/, label: 'Google API key outside allowlist' },
+  { re: /"private_key"\s*:/, label: 'service-account private_key field' },
+  { re: /AKIA[0-9A-Z]{16}/, label: 'AWS access key id' },
+  { re: /gh[pousr]_[A-Za-z0-9]{30,}/, label: 'GitHub token' },
+  { re: /github_pat_[A-Za-z0-9_]{30,}/, label: 'GitHub fine-grained token' },
+  { re: /xox[baprs]-[A-Za-z0-9-]{20,}/, label: 'Slack token' },
+  { re: /eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}/,
+    label: 'JWT literal' },
+  { re: /-----BEGIN [A-Z ]*PRIVATE KEY-----/, label: 'private key block' }
 ];
 function scan(dir, rel) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {

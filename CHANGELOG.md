@@ -4,6 +4,70 @@ All notable changes to Ludo Arena 3D are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.9.0] - 2026-12-12
+
+Milestone 7 Community & social + Milestone 9 Security & privacy +
+play-test round-9 fixes, ONE batch per Saud's order (register
+#19/#20). Built and tested locally; not live until pushed and
+browser play-tested. Server-authoritative invariants unchanged.
+Deploy note: publish `database.rules.json` (presence validate now
+ts-only) before/with the push.
+
+### Added
+- Profile privacy controls (Settings, profile holders): show
+  friends list / show blocked list / show online status —
+  server-enforced via new `set-privacy` + `profile-view` actions
+  (33 actions total) and presence pid omission; profile view wired
+  into leaderboard + lobby chat; i18n ×9 (486 keys/language).
+- Moderation: report flow complete — reason categories, server-only
+  queue (`reports/`, status `new`), reporter feedback including
+  "action was taken", 24 h same-reporter dedupe, 10/day reporter
+  cap, distinct-reporter auto chat-mute tiers (3 in 7 days → 1 h,
+  5 → 24 h, 8 → 7 d) across lobby/room/DM, `docs/MODERATION.md`
+  runbook + honest appeal note (automatic expiry; no inbox yet).
+- `docs/THREAT-MODEL.md`: assets, attackers, mitigations, honest
+  residuals (anonymous accounts/block evasion limits, per-instance
+  rate buckets, public pseudonymous seat/host/spectator uid).
+
+### Changed
+- Public-data minimisation: friends/blocked/privacy/activity moved
+  from public `players/` to server-only `secrets/social/` (legacy
+  profiles migrate on next claim-profile, which runs every app
+  start); presence is timestamp + optional profile id (no name);
+  room chat carries profile id, not uid; host mutes keyed by seat;
+  dice roller is a seat index. BASELINE data-exposure table updated.
+- Community hardening: friends cap 200, block cap 200, invites
+  deduped per sender+room with 2-min expiry, max 3 rooms per
+  sender, inbox cap 20, expired/blocked purged; DM slow mode
+  1.5 s + identical dedupe + 90-day retention; room-chat slow mode
+  1.2 s; per-IP rate buckets added/tuned on community actions.
+- Block consistency: blocked = invisible + unreachable — lobby/room
+  chat hidden, DM/invite/friend-add refused both ways, pending
+  invites purged on block/friend-remove, join/spectate/Quick Match
+  refuse block relationships with a generic error, profile view
+  404 for blockers. Guests without a profile cannot be checked
+  (documented).
+- Dependency/CSP: Firebase compat scripts pinned 10.12.2 + SRI
+  sha384; Three.js r160 self-hosted pin validate-enforced; CSP
+  adds `worker-src 'self'` + `manifest-src 'self'`; validate
+  secret scan extended (service-account/AWS/GitHub/Slack/JWT
+  shapes). No secrets in repo (git history not scannable locally).
+- Privacy/Fair Play copy rewritten ×9 to match actual data flows
+  (server-only social/DM/invites/reports, lobby 50/24 h, DM
+  50/90 days, presence, auto-mute + expiry).
+
+### Fixed (play-test round 9)
+- One shared 2v2 team preference: ticking "2v2 team match" on the
+  main menu now pre-ticks Create Room + vs-computer + pass-and-play
+  (and vice versa), instead of Quick Match only.
+- Offline helper text is team-aware ×9 ("partner is a computer
+  player, against two computer rivals") instead of always
+  "Three computer rivals".
+- RTL Urdu: Pause/Leave anchored physical-right in all directions
+  (was inline-end = top-left over the player cards in RTL);
+  board-controls physical-left anchor verified in CSS and locked
+  with static guard tests so it cannot cover Roll again.
+
 ## [2.8.0] - 2026-12-12
 
 Milestone 8 remainder + advanced AI + round-8 fixes, ONE batch per

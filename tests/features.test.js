@@ -170,6 +170,7 @@ function makeWorld() {
     check(tooLong.status === 400, 'oversized chat refused');
     const badEmote = await w.service.chat('host1', { roomId, emote: 'evil' });
     check(badEmote.status === 400, 'unknown emote refused');
+    w.clock.t += 1300; // room-chat slow mode (v2.9.0)
     const emote = await w.service.chat('host1', { roomId, emote: 'gg' });
     check(emote.status === 200, 'preset emote accepted');
     // spectator can chat; host mute blocks
@@ -178,12 +179,15 @@ function makeWorld() {
     check(specChat.status === 200, 'spectator chat accepted');
     // Role tags (Saud 12 Dec 14:33): server-derived, never client-claimed.
     room = await w.db.get('rooms/' + roomId);
-    const hostMsg = room.chat.find((m) => m.uid === 'host1' && m.text);
+    const hostMsg = room.chat.find((m) => m.name === 'Host' && m.text);
+    check(room.chat.every((m) => !('uid' in m)),
+      'room chat carries no uid (v2.9.0 minimisation)');
     check(hostMsg.role === 'player' && hostMsg.seat === 0 && hostMsg.host === true,
       'player chat carries seat + host role tag');
-    const specMsg = room.chat.find((m) => m.uid === 'spec1');
+    const specMsg = room.chat.find((m) => m.name === 'Watcher');
     check(specMsg.role === 'spectator' && specMsg.seat === null && specMsg.host === false,
       'spectator chat carries spectator role tag');
+    w.clock.t += 1300;
     const spoof = await w.service.chat('spec1', {
       roomId, text: 'trust me', role: 'player', seat: 0, host: true
     });
@@ -192,6 +196,7 @@ function makeWorld() {
     const spoofMsg = room.chat.find((m) => m.text === 'trust me');
     check(spoofMsg.role === 'spectator' && spoofMsg.seat === null && spoofMsg.host === false,
       'spoofed role/seat/host in payload ignored');
+    w.clock.t += 1300;
     const guestSpoof = await w.service.chat('host1', {
       roomId, text: 'host here', role: 'spectator', seat: null, host: false
     });
@@ -298,7 +303,11 @@ function makeWorld() {
     });
     check(add.status === 200, 'friend add by code');
     const bProfile = await w.db.get('players/' + b.body.playerId);
-    check(bProfile.friends[a.body.playerId] === true, 'friendship stored both sides');
+    check(!('friends' in bProfile),
+      'friends not in public profile (v2.9.0 minimisation)');
+    const bSocial = await w.db.get('secrets/social/' + b.body.playerId);
+    check(bSocial.friends[a.body.playerId] === true,
+      'friendship stored both sides (server-only social)');
     // invite flow
     const created = await w.service.createRoom('uidA', {
       name: 'Alice2', playerId: a.body.playerId, profileToken: a.body.profileToken
@@ -686,7 +695,7 @@ function makeWorld() {
       path.join(__dirname, '..', 'vercel.json'), 'utf8');
 
     // 1: visible version, one synced constant (footer + Settings).
-    check(pkg.version === '2.8.0' &&
+    check(pkg.version === '2.9.0' &&
       require('../js/core/version.js') === pkg.version &&
       versionJs.includes("return '" + pkg.version + "';") &&
       html.includes('id="app-version"') && html.includes('>v' + pkg.version + '<') &&
@@ -846,8 +855,8 @@ function makeWorld() {
         .every((w) => urText.includes(w)),
       'V9: Urdu uses پاسا/گوٹی/باری/کاٹنا/گھر/جیت/کمرہ/کھلاڑی only');
     check(Object.keys(I3.STRINGS).every((code) =>
-      Object.keys(I3.STRINGS[code]).length === 465),
-      'V9: 465 keys in all 9 languages (M3 + cycle 1 + M4 + M5 + M6 + 2v2 + M8)');
+      Object.keys(I3.STRINGS[code]).length === 486),
+      'V9: 486 keys in all 9 languages (M3 + cycle 1 + M4 + M5 + M6 + 2v2 + M8 + M7/M9)');
   }
 
   // ---- Milestone 3: menu-first UX + smoothness (v2.3.0) ----

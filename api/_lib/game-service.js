@@ -51,6 +51,30 @@ const CHAT_CAP = 30;
 const LOBBY_CHAT_CAP = 50;
 const LOBBY_CHAT_DEDUPE_MS = 10 * 60 * 1000; // identical text, same player
 const LOBBY_CHAT_MAX_AGE_MS = 24 * 60 * 60 * 1000; // retention
+// Milestone 7 community hardening + Milestone 9 privacy (v2.9.0).
+const MAX_FRIENDS = 200;
+const MAX_BLOCKED = 200;
+const MAX_PENDING_INVITES = 20; // per recipient inbox
+const MAX_INVITES_PER_SENDER = 3; // distinct rooms, one sender -> one friend
+const INVITE_TTL_MS = 2 * 60 * 1000;
+const DM_CAP = 50;
+const DM_SLOW_MS = 1500; // per sender, per conversation
+const DM_DEDUPE_MS = 10000; // identical text from same sender
+const DM_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000; // retention
+const ROOM_CHAT_SLOW_MS = 1200; // per uid+room
+const REPORT_DEDUPE_MS = 24 * 60 * 60 * 1000; // same reporter+target
+const REPORT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000; // distinct-reporter window
+const REPORT_DAILY_CAP = 10; // per reporter profile
+// Auto chat-mute tiers by DISTINCT reporters inside REPORT_WINDOW_MS.
+// One angry reporter can never mute anyone; see docs/MODERATION.md.
+const MUTE_TIERS = [
+  { reports: 8, ms: 7 * 24 * 60 * 60 * 1000 },
+  { reports: 5, ms: 24 * 60 * 60 * 1000 },
+  { reports: 3, ms: 60 * 60 * 1000 }
+];
+const DEFAULT_PRIVACY = {
+  showFriends: true, showBlocked: false, showOnline: true
+};
 // Milestone 1 (v2.1.0): idempotency + persistent reclaim throttling.
 const IDEMPOTENCY_TTL_MS = 10 * 60 * 1000;
 const IDEMPOTENCY_MAX_RECORDS = 32; // per room, oldest pruned first
@@ -203,6 +227,11 @@ const MESSAGE_CODES = {
   'The host muted you in this room': 'muted',
   'Slow mode: wait a few seconds': 'rate_limited',
   'Invite expired': 'invite_expired',
+  'Chat is muted for a while': 'chat_muted',
+  'This room is not available': 'blocked_room',
+  'Friend list is full': 'friend_list_full',
+  'Block list is full': 'block_list_full',
+  'Too many invites': 'invite_limit',
   'Player not found': 'player_not_found',
   'Profile not found': 'player_not_found',
   'No player with that code': 'player_not_found',
@@ -211,13 +240,13 @@ const MESSAGE_CODES = {
   'Recovery not approved yet': 'recovery_pending',
   'Recovery was declined': 'recovery_declined'
 };
-function fail(status, error, code) {
+function fail(status, error, code, extra) {
   return {
     status,
-    body: {
+    body: Object.assign({
       ok: false, error,
       code: code || MESSAGE_CODES[error] || ERROR_CODES[status] || 'error'
-    }
+    }, extra || {})
   };
 }
 
@@ -345,7 +374,10 @@ function normalizeState(raw, options) {
     if (value >= 1 && value <= 6) {
       dice = {
         value,
-        by: typeof raw.dice.by === 'string' ? raw.dice.by : '',
+        // Seat index only (v2.9.0 minimisation): legacy rooms stored
+        // the roller's uid here; it is dropped on read, never re-served.
+        by: Number.isInteger(raw.dice.by) && raw.dice.by >= 0 &&
+          raw.dice.by <= 3 ? raw.dice.by : null,
         seq: toInt(raw.dice.seq, 0),
         ts: toInt(raw.dice.ts, 0)
       };
@@ -421,7 +453,11 @@ function normalizeRoom(raw) {
       const seat = Number.isInteger(m.seat) && m.seat >= 0 && m.seat <= 3
         ? m.seat : null;
       const entry = {
-        uid: typeof m.uid === 'string' ? m.uid.slice(0, 128) : '',
+        // No uid in public chat (v2.9.0): pid (profile id, already
+        // public on the seat) is enough for block/report; legacy
+        // uid fields are stripped on read.
+        pid: typeof m.pid === 'string' && PLAYER_ID_RE.test(m.pid)
+          ? m.pid : null,
         name: typeof m.name === 'string' ? m.name.slice(0, MAX_NAME_LEN) : '',
         seat,
         // Server-derived role tag (Saud 12 Dec 14:33): preserved across
@@ -442,10 +478,19 @@ function normalizeRoom(raw) {
       return entry;
     })
     .filter((m) => m.text || m.emote);
+  // Host mutes are keyed by SEAT (v2.9.0), never by uid, so the
+  // public room node carries no mute uid set. Legacy uid-keyed
+  // mutes convert via the seat that uid occupies.
+  const seats = normalizeSeats(raw.seats);
   const muted = {};
   if (isObj(raw.muted)) {
-    for (const uid of Object.keys(raw.muted)) {
-      if (UID_RE.test(uid) && raw.muted[uid]) muted[uid] = true;
+    for (const key of Object.keys(raw.muted)) {
+      if (!raw.muted[key]) continue;
+      if (/^[0-3]$/.test(key)) muted[key] = true;
+      else if (UID_RE.test(key)) {
+        const seatIdx = seats.findIndex((st) => st && st.uid === key);
+        if (seatIdx !== -1) muted[String(seatIdx)] = true;
+      }
     }
   }
   return {
@@ -477,7 +522,7 @@ function normalizeRoom(raw) {
         : 'waiting',
     createdAt: toInt(raw.createdAt, 0),
     startedAt: raw.startedAt == null ? null : toInt(raw.startedAt, 0),
-    seats: normalizeSeats(raw.seats),
+    seats,
     spectators,
     state: normalizeState(raw.state, options),
     log: normalizeLog(raw.log)
@@ -877,21 +922,76 @@ function createService(opts) {
     }
     return result;
   }
-  function normalizeProfile(raw, playerId) {
+  function normalizePrivacy(raw) {
+    const out = Object.assign({}, DEFAULT_PRIVACY);
+    if (isObj(raw)) {
+      for (const key of Object.keys(DEFAULT_PRIVACY)) {
+        if (typeof raw[key] === 'boolean') out[key] = raw[key];
+      }
+    }
+    return out;
+  }
+  function pidMap(raw, cap) {
+    const out = {};
+    if (isObj(raw)) {
+      for (const pid of Object.keys(raw)) {
+        if (PLAYER_ID_RE.test(pid) && raw[pid]) out[pid] = true;
+        if (Object.keys(out).length >= cap) break;
+      }
+    }
+    return out;
+  }
+  /**
+   * Social record (Milestone 7/9, v2.9.0): friends, blocked, privacy
+   * and activity days live ONLY in secrets/social/{pid} (server-only
+   * read/write). Legacy profiles stored friends/blocked/lastSeen/
+   * lastPlayedDay in the public players/ node; those fields are read
+   * here for migration and stripped from the public node on the next
+   * profile write (claim-profile runs on every app start).
+   */
+  function normalizeSocial(raw, legacyRaw) {
+    const src = isObj(raw) ? raw : {};
+    const legacy = isObj(legacyRaw) ? legacyRaw : {};
+    return {
+      friends: pidMap(isObj(src.friends) ? src.friends : legacy.friends,
+        MAX_FRIENDS),
+      blocked: pidMap(isObj(src.blocked) ? src.blocked : legacy.blocked,
+        MAX_BLOCKED),
+      privacy: normalizePrivacy(src.privacy),
+      lastPlayedDay: typeof src.lastPlayedDay === 'string'
+        ? src.lastPlayedDay
+        : (typeof legacy.lastPlayedDay === 'string'
+          ? legacy.lastPlayedDay : ''),
+      lastSeen: toInt(src.lastSeen, toInt(legacy.lastSeen, 0))
+    };
+  }
+  function socialRecord(profile, t) {
+    return {
+      friends: clone(profile.friends),
+      blocked: clone(profile.blocked),
+      privacy: clone(profile.privacy),
+      lastPlayedDay: profile.lastPlayedDay,
+      lastSeen: profile.lastSeen,
+      updatedAt: t
+    };
+  }
+  /** Public players/ shape: never friends/blocked/privacy/activity. */
+  function publicProfile(profile) {
+    const stored = clone(profile);
+    delete stored.playerId;
+    delete stored.friends;
+    delete stored.blocked;
+    delete stored.privacy;
+    delete stored.lastPlayedDay;
+    delete stored.lastSeen;
+    return stored;
+  }
+  function normalizeProfile(raw, playerId, socialRaw) {
     if (!isObj(raw)) return null;
     const stats = isObj(raw.stats) ? raw.stats : {};
-    const friends = {};
-    if (isObj(raw.friends)) {
-      for (const pid of Object.keys(raw.friends)) {
-        if (PLAYER_ID_RE.test(pid)) friends[pid] = true;
-      }
-    }
-    const blocked = {};
-    if (isObj(raw.blocked)) {
-      for (const pid of Object.keys(raw.blocked)) {
-        if (PLAYER_ID_RE.test(pid)) blocked[pid] = true;
-      }
-    }
+    const social = normalizeSocial(socialRaw, raw);
+    const friends = social.friends;
+    const blocked = social.blocked;
     return {
       playerId,
       name: typeof raw.name === 'string' ? raw.name.slice(0, MAX_NAME_LEN) : '',
@@ -931,13 +1031,27 @@ function createService(opts) {
         ? { week: String(raw.weekly.week || ''), wins: Math.max(0, toInt(raw.weekly.wins, 0)) }
         : { week: '', wins: 0 },
       streak: Math.max(0, toInt(raw.streak, 0)),
-      lastPlayedDay: typeof raw.lastPlayedDay === 'string' ? raw.lastPlayedDay : '',
+      lastPlayedDay: social.lastPlayedDay,
       achievements: toArray(raw.achievements).filter((a) => typeof a === 'string'),
       friends,
       blocked,
+      privacy: social.privacy,
       createdAt: toInt(raw.createdAt, 0),
-      lastSeen: toInt(raw.lastSeen, 0)
+      lastSeen: social.lastSeen
     };
+  }
+  async function loadSocialRaw(playerId) {
+    try {
+      return await db.get('secrets/social/' + playerId);
+    } catch (err) {
+      return null; // rules not yet published: legacy fields still read
+    }
+  }
+  /** Merged profile for a pid without token proof (server-internal). */
+  async function loadProfile(playerId) {
+    const raw = await db.get('players/' + playerId);
+    if (!isObj(raw)) return null;
+    return normalizeProfile(raw, playerId, await loadSocialRaw(playerId));
   }
   /** Verify playerId+profileToken. Returns profile, or null. */
   async function verifyProfile(playerId, token) {
@@ -945,8 +1059,7 @@ function createService(opts) {
     if (typeof token !== 'string' || token.length < 16 || token.length > 128) return null;
     const secret = await db.get('secrets/players/' + playerId);
     if (!isObj(secret) || !secretMatches(token, secret.salt, secret.tokenHash)) return null;
-    const raw = await db.get('players/' + playerId);
-    return normalizeProfile(raw, playerId);
+    return loadProfile(playerId);
   }
   /**
    * Optional profile on seat-taking intents. No playerId -> guest (null).
@@ -963,6 +1076,26 @@ function createService(opts) {
     const fields = { pid: profile.playerId, level: profile.level, rating: profile.rating };
     if (profile.flag) fields.flag = profile.flag;
     return fields;
+  }
+
+  /**
+   * Block consistency (Milestone 7): a profile holder cannot join
+   * or spectate a room where a seated profile is in a block
+   * relationship with them (either direction), and Quick Match
+   * never seats them together. Generic error: who blocked whom is
+   * never revealed. Guests without a profile cannot be checked —
+   * documented residual (docs/THREAT-MODEL.md); their chat is still
+   * filtered for blockers client-side and host-mutable.
+   */
+  async function roomBlockedFor(room, profile) {
+    if (!room || !profile) return false;
+    for (const seat of room.seats) {
+      if (!seat || !seat.pid || seat.pid === profile.playerId) continue;
+      if (profile.blocked[seat.pid]) return true;
+      const other = await loadProfile(seat.pid);
+      if (other && other.blocked[profile.playerId]) return true;
+    }
+    return false;
   }
 
   // ------------------------------------------------------------ room entry
@@ -1032,6 +1165,13 @@ function createService(opts) {
     const prof = await profileForSeat(body);
     if (prof.error) return prof.error;
     const t = now();
+    if (prof.profile) {
+      const existingRoom = normalizeRoom(await db.get('rooms/' + roomId));
+      if (existingRoom && findSeat(existingRoom, uid) === -1 &&
+          await roomBlockedFor(existingRoom, prof.profile)) {
+        return fail(403, 'This room is not available');
+      }
+    }
 
     const joined = await transactRoom(roomId, (room) => {
       if (!room) return { error: fail(404, 'Room not found') };
@@ -1158,6 +1298,14 @@ function createService(opts) {
       if (!rated.length) return 1000;
       return rated.reduce((sum, s) => sum + s.rating, 0) / rated.length;
     };
+    if (prof.profile) {
+      const allowed = [];
+      for (const c of candidates.slice(0, 20)) {
+        if (!await roomBlockedFor(c.room, prof.profile)) allowed.push(c);
+      }
+      candidates.length = 0;
+      candidates.push(...allowed);
+    }
     candidates.forEach((c) => {
       c.ratingDiff = Math.abs(avgRating(c.room) - myRating);
     });
@@ -1362,7 +1510,17 @@ function createService(opts) {
     if (badRoom) return badRoom;
     const name = cleanName(body.name);
     if (!name) return fail(400, 'Invalid name');
+    const prof = await profileForSeat(body);
+    if (prof.error) return prof.error;
     const t = now();
+    if (prof.profile) {
+      const existingRoom = normalizeRoom(
+        await db.get('rooms/' + body.roomId));
+      if (existingRoom && findSeat(existingRoom, uid) === -1 &&
+          await roomBlockedFor(existingRoom, prof.profile)) {
+        return fail(403, 'This room is not available');
+      }
+    }
 
     return transactRoom(body.roomId, (room) => {
       if (!room) return { error: fail(404, 'Room not found') };
@@ -1434,7 +1592,7 @@ function createService(opts) {
       const value = rollDice();
       room.state.dice = {
         value,
-        by: uid,
+        by: authz.seat,
         seq: room.state.moveSeq,
         ts: t
       };
@@ -1758,6 +1916,7 @@ function createService(opts) {
   }
 
   // ------------------------------------------------------------ room chat
+  const roomChatLast = new Map(); // roomId|uid -> last ts (slow mode)
   async function chat(uid, input) {
     const bad = guardUid(uid);
     if (bad) return bad;
@@ -1779,6 +1938,25 @@ function createService(opts) {
       return fail(400, 'Unknown emote');
     }
     const t = now();
+    // Room-chat slow mode per uid+room (spam guard, in-memory bucket
+    // like lobby slow mode; endpoint rate limit is the outer wall).
+    const slowKey = body.roomId + '|' + uid;
+    const lastChat = roomChatLast.get(slowKey) || 0;
+    if (t - lastChat < ROOM_CHAT_SLOW_MS) {
+      return fail(429, 'Slow mode: wait a few seconds');
+    }
+    // Global auto-mute applies to the seat's profile (spectators
+    // without a profile seat are host-mute/block territory).
+    const roomBefore = normalizeRoom(await db.get('rooms/' + body.roomId));
+    const seatBefore = roomBefore ? findSeat(roomBefore, uid) : -1;
+    const seatPid = seatBefore !== -1
+      ? roomBefore.seats[seatBefore].pid : null;
+    if (seatPid) {
+      const muted = await mutedFail(seatPid, t);
+      if (muted) return muted;
+    }
+    roomChatLast.set(slowKey, t);
+    if (roomChatLast.size > 5000) roomChatLast.clear();
     return transactRoom(body.roomId, (room) => {
       if (!room) return { error: fail(404, 'Room not found') };
       const seat = findSeat(room, uid);
@@ -1786,12 +1964,12 @@ function createService(opts) {
       if (seat === -1 && !isSpectator) {
         return { error: fail(403, 'Join the room to chat') };
       }
-      if (room.muted && room.muted[uid]) {
+      if (seat !== -1 && room.muted && room.muted[String(seat)]) {
         return { error: fail(403, 'The host muted you in this room') };
       }
       const entry = {
         id: sha256Hex(uid + '|' + t + '|' + (text || body.emote)).slice(0, 16),
-        uid,
+        pid: seat !== -1 ? (room.seats[seat].pid || null) : null,
         name: seat !== -1 ? room.seats[seat].name : room.spectators[uid].name,
         seat: seat === -1 ? null : seat,
         // Role tag derived server-side from actual seat/spectator
@@ -1831,8 +2009,8 @@ function createService(opts) {
       if (!target || target.bot) return { error: fail(409, 'That seat cannot be muted') };
       if (target.uid === uid) return { error: fail(400, 'You cannot mute yourself') };
       room.muted = room.muted || {};
-      if (body.muted) room.muted[target.uid] = true;
-      else delete room.muted[target.uid];
+      if (body.muted) room.muted[String(body.seat)] = true;
+      else delete room.muted[String(body.seat)];
       pushLog(room, ev(body.muted ? 'muted' : 'unmuted', { name: target.name }));
       return { result: ok({ roomId: body.roomId, seat: body.seat, muted: body.muted }), room };
     });
@@ -2281,10 +2459,11 @@ function createService(opts) {
           weekly: { week: isoWeekKey(t), wins: 0 },
           streak: 0, lastPlayedDay: '', achievements: [],
           friends: {}, blocked: {},
+          privacy: Object.assign({}, DEFAULT_PRIVACY),
           createdAt: t, lastSeen: t
         };
         const res = await db.transact('players/' + playerId, (raw) =>
-          isObj(raw) ? undefined : profile
+          isObj(raw) ? undefined : publicProfile(profile)
         );
         if (!res.committed) continue;
         const token = crypto.randomBytes(24).toString('base64url');
@@ -2292,10 +2471,15 @@ function createService(opts) {
         await db.put('secrets/players/' + playerId, {
           tokenHash: hashSecret(token, salt), salt, updatedAt: t
         });
+        try {
+          await db.put('secrets/social/' + playerId,
+            socialRecord(profile, t));
+        } catch (err) { /* legacy fallback until rules published */ }
         return ok({
           playerId,
           profileToken: token,
-          profile: normalizeProfile(profile, playerId)
+          profile: normalizeProfile(publicProfile(profile), playerId,
+            socialRecord(profile, t))
         });
       }
       return fail(409, 'Could not create profile, try again');
@@ -2304,37 +2488,71 @@ function createService(opts) {
     const existing = await verifyProfile(body.playerId, body.profileToken);
     if (!existing) return fail(403, 'Invalid profile');
     const playerId = body.playerId;
-    let updated = null;
-    await db.transact('players/' + playerId, (raw) => {
-      const profile = normalizeProfile(raw, playerId);
-      if (!profile) return undefined;
+    const updated = await updateOwnProfile(playerId, (profile) => {
       profile.name = name;
       profile.avatar = avatar;
       profile.flag = flag;
       applySeasonRollover(profile, now());
       profile.lastSeen = now();
-      updated = profile;
-      const stored = clone(profile);
-      delete stored.playerId;
-      return stored;
     });
     if (!updated) return fail(404, 'Profile not found');
     return ok({ playerId, profile: updated });
   }
 
   // ---------------------------------------------------------------- friends
+  /**
+   * Apply fn to the merged profile and persist the split: public
+   * fields to players/{pid}, social fields to secrets/social/{pid}.
+   * Only social fields fn actually changed are merged onto the
+   * current social record, so a stats write can never clobber a
+   * concurrent block/friend change (and vice versa). This is also
+   * the legacy migration: the public write strips friends/blocked/
+   * lastSeen/lastPlayedDay from players/ for good.
+   */
   async function updateOwnProfile(playerId, fn) {
+    const socialRaw = await loadSocialRaw(playerId);
     let out = null;
+    let before = null;
     await db.transact('players/' + playerId, (raw) => {
-      const profile = normalizeProfile(raw, playerId);
+      const profile = normalizeProfile(raw, playerId, socialRaw);
       if (!profile) return undefined;
+      before = socialRecord(profile, 0);
       fn(profile);
       out = profile;
-      const stored = clone(profile);
-      delete stored.playerId;
-      return stored;
+      return publicProfile(profile);
     });
+    if (!out) return null;
+    try {
+      await db.transact('secrets/social/' + playerId, (cur) => {
+        const social = normalizeSocial(cur, null);
+        const after = socialRecord(out, now());
+        for (const key of ['friends', 'blocked', 'privacy',
+          'lastPlayedDay', 'lastSeen']) {
+          if (JSON.stringify(before[key]) !== JSON.stringify(after[key])) {
+            social[key] = after[key];
+          }
+        }
+        // First write after legacy: persist the migrated record whole.
+        if (!isObj(cur)) return after;
+        social.updatedAt = now();
+        return social;
+      });
+    } catch (err) { /* rules not yet published: legacy fields were
+      already stripped publicly only after secrets publish (deploy
+      order: rules first — docs/MODERATION.md / THREAT-MODEL.md) */ }
     return out;
+  }
+  /** Delete pending invites from one sender in a recipient inbox. */
+  async function deleteInvitesFrom(recipientPid, senderPid) {
+    try {
+      const raw = await db.get('invites/' + recipientPid);
+      if (!isObj(raw)) return;
+      for (const id of Object.keys(raw)) {
+        if (isObj(raw[id]) && raw[id].fromPid === senderPid) {
+          await db.remove('invites/' + recipientPid + '/' + id);
+        }
+      }
+    } catch (err) { /* best effort */ }
   }
   async function friendAdd(uid, input) {
     const bad = guardUid(uid);
@@ -2346,11 +2564,15 @@ function createService(opts) {
       ? body.friendCode.trim().toUpperCase() : '';
     if (!PLAYER_ID_RE.test(code)) return fail(400, 'Invalid friend code');
     if (code === me.playerId) return fail(400, 'That is your own code');
-    const targetRaw = await db.get('players/' + code);
-    const target = normalizeProfile(targetRaw, code);
+    const target = await loadProfile(code);
     if (!target) return fail(404, 'No player with that code');
     if (target.blocked[me.playerId]) return fail(403, 'Cannot add this player');
     if (me.blocked[code]) return fail(403, 'You blocked this player');
+    if (!me.friends[code] &&
+        (Object.keys(me.friends).length >= MAX_FRIENDS ||
+         Object.keys(target.friends).length >= MAX_FRIENDS)) {
+      return fail(409, 'Friend list is full');
+    }
     await updateOwnProfile(me.playerId, (p) => { p.friends[code] = true; });
     await updateOwnProfile(code, (p) => { p.friends[me.playerId] = true; });
     return ok({ friend: { playerId: code, name: target.name, flag: target.flag, level: target.level } });
@@ -2364,6 +2586,7 @@ function createService(opts) {
     if (!PLAYER_ID_RE.test(body.friendId || '')) return fail(400, 'Invalid friend');
     await updateOwnProfile(me.playerId, (p) => { delete p.friends[body.friendId]; });
     await updateOwnProfile(body.friendId, (p) => { delete p.friends[me.playerId]; });
+    await deleteInvitesFrom(me.playerId, body.friendId);
     return ok({});
   }
   async function blockPlayer(uid, input) {
@@ -2373,7 +2596,12 @@ function createService(opts) {
     const me = await verifyProfile(body.playerId, body.profileToken);
     if (!me) return fail(403, 'Invalid profile');
     if (!PLAYER_ID_RE.test(body.targetId || '')) return fail(400, 'Invalid player');
+    if (body.targetId === me.playerId) return fail(400, 'Invalid player');
     const block = body.block !== false;
+    if (block && !me.blocked[body.targetId] &&
+        Object.keys(me.blocked).length >= MAX_BLOCKED) {
+      return fail(409, 'Block list is full');
+    }
     await updateOwnProfile(me.playerId, (p) => {
       if (block) {
         p.blocked[body.targetId] = true;
@@ -2382,6 +2610,14 @@ function createService(opts) {
         delete p.blocked[body.targetId];
       }
     });
+    if (block) {
+      // Blocked = invisible + unreachable: purge their pending
+      // invites; DM/invite/friend-add/join checks enforce the rest.
+      await deleteInvitesFrom(me.playerId, body.targetId);
+      await updateOwnProfile(body.targetId, (p) => {
+        delete p.friends[me.playerId];
+      });
+    }
     return ok({ blocked: block });
   }
   async function inviteFriend(uid, input) {
@@ -2393,17 +2629,48 @@ function createService(opts) {
     if (!validRoomId(body.roomId)) return fail(400, 'Invalid room code');
     if (!PLAYER_ID_RE.test(body.friendId || '')) return fail(400, 'Invalid friend');
     if (!me.friends[body.friendId]) return fail(403, 'Only friends can be invited');
-    const target = normalizeProfile(await db.get('players/' + body.friendId), body.friendId);
+    if (me.blocked[body.friendId]) return fail(403, 'Cannot invite this player');
+    const target = await loadProfile(body.friendId);
     if (!target || target.blocked[me.playerId]) return fail(403, 'Cannot invite this player');
     const room = normalizeRoom(await db.get('rooms/' + body.roomId));
     if (!room || findSeat(room, uid) === -1) {
       return fail(403, 'You must be seated in the room to invite');
     }
-    const inviteId = randomCode(10).toLowerCase();
+    // Invite-flooding guards: expired invites pruned on write, one
+    // live invite per sender+room (re-invite refreshes expiry), at
+    // most MAX_INVITES_PER_SENDER rooms per sender, inbox capped.
     const t = now();
+    const inbox = await db.get('invites/' + body.friendId);
+    let pending = 0;
+    let mine = 0;
+    if (isObj(inbox)) {
+      for (const id of Object.keys(inbox)) {
+        const inv = inbox[id];
+        if (!isObj(inv) || toInt(inv.expires, 0) < t) {
+          try { await db.remove('invites/' + body.friendId + '/' + id); }
+          catch (err) { /* ignore */ }
+          continue;
+        }
+        pending++;
+        if (inv.fromPid === me.playerId) {
+          mine++;
+          if (inv.roomId === body.roomId) {
+            await db.put('invites/' + body.friendId + '/' + id, {
+              fromPid: me.playerId, fromName: me.name,
+              roomId: body.roomId, ts: t, expires: t + INVITE_TTL_MS
+            });
+            return ok({ inviteId: id, refreshed: true });
+          }
+        }
+      }
+    }
+    if (pending >= MAX_PENDING_INVITES || mine >= MAX_INVITES_PER_SENDER) {
+      return fail(429, 'Too many invites');
+    }
+    const inviteId = randomCode(10).toLowerCase();
     await db.put('invites/' + body.friendId + '/' + inviteId, {
       fromPid: me.playerId, fromName: me.name, roomId: body.roomId,
-      ts: t, expires: t + 2 * 60 * 1000
+      ts: t, expires: t + INVITE_TTL_MS
     });
     return ok({ inviteId });
   }
@@ -2419,20 +2686,21 @@ function createService(opts) {
     if (isObj(raw)) {
       for (const id of Object.keys(raw)) {
         const inv = raw[id];
-        if (!isObj(inv)) continue;
-        if (toInt(inv.expires, 0) < t) {
+        if (!isObj(inv) || !PLAYER_ID_RE.test(inv.fromPid || '') ||
+            !validRoomId(inv.roomId) || toInt(inv.expires, 0) < t ||
+            me.blocked[inv.fromPid]) {
           try { await db.remove('invites/' + me.playerId + '/' + id); } catch (err) { /* ignore */ }
           continue;
         }
-        if (me.blocked[inv.fromPid]) continue;
         invites.push({
-          inviteId: id, fromPid: inv.fromPid, fromName: String(inv.fromName || ''),
+          inviteId: id, fromPid: inv.fromPid,
+          fromName: String(inv.fromName || '').slice(0, MAX_NAME_LEN),
           roomId: inv.roomId, ts: toInt(inv.ts, 0)
         });
       }
     }
     invites.sort((a, b) => b.ts - a.ts);
-    return ok({ invites });
+    return ok({ invites: invites.slice(0, MAX_PENDING_INVITES) });
   }
   async function inviteRespond(uid, input) {
     const bad = guardUid(uid);
@@ -2444,11 +2712,133 @@ function createService(opts) {
       return fail(400, 'Invalid invite');
     }
     const inv = await db.get('invites/' + me.playerId + '/' + body.inviteId);
-    if (!isObj(inv) || toInt(inv.expires, 0) < now()) {
+    if (!isObj(inv) || toInt(inv.expires, 0) < now() ||
+        me.blocked[inv.fromPid]) {
+      try { await db.remove('invites/' + me.playerId + '/' + body.inviteId); }
+      catch (err) { /* ignore */ }
       return fail(404, 'Invite expired');
     }
     await db.remove('invites/' + me.playerId + '/' + body.inviteId);
     return ok({ roomId: body.accept ? inv.roomId : null });
+  }
+
+  // ---------------------------------------------------------- moderation
+  // Auto chat-mute (Milestone 7): distinct reporters inside 7 days
+  // trip tiers (3 -> 1 h, 5 -> 24 h, 8 -> 7 d). State is server-only
+  // in secrets/moderation; reporter identity is stored hashed. A
+  // muted profile cannot lobby-chat, room-chat or DM until expiry.
+  // Appeal path + runbook: docs/MODERATION.md.
+  function reporterHash(pid) {
+    return sha256Hex('reporter|' + pid).slice(0, 32);
+  }
+  function normalizeModeration(raw, t) {
+    const reports = (isObj(raw) ? toArray(raw.reports) : [])
+      .filter((r) => isObj(r) && typeof r.from === 'string' &&
+        /^[a-f0-9]{32}$/.test(r.from) && Number.isFinite(r.ts) &&
+        t - r.ts < REPORT_WINDOW_MS)
+      .map((r) => ({
+        from: r.from,
+        reason: REPORT_REASONS.includes(r.reason) ? r.reason : 'other',
+        ts: Math.floor(r.ts)
+      }))
+      .slice(-100);
+    return {
+      reports,
+      muteUntil: Math.max(0, toInt(isObj(raw) ? raw.muteUntil : 0, 0))
+    };
+  }
+  async function chatMuteUntil(playerId, t) {
+    if (!playerId) return 0;
+    try {
+      const raw = await db.get('secrets/moderation/targets/' + playerId);
+      const mod = normalizeModeration(raw, t);
+      return mod.muteUntil > t ? mod.muteUntil : 0;
+    } catch (err) {
+      return 0;
+    }
+  }
+  async function mutedFail(playerId, t) {
+    const until = await chatMuteUntil(playerId, t);
+    return until
+      ? fail(403, 'Chat is muted for a while', 'chat_muted',
+          { muteUntil: until })
+      : null;
+  }
+
+  // ------------------------------------------------------------- privacy
+  async function setPrivacy(uid, input) {
+    const bad = guardUid(uid);
+    if (bad) return bad;
+    const body = payloadOf(input);
+    const me = await verifyProfile(body.playerId, body.profileToken);
+    if (!me) return fail(403, 'Invalid profile');
+    const patch = {};
+    for (const key of Object.keys(DEFAULT_PRIVACY)) {
+      if (body[key] !== undefined) {
+        if (typeof body[key] !== 'boolean') {
+          return fail(400, 'Invalid privacy setting');
+        }
+        patch[key] = body[key];
+      }
+    }
+    if (!Object.keys(patch).length) {
+      return fail(400, 'Invalid privacy setting');
+    }
+    const updated = await updateOwnProfile(me.playerId, (profile) => {
+      profile.privacy = Object.assign({}, profile.privacy, patch);
+    });
+    return ok({ privacy: updated ? updated.privacy : me.privacy });
+  }
+  /**
+   * Public view of another profile, privacy-enforced server-side:
+   * friends list only when the owner allows it, blocked list only
+   * when the owner opted in (default never), online status only
+   * when the owner shows it. Own profile returns everything.
+   */
+  async function profileView(uid, input) {
+    const bad = guardUid(uid);
+    if (bad) return bad;
+    const body = payloadOf(input);
+    if (!PLAYER_ID_RE.test(body.targetId || '')) {
+      return fail(400, 'Invalid player');
+    }
+    const target = await loadProfile(body.targetId);
+    if (!target) return fail(404, 'Player not found');
+    let me = null;
+    if (body.playerId !== undefined && body.playerId !== null) {
+      me = await verifyProfile(body.playerId, body.profileToken);
+      if (!me) return fail(403, 'Invalid profile');
+    }
+    const isSelf = !!(me && me.playerId === target.playerId);
+    if (!isSelf && me && target.blocked[me.playerId]) {
+      return fail(404, 'Player not found'); // blocked = invisible
+    }
+    const view = {
+      playerId: target.playerId,
+      name: target.name,
+      avatar: target.avatar,
+      flag: target.flag,
+      level: target.level,
+      rating: target.rating,
+      stats: target.stats,
+      achievements: target.achievements,
+      isFriend: !!(me && me.friends[target.playerId]),
+      blockedByMe: !!(me && me.blocked[target.playerId])
+    };
+    if (isSelf || target.privacy.showFriends) {
+      view.friends = Object.keys(target.friends);
+    }
+    if (isSelf || target.privacy.showBlocked) {
+      view.blocked = Object.keys(target.blocked);
+    }
+    if (isSelf) view.privacy = target.privacy;
+    if (isSelf || target.privacy.showOnline) {
+      const presence = normalizePresence(await db.get('presence'));
+      const t = now();
+      view.online = Object.keys(presence).some((u) =>
+        presence[u].pid === target.playerId && isPresent(presence, u, t));
+    }
+    return ok({ profile: view });
   }
 
   // ------------------------------------------------------------- lobby chat
@@ -2466,6 +2856,8 @@ function createService(opts) {
     }
     if (/[\u0000-\u001f\u007f]/.test(text)) return fail(400, 'Invalid characters');
     const t = now();
+    const muted = await mutedFail(me.playerId, t);
+    if (muted) return muted;
     const last = lobbyChatLast.get(me.playerId) || 0;
     if (t - last < 3000) return fail(429, 'Slow mode: wait a few seconds');
     lobbyChatLast.set(me.playerId, t);
@@ -2502,7 +2894,7 @@ function createService(opts) {
     if (!PLAYER_ID_RE.test(body.friendId || '')) return { error: fail(400, 'Invalid friend') };
     if (!me.friends[body.friendId]) return { error: fail(403, 'DMs are for friends only') };
     if (me.blocked[body.friendId]) return { error: fail(403, 'You blocked this player') };
-    const peer = normalizeProfile(await db.get('players/' + body.friendId), body.friendId);
+    const peer = await loadProfile(body.friendId);
     if (!peer) return { error: fail(404, 'Player not found') };
     if (peer.blocked[me.playerId]) return { error: fail(403, 'Cannot message this player') };
     if (!peer.friends[me.playerId]) return { error: fail(403, 'DMs are for friends only') };
@@ -2520,13 +2912,31 @@ function createService(opts) {
       return fail(400, 'Message must be 1-' + MAX_LOBBY_CHAT_LEN + ' characters');
     }
     if (/[\u0000-\u001f\u007f]/.test(text)) return fail(400, 'Invalid characters');
+    const t = now();
+    const muted = await mutedFail(checked.me.playerId, t);
+    if (muted) return muted;
+    const filtered = filterProfanity(text);
+    const key = 'dms/' + dmPairKey(checked.me.playerId, body.friendId);
+    const existingRaw = await db.get(key);
+    const existing = (isObj(existingRaw) ? toArray(existingRaw.messages) : [])
+      .filter((m) => isObj(m) && t - toInt(m.ts, 0) <= DM_MAX_AGE_MS);
+    const mine = existing.filter((m) => m.fromPid === checked.me.playerId);
+    const lastMine = mine.length ? mine[mine.length - 1] : null;
+    if (lastMine && lastMine.text === filtered &&
+        t - toInt(lastMine.ts, 0) < DM_DEDUPE_MS) {
+      return ok({ deduped: true });
+    }
+    if (lastMine && t - toInt(lastMine.ts, 0) < DM_SLOW_MS) {
+      return fail(429, 'Slow mode: wait a few seconds');
+    }
     const entry = {
       fromPid: checked.me.playerId, name: checked.me.name,
-      text: filterProfanity(text), ts: now()
+      text: filtered, ts: t
     };
-    await db.transact('dms/' + dmPairKey(checked.me.playerId, body.friendId), (raw) => {
-      const messages = isObj(raw) ? toArray(raw.messages) : [];
-      return { messages: messages.concat([entry]).slice(-50) };
+    await db.transact(key, (raw) => {
+      const messages = (isObj(raw) ? toArray(raw.messages) : [])
+        .filter((m) => isObj(m) && t - toInt(m.ts, 0) <= DM_MAX_AGE_MS);
+      return { messages: messages.concat([entry]).slice(-DM_CAP) };
     });
     return ok({});
   }
@@ -2537,11 +2947,21 @@ function createService(opts) {
     const checked = await dmPeer(body);
     if (checked.error) return checked.error;
     const raw = await db.get('dms/' + dmPairKey(checked.me.playerId, body.friendId));
-    const messages = isObj(raw) ? toArray(raw.messages).filter(isObj) : [];
+    const t = now();
+    const messages = (isObj(raw) ? toArray(raw.messages).filter(isObj) : [])
+      .filter((m) => t - toInt(m.ts, 0) <= DM_MAX_AGE_MS)
+      .slice(-DM_CAP);
     return ok({ messages });
   }
 
   // ------------------------------------------------------------------ report
+  /**
+   * Report flow (Milestone 7): reason categories, server-only queue
+   * (reports/, status 'new' for the runbook review), reporter daily
+   * cap, same reporter+target deduped for 24 h, and auto chat-mute
+   * tiers from DISTINCT reporters (docs/MODERATION.md). Feedback to
+   * the reporter says whether action was taken, never tier details.
+   */
   async function reportPlayer(uid, input) {
     const bad = guardUid(uid);
     if (bad) return bad;
@@ -2550,15 +2970,68 @@ function createService(opts) {
     if (!me) return fail(403, 'Invalid profile');
     if (!REPORT_REASONS.includes(body.reason)) return fail(400, 'Invalid reason');
     const targetId = typeof body.targetId === 'string' ? body.targetId : '';
-    if (targetId && !PLAYER_ID_RE.test(targetId)) return fail(400, 'Invalid player');
-    const report = {
-      fromPid: me.playerId, targetId: targetId || null,
-      reason: body.reason, ts: now()
-    };
-    if (validRoomId(body.roomId)) report.roomId = body.roomId;
-    const reportId = Date.now().toString(36) + randomCode(6).toLowerCase();
-    await db.put('reports/' + reportId, report);
-    return ok({ reported: true });
+    if (!PLAYER_ID_RE.test(targetId) || targetId === me.playerId) {
+      return fail(400, 'Invalid player');
+    }
+    const target = await loadProfile(targetId);
+    if (!target) return fail(404, 'Player not found');
+    const t = now();
+    // Reporter daily cap (report-spam guard), server-only record.
+    let capped = false;
+    try {
+      await db.transact('secrets/moderation/reporters/' + me.playerId,
+        (raw) => {
+          const stamps = (isObj(raw) ? toArray(raw.stamps) : [])
+            .filter((ts) => Number.isFinite(ts) &&
+              t - ts < 24 * 60 * 60 * 1000);
+          if (stamps.length >= REPORT_DAILY_CAP) {
+            capped = true;
+            return { stamps, updatedAt: t };
+          }
+          stamps.push(t);
+          return { stamps, updatedAt: t };
+        });
+    } catch (err) { /* best effort; endpoint rate limit still applies */ }
+    if (capped) return fail(429, 'Too many reports today', 'rate_limited');
+    const from = reporterHash(me.playerId);
+    let duplicate = false;
+    let action = 'recorded';
+    try {
+      await db.transact('secrets/moderation/targets/' + targetId, (raw) => {
+        const mod = normalizeModeration(raw, t);
+        duplicate = mod.reports.some((r) =>
+          r.from === from && t - r.ts < REPORT_DEDUPE_MS);
+        if (!duplicate) {
+          mod.reports.push({ from, reason: body.reason, ts: t });
+          const distinct = new Set(mod.reports.map((r) => r.from)).size;
+          for (const tier of MUTE_TIERS) {
+            if (distinct >= tier.reports) {
+              const until = t + tier.ms;
+              if (until > mod.muteUntil) {
+                mod.muteUntil = until;
+                action = 'chat-restricted';
+              }
+              break;
+            }
+          }
+        }
+        return {
+          reports: mod.reports.slice(-100),
+          muteUntil: mod.muteUntil,
+          updatedAt: t
+        };
+      });
+    } catch (err) { /* queue write below still records the report */ }
+    if (!duplicate) {
+      const report = {
+        fromPid: me.playerId, targetId,
+        reason: body.reason, ts: t, status: 'new'
+      };
+      if (validRoomId(body.roomId)) report.roomId = body.roomId;
+      const reportId = t.toString(36) + randomCode(6).toLowerCase();
+      await db.put('reports/' + reportId, report);
+    }
+    return ok({ reported: true, duplicate, action });
   }
 
   // --------------------------------------------------------- result recording
@@ -2793,7 +3266,9 @@ function createService(opts) {
     lobbyChat,
     sendDm,
     getDms,
-    reportPlayer
+    reportPlayer,
+    setPrivacy,
+    profileView
   };
 }
 
@@ -2826,5 +3301,13 @@ module.exports = {
   _cleanup: {
     WAITING_CLEANUP_MS, WAITING_MAX_MS,
     PLAYING_ABANDONED_MS, FINISHED_CLEANUP_MS
+  },
+  _community: {
+    MAX_FRIENDS, MAX_BLOCKED, MAX_PENDING_INVITES,
+    MAX_INVITES_PER_SENDER, INVITE_TTL_MS, DM_CAP, DM_SLOW_MS,
+    DM_DEDUPE_MS, DM_MAX_AGE_MS, ROOM_CHAT_SLOW_MS,
+    REPORT_DEDUPE_MS, REPORT_WINDOW_MS, REPORT_DAILY_CAP,
+    MUTE_TIERS, DEFAULT_PRIVACY, LOBBY_CHAT_CAP,
+    LOBBY_CHAT_MAX_AGE_MS
   }
 };

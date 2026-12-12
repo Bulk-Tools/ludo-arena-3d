@@ -259,7 +259,11 @@ const ERROR_MESSAGE_KEYS = {
   invalid_rejoin_code: 'errRejoinCode', recovery_not_found: 'errRecoveryNotFound',
   recovery_unavailable: 'errRecoveryUnavailable', recovery_pending: 'errRecoveryPending',
   recovery_declined: 'errRecoveryDeclined', server_error: 'errServer',
-  need_four_players: 'needFourPlayers', need_two_players: 'needTwoPlayers'
+  need_four_players: 'needFourPlayers', need_two_players: 'needTwoPlayers',
+  chat_muted: 'errChatMuted', blocked_room: 'errBlockedRoom',
+  friend_list_full: 'errFriendListFull',
+  block_list_full: 'errBlockListFull', invite_limit: 'errInviteLimit',
+  invite_expired: 'inviteExpired', slow_mode: 'errSlowMode'
 };
 function friendlyError(session, fallback) {
   const code = session && session.lastErrorCode;
@@ -2023,10 +2027,32 @@ function renderVersion() {
     node.textContent = t('versionLabel', { version: window.LudoVersion });
   }
 }
+/* Shared 2v2 preference (play-test round 9): ONE state drives the
+   Quick Match, Create Room, vs-computer and pass-and-play team
+   checkboxes, so ticking it anywhere pre-ticks it everywhere. */
+let teamPreference = false;
+function syncTeamPreference(source) {
+  if (source) teamPreference = !!source.checked;
+  document.querySelectorAll('[data-team-pref]').forEach((box) => {
+    box.checked = teamPreference;
+  });
+  const hint = document.getElementById('vs-hint');
+  if (hint) {
+    hint.removeAttribute('data-i18n');
+    hint.textContent = t(teamPreference ? 'vsHintTeam' : 'vsHint');
+  }
+}
+function bindTeamPreference() {
+  document.querySelectorAll('[data-team-pref]').forEach((box) => {
+    box.addEventListener('change', () => syncTeamPreference(box));
+  });
+  syncTeamPreference(null);
+}
 function setLanguage(code) {
   if (!I18N) return;
   I18N.setLang(code);
   I18N.applyStatic(document);
+  syncTeamPreference(null); // vs-hint copy is team-aware
   renderVersion();
   const langSelect = document.getElementById('lang-select');
   if (langSelect) langSelect.value = I18N.lang();
@@ -2114,6 +2140,7 @@ function boot() {
     renderVersion();
   }
   wireCommunity();
+  bindTeamPreference();
   initBoard();
   UI.initMenu();
   // Smoothness budget: board throttles behind menus, full rate in game.

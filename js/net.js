@@ -140,7 +140,7 @@
     if (isObj(raw.dice)) {
       dice = {
         value: toInt(raw.dice.value, 0),
-        by: raw.dice.by != null ? String(raw.dice.by) : "",
+        by: Number.isInteger(raw.dice.by) ? raw.dice.by : null,
         seq: toInt(raw.dice.seq, 0),
         ts: toInt(raw.dice.ts, 0)
       };
@@ -824,8 +824,12 @@
       if (!db || !uid) return Promise.resolve();
       var ref = db.ref("presence/" + uid);
       ref.onDisconnect().remove();
-      var entry = { name: name, ts: now() };
-      if (profile && profile.playerId) entry.pid = profile.playerId;
+      // Minimised presence (v2.9.0): timestamp only, plus profile id
+      // ONLY when the owner shows online status (privacy toggle).
+      var entry = { ts: now() };
+      if (profile && profile.playerId && profile.showOnline !== false) {
+        entry.pid = profile.playerId;
+      }
       return ref.set(entry).catch(function () {
         // Heartbeat retries; presence is best-effort, never fatal.
       });
@@ -848,6 +852,14 @@
       });
     }
 
+    function spectateBody(id) {
+      var body = { roomId: id, name: name };
+      if (profile && profile.playerId && profile.profileToken) {
+        body.playerId = profile.playerId;
+        body.profileToken = profile.profileToken;
+      }
+      return body;
+    }
     var lastSpectatorRefresh = 0;
     function heartbeat() {
       if (presenceJoined) writePresence();
@@ -856,7 +868,7 @@
       if (roomId && role.spectator && role.seat === null &&
           now() - lastSpectatorRefresh >= 60000) {
         lastSpectatorRefresh = now();
-        intent("spectate-join", { roomId: roomId, name: name });
+        intent("spectate-join", spectateBody(roomId));
       }
     }
 
@@ -1233,7 +1245,7 @@
       presenceMap: function () { return clone(presenceMap); },
       spectateRoom: function (id) {
         return enterFromIntent("spectate-join",
-          { roomId: String(id), name: name }, false);
+          spectateBody(String(id)), false);
       },
       leaveRoom: leaveRoom,
 
@@ -1535,7 +1547,7 @@
             cur.dice || cur.winner !== null) {
           return undefined;
         }
-        cur.dice = { value: value, by: uid, seq: expectedSeq, ts: ts };
+        cur.dice = { value: value, by: seat, seq: expectedSeq, ts: ts };
         if (value === 6) cur.stats.sixes[seat] += 1;
         return cur;
       }).then(function (res) {
@@ -2337,7 +2349,7 @@
         var isSpectator = seat === null && !!room.spectators[uid];
         if (seat === null && !isSpectator) return Promise.resolve(false);
         var entry = {
-          uid: uid,
+          pid: seat !== null ? (room.seats[seat].pid || null) : null,
           name: seat !== null ? room.seats[seat].name : room.spectators[uid].name,
           seat: seat,
           role: seat === null ? "spectator" : "player",

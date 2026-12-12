@@ -354,8 +354,8 @@ const vsSetup = (over) => Object.assign({
     'offline choices live in Play menu (<=2 taps)');
   const codes = Object.keys(I18N.STRINGS);
   check(codes.length === 9 &&
-    codes.every((c) => Object.keys(I18N.STRINGS[c]).length === 465),
-    '465 i18n keys in all 9 languages');
+    codes.every((c) => Object.keys(I18N.STRINGS[c]).length === 486),
+    '486 i18n keys in all 9 languages');
   for (const key of ['offlinePlay', 'passPlay', 'resumeGame', 'timerOff',
     'connectionLostOffline', 'updateAvailable', 'pauseGame']) {
     check(codes.every((c) => typeof I18N.STRINGS[c][key] === 'string' &&

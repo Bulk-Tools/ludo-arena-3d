@@ -63,8 +63,13 @@ below is catalogued here.
 | 403 | `invalid_profile` | Invalid profile | Server text |
 | 403 | `join_to_chat` | Join the room to chat | Server text |
 | 403 | `muted` | The host muted you in this room | Server text |
-| 429 | `rate_limited` | Slow mode: wait a few seconds | Yes (`errRateLimited`) |
-| 404 | `invite_expired` | Invite expired | Server text |
+| 429 | `rate_limited` | Slow mode: wait a few seconds / Too many reports today | Yes (`errSlowMode` via `slow_mode` mapping where sent; generic `errRateLimited`) |
+| 404 | `invite_expired` | Invite expired (incl. blocked sender — generic) | Yes (`inviteExpired`) |
+| 403 | `chat_muted` | Chat is muted for a while (body carries `muteUntil`) | Yes (`errChatMuted`) |
+| 403 | `blocked_room` | This room is not available (block relationship — generic, direction never revealed) | Yes (`errBlockedRoom`) |
+| 409 | `friend_list_full` | Friend list is full (200) | Yes (`errFriendListFull`) |
+| 409 | `block_list_full` | Block list is full (200) | Yes (`errBlockListFull`) |
+| 429 | `invite_limit` | Too many invites (inbox 20 / per-sender 3) | Yes (`errInviteLimit`) |
 | 404 | `player_not_found` | Player not found / Profile not found / No player with that code | Server text |
 | 404 | `recovery_not_found` | Recovery request not found | Yes (`errRecoveryNotFound`) |
 | 403 | `recovery_unavailable` | Seat is not available for recovery | Yes (`errRecoveryUnavailable`). Generic: active seat, bot seat, wrong name/profile all look the same |

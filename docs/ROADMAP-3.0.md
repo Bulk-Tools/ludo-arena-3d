@@ -284,14 +284,24 @@ Acceptance: i18n completeness + accessibility checks in CI
 evidence/gaps; `npm run test:all` green. Real-device/SR proof after
 the one push — not claimed until then.
 
-## Milestone 7 — Community & social `[ ]`
+## Milestone 7 — Community & social `[x]` (v2.9.0, with M9, one batch)
 
-Friends/DMs/invites hardening, moderation tooling (report review flow),
-block/mute consistency across surfaces, lobby chat scaling and
-retention policy, profile privacy controls (friends/blocked visibility).
+Friends/DMs/invites hardening (caps 200/200, invite dedupe + 2-min
+expiry + inbox 20 + 3/sender, DM slow mode/dedupe/90-day retention,
+room-chat slow mode, per-IP buckets on community actions), moderation
+(report → server-only queue with reason categories + reporter
+feedback, distinct-reporter auto chat-mute tiers 3→1 h/5→24 h/8→7 d,
+runbook docs/MODERATION.md, appeal = automatic expiry, honest),
+block/mute consistency (lobby/room chat hidden, DM/invite/friend-add
+refused both ways, join/spectate/Quick Match refuse block
+relationships generically, profile view 404 for blockers), lobby
+chat capped 50 + 24 h retention + dedupe + simulated load test,
+profile privacy controls (friends/blocked/online toggles,
+server-enforced via set-privacy/profile-view/presence, i18n ×9).
 
-Acceptance: abuse-case tests (spam, block evasion, invite flooding)
-green; moderation runbook documented.
+Acceptance: abuse-case tests (spam, block evasion limits, invite/DM
+flooding, report tiers) green in tests/community-security.test.js;
+moderation runbook documented. Browser play-test after push.
 
 ## Milestone 8 — Progression & competition `[x]`
 
@@ -340,15 +350,26 @@ shell/Bluetooth/Wi-Fi Direct; not a web milestone).
 Acceptance: rating maths property-tested; no client-submittable score
 path; any new mode ships only with turn/winner correctness tests.
 
-## Milestone 9 — Security & privacy `[ ]`
+## Milestone 9 — Security & privacy `[x]` (v2.9.0, with M7, one batch)
 
-Threat-model refresh, public-data minimisation (uid exposure, friends/
-blocked maps), distributed rate limiting if an account becomes
-available, dependency/pinned-engine review, privacy/fair-play copy
-accuracy, secrets handling audit.
+Threat-model refresh (docs/THREAT-MODEL.md: assets, attackers,
+mitigations, honest residuals — anonymous accounts, per-instance
+rate buckets, public pseudonymous seat/host/spectator uid + lobby
+pid), public-data minimisation (friends/blocked/privacy/activity →
+server-only secrets/social with legacy migration; presence ts +
+optional pid, no name; room chat pid not uid; seat-keyed host mute;
+dice roller seat index; rules tests updated — presence validate
+ts-only, publish rules before/with deploy), dependency review
+(Three.js r160 self-hosted pinned, only external scripts Firebase
+10.12.2 pinned + SRI sha384, CSP audit + worker-src/manifest-src,
+validate-enforced), privacy/fair-play copy accurate ×9, secrets
+audit (validate scan extended: service-account/AWS/GitHub/Slack/JWT
+shapes; no secrets in repo; git history not scannable from local
+tree, noted honestly). Distributed rate limiting still deferred —
+no Redis account.
 
-Acceptance: security test suite expanded and green; data-exposure table
-in BASELINE updated; no secrets in repo (validate script enforced).
+Acceptance: security suite expanded (community-security) and green;
+BASELINE data-exposure updated; validate enforces no secrets.
 
 ## Milestone 10 — Release hardening (v3.0) `[ ]`
 
