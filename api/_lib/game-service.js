@@ -19,15 +19,16 @@
 const crypto = require('crypto');
 const rules = require('../../js/ludo-rules.js');
 const bot = require('../../js/bot.js');
+// Milestone 2: shared pure core — single source of truth with the client.
+const gameConfig = require('../../js/core/game-config.js');
+const validation = require('../../js/core/validation.js');
 
-const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O/1/I
-const ROOM_ID_RE = /^[A-Z2-9]{6}$/;
-const UID_RE = /^[A-Za-z0-9_-]{1,128}$/;
-// Display names: no control characters and no HTML-significant characters
-// (defense in depth; the UI also renders with textContent).
-const BAD_NAME_CHARS_RE = /[\u0000-\u001f\u007f<>&"']/;
-const MAX_NAME_LEN = 24;
-const MAX_ROOM_NAME_LEN = 40;
+const {
+  ROOM_CODE_ALPHABET, ROOM_ID_RE, UID_RE, PLAYER_ID_RE,
+  IDEMPOTENCY_KEY_RE, BAD_NAME_CHARS_RE,
+  MAX_NAME_LEN, MAX_ROOM_NAME_LEN, MAX_CHAT_LEN, MAX_LOBBY_CHAT_LEN
+} = validation;
+const { EMOTES, AVATARS, REPORT_REASONS } = gameConfig;
 const LOG_CAP = 30;
 const PASS_DELAY_MS = 800; // let clients see the roll before a pass lands
 const PRESENCE_FRESH_MS = 90000;
@@ -37,68 +38,18 @@ const FINISHED_CLEANUP_MS = 30 * 60 * 1000;
 const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
 const CHAT_CAP = 30;
 const LOBBY_CHAT_CAP = 50;
-const MAX_CHAT_LEN = 120;
-const MAX_LOBBY_CHAT_LEN = 200;
-const EMOTES = ['wave', 'laugh', 'wow', 'cry', 'fire', 'clap', 'think', 'gg'];
-const AVATARS = ['star', 'moon', 'sun', 'bolt', 'gem', 'crown', 'leaf', 'wave'];
-const REPORT_REASONS = ['abuse', 'cheating', 'spam', 'other'];
-const PLAYER_ID_RE = /^[A-HJ-NP-Z2-9]{8}$/;
 // Milestone 1 (v2.1.0): idempotency + persistent reclaim throttling.
-const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9_-]{8,64}$/;
 const IDEMPOTENCY_TTL_MS = 10 * 60 * 1000;
 const IDEMPOTENCY_MAX_RECORDS = 32; // per room, oldest pruned first
 const RECLAIM_WINDOW_MS = 10 * 60 * 1000;
 const RECLAIM_PER_UID_LIMIT = 5; // failures per uid+room per window
 const RECLAIM_GLOBAL_SOFT_LIMIT = 20; // wrong codes throttled (429) beyond this
 const RECLAIM_GLOBAL_HARD_LIMIT = 100; // extreme flood: even correct code waits
-// Basic profanity filter (server-side, word-boundary, case-insensitive).
-const PROFANITY_RE = /\b(fuck|shit|bitch|bastard|asshole|dick|pussy|whore|slut|nigger|faggot|chutiya|madarchod|behenchod|bhosdi|gandu|harami)\b/gi;
-function filterProfanity(text) {
-  return text.replace(PROFANITY_RE, '***');
-}
-
-const DEFAULT_OPTIONS = {
-  piecesPerPlayer: 4,
-  turnSeconds: 30,
-  captureBonus: true,
-  sixBonus: true,
-  exactFinish: true,
-  botDifficulty: 'normal',
-  private: false
-};
-/** Validate host-supplied room options. Returns options or null if invalid. */
-function cleanOptions(value) {
-  if (value === undefined || value === null) return Object.assign({}, DEFAULT_OPTIONS);
-  if (!isObj(value)) return null;
-  const out = Object.assign({}, DEFAULT_OPTIONS);
-  for (const key of Object.keys(value)) {
-    if (!(key in DEFAULT_OPTIONS)) return null; // unknown key: reject
-  }
-  if (value.piecesPerPlayer !== undefined) {
-    if (![2, 3, 4].includes(value.piecesPerPlayer)) return null;
-    out.piecesPerPlayer = value.piecesPerPlayer;
-  }
-  if (value.turnSeconds !== undefined) {
-    if (![15, 30, 60].includes(value.turnSeconds)) return null;
-    out.turnSeconds = value.turnSeconds;
-  }
-  for (const key of ['captureBonus', 'sixBonus', 'exactFinish', 'private']) {
-    if (value[key] !== undefined) {
-      if (typeof value[key] !== 'boolean') return null;
-      out[key] = value[key];
-    }
-  }
-  if (value.botDifficulty !== undefined) {
-    if (!['easy', 'normal', 'hard'].includes(value.botDifficulty)) return null;
-    out.botDifficulty = value.botDifficulty;
-  }
-  return out;
-}
-/** Lenient options for rooms stored before options existed. */
-function normalizeOptions(raw) {
-  const cleaned = cleanOptions(isObj(raw) ? raw : undefined);
-  return cleaned || Object.assign({}, DEFAULT_OPTIONS);
-}
+const filterProfanity = validation.filterProfanity;
+const DEFAULT_OPTIONS = gameConfig.DEFAULT_OPTIONS;
+const cleanOptions = gameConfig.cleanOptions;
+// Stored-room reads keep strict-or-defaults semantics (see game-config.js).
+const normalizeOptions = gameConfig.normalizeStoredOptions;
 
 // ------------------------------------------------------------- secrets/hash
 function sha256Hex(text) {
@@ -191,52 +142,11 @@ function fail(status, error, code) {
 }
 
 // --------------------------------------------------------------- validation
-
-function isObj(v) {
-  return v !== null && typeof v === 'object' && !Array.isArray(v);
-}
-function payloadOf(input) {
-  return isObj(input) ? input : {};
-}
-function validUid(uid) {
-  return typeof uid === 'string' && UID_RE.test(uid);
-}
-function cleanName(value) {
-  if (typeof value !== 'string') return null;
-  const name = value.trim();
-  if (name.length < 1 || name.length > MAX_NAME_LEN) return null;
-  if (BAD_NAME_CHARS_RE.test(name)) return null;
-  return name;
-}
-function cleanRoomName(value) {
-  if (value === undefined || value === null) return null; // caller defaults
-  if (typeof value !== 'string') return undefined; // invalid
-  const name = value.trim();
-  if (name.length === 0) return null;
-  if (name.length > MAX_ROOM_NAME_LEN) return undefined;
-  if (BAD_NAME_CHARS_RE.test(name)) return undefined;
-  return name;
-}
-function validRoomId(value) {
-  return typeof value === 'string' && ROOM_ID_RE.test(value);
-}
-function validSeat(value) {
-  return Number.isInteger(value) && value >= 0 && value <= 3;
-}
-function validPiece(value) {
-  return Number.isInteger(value) && value >= 0 && value <= 3;
-}
-/**
- * Idempotency key from the client: undefined/null -> null (not supplied,
- * legacy behaviour), a bounded token string -> the key, anything else ->
- * false (invalid). Keys are random client strings; only their hash is
- * ever stored, so the public room payload leaks nothing reusable.
- */
-function cleanIdempotencyKey(value) {
-  if (value === undefined || value === null) return null;
-  if (typeof value !== 'string' || !IDEMPOTENCY_KEY_RE.test(value)) return false;
-  return value;
-}
+// Shared validators (js/core/validation.js) — same code the client uses.
+const {
+  isObj, payloadOf, validUid, cleanName, cleanRoomName,
+  validRoomId, validSeat, validPiece, cleanIdempotencyKey
+} = validation;
 function idempotencyRecordId(uid, action, key) {
   return sha256Hex(uid + '|' + action + '|' + key);
 }
@@ -305,23 +215,7 @@ function storeIdempotent(room, uid, action, key, fingerprint, resultBody, t) {
 // Firebase drops nulls and may return arrays as numeric-key objects, so
 // every read is normalized to the canonical shape before any logic runs.
 
-function clone(v) {
-  return v === undefined ? null : JSON.parse(JSON.stringify(v));
-}
-function toInt(v, dflt) {
-  const n = typeof v === 'number' ? v : parseInt(v, 10);
-  return Number.isFinite(n) ? Math.floor(n) : dflt;
-}
-function toArray(v) {
-  if (Array.isArray(v)) return v.slice();
-  if (isObj(v)) {
-    return Object.keys(v)
-      .filter((k) => /^\d+$/.test(k))
-      .sort((a, b) => Number(a) - Number(b))
-      .map((k) => v[k]);
-  }
-  return [];
-}
+const { clone, toInt, toArray } = validation;
 function normalizePieces(raw, count) {
   const perPlayer = [2, 3, 4].includes(count) ? count : 4;
   const rows = toArray(raw);
@@ -438,12 +332,22 @@ function normalizeRoom(raw) {
     .filter(isObj)
     .slice(-CHAT_CAP)
     .map((m) => {
+      const seat = Number.isInteger(m.seat) && m.seat >= 0 && m.seat <= 3
+        ? m.seat : null;
       const entry = {
         uid: typeof m.uid === 'string' ? m.uid.slice(0, 128) : '',
         name: typeof m.name === 'string' ? m.name.slice(0, MAX_NAME_LEN) : '',
-        seat: Number.isInteger(m.seat) && m.seat >= 0 && m.seat <= 3 ? m.seat : null,
+        seat,
+        // Server-derived role tag (Saud 12 Dec 14:33): preserved across
+        // transactions, but re-validated so a stored value can never
+        // claim 'player' without a seat, or vice versa.
+        role: seat === null ? 'spectator' : 'player',
+        host: m.host === true && seat !== null,
         ts: toInt(m.ts, 0)
       };
+      if (typeof m.id === 'string' && /^[0-9a-f]{16}$/.test(m.id)) {
+        entry.id = m.id;
+      }
       if (typeof m.text === 'string') entry.text = m.text.slice(0, MAX_CHAT_LEN);
       if (typeof m.emote === 'string' && EMOTES.includes(m.emote)) entry.emote = m.emote;
       return entry;
@@ -551,6 +455,9 @@ function initialState(turn, options) {
   };
 }
 function pushLog(room, line) {
+  // A timeout resolved by two drivers must not double-log (play-test J).
+  if (line.includes('ran out of time') &&
+      room.log[room.log.length - 1] === line) return;
   room.log = room.log.concat([line]).slice(-LOG_CAP);
 }
 function findSeat(room, uid) {
@@ -1673,14 +1580,22 @@ function createService(opts) {
         return { error: fail(403, 'The host muted you in this room') };
       }
       const entry = {
+        id: sha256Hex(uid + '|' + t + '|' + (text || body.emote)).slice(0, 16),
         uid,
         name: seat !== -1 ? room.seats[seat].name : room.spectators[uid].name,
         seat: seat === -1 ? null : seat,
+        // Role tag derived server-side from actual seat/spectator
+        // state; any client-supplied role in the payload is ignored.
+        role: seat === -1 ? 'spectator' : 'player',
+        host: room.host === uid,
         ts: t
       };
       if (text) entry.text = text;
       else entry.emote = body.emote;
-      room.chat = (room.chat || []).concat([entry]).slice(-CHAT_CAP);
+      const existing = room.chat || [];
+      if (!existing.some((m) => m && m.id === entry.id)) {
+        room.chat = existing.concat([entry]).slice(-CHAT_CAP);
+      }
       return { result: ok({ roomId: body.roomId }), room };
     });
   }
@@ -2094,11 +2009,18 @@ function createService(opts) {
     if (t - last < 3000) return fail(429, 'Slow mode: wait a few seconds');
     lobbyChatLast.set(me.playerId, t);
     const entry = {
+      id: sha256Hex(me.playerId + '|' + t + '|' + text).slice(0, 16),
       pid: me.playerId, name: me.name, flag: me.flag, level: me.level,
       text: filterProfanity(text), ts: t
     };
     await db.transact('lobbyChat', (raw) => {
       const messages = isObj(raw) ? toArray(raw.messages) : [];
+      // Retried intent / second serverless instance: same sender+text
+      // inside the slow-mode window is one message, never two.
+      const dupe = messages.some((m) => m && (m.id === entry.id ||
+        (m.pid === entry.pid && m.text === entry.text &&
+         Math.abs(toInt(m.ts, 0) - t) < 3000)));
+      if (dupe) return { messages };
       return { messages: messages.concat([entry]).slice(-LOBBY_CHAT_CAP) };
     });
     return ok({});

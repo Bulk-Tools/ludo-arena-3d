@@ -1,0 +1,245 @@
+# Ludo Arena 3D — Contracts (v2.2.0, Milestone 2)
+
+The typed contracts between client, server and future offline modes.
+If code and this document disagree, the code + tests win and this
+document must be fixed in the same change.
+
+## 1. Transport envelope (every `/api/<action>`)
+
+- `POST` only; any other method → `405 method_not_allowed`.
+- Header `Authorization: Bearer <Firebase ID token>` (anonymous auth).
+  Missing/invalid → `401 unauthorized`. The uid always comes from the
+  verified token, never from the body.
+- Body: one JSON object, ≤ 8192 chars. Non-object/invalid JSON →
+  `400 invalid_json`; oversized → `413 payload_too_large`; unknown
+  action → `404 unknown_action` (before any work).
+- Success: HTTP 200, `{ ok: true, ... }` (fields per action below).
+- Failure: `{ ok: false, error: "<human text>", code: "<stable>" }`.
+  Clients branch on `code`/status, never on `error` text.
+- `Cache-Control: no-store` on every response. The service worker
+  never caches `/api`.
+
+### Error codes
+
+| HTTP | code | meaning |
+| --- | --- | --- |
+| 400 | `invalid_request` | malformed/invalid field, illegal move |
+| 401 | `unauthorized` | ID token missing/invalid |
+| 403 | `forbidden` | not host / not seated / not a member / muted / bad profile or rejoin secret |
+| 404 | `not_found` | room/profile/invite does not exist (or expired) |
+| 409 | `conflict` | state conflict: seat taken, not your turn phase, dice already rolled, stale `moveSeq`, game finished |
+| 409 | `idempotency_conflict` | same idempotency key, different request fingerprint |
+| 413 | `payload_too_large` | body > 8192 chars |
+| 429 | `rate_limited` | rate bucket or reclaim throttle (see §4) |
+| 500 | `server_error` | unexpected; safe to retry with same idempotency key |
+
+## 2. Shared types
+
+```ts
+type Seat = 0 | 1 | 2 | 3;            // Red, Green, Yellow, Blue
+type RoomId = string;                 // 6 chars, unambiguous alphabet
+type PlayerId = string;               // 8 chars, profile/friend code
+type Options = {
+  piecesPerPlayer: 2 | 3 | 4;         // default 4
+  turnSeconds: 15 | 30 | 60;          // default 30
+  captureBonus: boolean;              // default true
+  sixBonus: boolean;                  // default true
+  exactFinish: boolean;               // default true (false = bounce-back)
+  botDifficulty: 'easy'|'normal'|'hard'; // default 'normal'
+  private: boolean;                   // default false (hidden from lobby/quick)
+};
+type RoleBody = { roomId: RoomId; seat: Seat|null;
+                  spectator: boolean; host: boolean };
+```
+
+Options are validated strictly by `js/core/game-config.js`
+`cleanOptions` (unknown keys or out-of-range values → `400`); they are
+immutable once the room is created. Presets: `standard`, `quick`
+(2 pieces/15s), `relaxed` (60s, bounce-back), `hardcore` (no bonuses,
+hard bots).
+
+Profile-bearing intents carry `{ playerId, profileToken }`; the token
+is verified against its salted hash server-side. Client-supplied
+stats/rating/XP are always ignored — only the server writes them.
+
+## 3. Actions (28)
+
+Rate = per-uid requests / 10 s sliding window; IP = extra per-IP
+bucket (hashed first `x-forwarded-for` hop) where listed.
+`idem` = accepts `idempotencyKey` (see §4).
+
+| Action | Rate | IP | Request fields | Success body (besides `ok:true`) |
+| --- | --- | --- | --- | --- |
+| `create-room` | 6 | 18 | `name`, `roomName?`, `options?`, `playerId?`, `profileToken?` | `RoleBody + { name, rejoinToken?, rejoinCode? }` |
+| `join-room` | 40 | – | `roomId`, `name`, `playerId?`, `profileToken?` | `RoleBody + { rejoinToken?, rejoinCode? }` (spectator role when full/playing) |
+| `leave-room` | 40 | – | `roomId` | `{ roomId, left, deleted }` |
+| `quick-match` | 10 | 30 | `name`, `playerId?`, `profileToken?` | `RoleBody (+ name/rejoin when a room was created)`; never joins private rooms |
+| `set-ready` | 40 | – | `roomId`, `ready:boolean` | `{ roomId, seat, ready }` |
+| `add-bot` | 40 | – | `roomId`, `seat` (host only, waiting) | `{ roomId, seat }` |
+| `remove-bot` | 40 | – | `roomId`, `seat` (host only, waiting) | `{ roomId, seat }` |
+| `start-game` | 40 | – | `roomId`, `idempotencyKey?` (host only) | `{ roomId, status:'playing' }` |
+| `roll` | 40 | – | `roomId`, `seat?` (bot-driving only), `idempotencyKey?` | `{ roomId, seat, value:1..6, moveSeq }` |
+| `move` | 40 | – | `roomId`, `piece:0..3`, `moveSeq`, `seat?`, `idempotencyKey?` | `{ roomId, seat, piece, from, to, captured:[{seat,piece}], moveSeq, turn, winner:Seat\|null }` |
+| `tick` | 120 | – | `roomId` | `{ roomId, acted, deleted }` — drives pass/forfeit/takeover/cleanup; safe for anyone to call |
+| `rematch` | 40 | – | `roomId`, `idempotencyKey?` (finished games) | `{ roomId, status:'playing' }` |
+| `spectate-join` | 40 | – | `roomId`, `name` | `RoleBody` |
+| `spectate-leave` | 40 | – | `roomId` | `{ roomId, left }` |
+| `chat` | 20 | 60 | `roomId`, exactly one of `text` (1–120 chars) / `emote` (preset) | `{ roomId }` |
+| `host-mute` | 20 | – | `roomId`, `seat`, `muted:boolean` (host only) | `{ roomId, seat, muted }` |
+| `reclaim-seat` | 10 | 30 | `roomId`, `token?` or `code?` (8 chars), `idempotencyKey?` | `RoleBody + { rejoinToken, rejoinCode }` (rotated) |
+| `claim-profile` | 10 | – | `name`, `avatar?`, `flag?` (ISO 2-letter), `playerId?`+`profileToken?` to update | `{ playerId, profileToken? (create only), profile }` |
+| `friend-add` | 20 | – | `playerId`, `profileToken`, `friendCode` | `{ friend:{playerId,name,flag,level} }` |
+| `friend-remove` | 20 | – | `playerId`, `profileToken`, `friendId` | `{}` |
+| `block-player` | 20 | – | `playerId`, `profileToken`, `targetId`, `block?` (default true) | `{ blocked }` |
+| `invite-friend` | 20 | – | `playerId`, `profileToken`, `roomId`, `friendId` (must be friend, sender seated) | `{ inviteId }` |
+| `list-invites` | 40 | – | `playerId`, `profileToken` | `{ invites:[{inviteId,fromPid,fromName,roomId,ts}] }` |
+| `invite-respond` | 20 | – | `playerId`, `profileToken`, `inviteId`, `accept` | `{ roomId: RoomId\|null }` |
+| `lobby-chat` | 20 | 60 | `playerId`, `profileToken`, `text` (1–200) | `{}`; 3 s slow mode per profile |
+| `send-dm` | 30 | – | `playerId`, `profileToken`, `friendId`, `text` (1–200); friends only, block-aware | `{}` |
+| `get-dms` | 60 | – | `playerId`, `profileToken`, `friendId` | `{ messages:[{fromPid,name,text,ts}] }` (last 50) |
+| `report-player` | 10 | – | `playerId`, `profileToken`, `reason: abuse\|cheating\|spam\|other`, `targetId?`, `roomId?` | `{ reported:true }` |
+
+Notes:
+
+- `seat` on `roll`/`move` exists only so the host (or, when the host
+  is stale, another seated human) can drive a bot seat. It can never
+  act for another human seat; the server authorises it per request.
+- `moveSeq` is an optimistic-concurrency guard: it must equal the
+  room's current `state.moveSeq`, else `409` (stale state).
+- Rejoin `rejoinToken`/`rejoinCode` are returned once per
+  create/join/reclaim and stored only as salted hashes in the
+  server-only `secrets/` node; they never appear in the room payload.
+- Chat role tags are server-derived: any `role`/`seat`/`host` fields
+  in a `chat` payload are ignored (tested).
+
+## 4. Idempotency + throttling semantics
+
+- `roll`, `move`, `start-game`, `rematch`, `reclaim-seat` accept
+  `idempotencyKey` (client-generated per attempt, reused on retry).
+  The server stores a bounded record per room (≤32, 10-min TTL):
+  `sha256(uid|action|key)` → request fingerprint + original result.
+  A duplicate returns the original body plus `idempotentReplay:true`
+  without re-applying; same key with a different fingerprint → `409
+  idempotency_conflict`. Malformed key → `400`.
+- Rate buckets are in-memory sliding windows (per serverless
+  instance); distributed limiting is deferred (no account — Roadmap
+  Milestone 9). Reclaim throttling is persistent in
+  `secrets/reclaimAttempts` (hashed uids, 10-min window): 5
+  failures/uid+room blocks that uid; room-global soft limit turns
+  wrong codes into `429` while the correct code still works;
+  extreme-flood hard limit. Design: an attacker cannot spend the
+  owner's allowance (owner returns on a new uid).
+
+## 5. State schema (Firebase RTDB)
+
+```
+presence/{uid}     { name, ts, pid? }        public read, own-uid write (validated)
+rooms/{roomId}     Room (below)              public read, server-uid write only
+players/{playerId} Profile (below)           public read, server-uid write only
+lobbyChat          { messages: [LobbyMsg] }  public read, server-uid write only
+secrets/…          rejoin/profile hashes, reclaim attempts   server-only read+write
+invites/{pid}/…    pending invites           server-only read+write
+dms/{pidA_pidB}    { messages: [DmMsg] }     server-only read+write
+reports/{id}       { fromPid, targetId, reason, roomId?, ts } server-only
+```
+
+```ts
+type Room = {
+  name: string; host: uid|null; options: Options;
+  status: 'waiting'|'playing'|'finished';
+  createdAt: number; startedAt: number|null;
+  seats: { 0..3: SeatState|null };           // stored as numeric-key object
+  spectators: { [uid]: { name, ts } };
+  state: GameState|null;
+  chat: ChatMsg[];                            // last 30
+  log: string[];                              // last 30, no consecutive dupes
+  muted: { [uid]: true };
+  resultRecorded: boolean;
+  resultSummary: { [seat]: { xpGain, ratingDelta, achievements[] } }|null;
+  idem: { [sha256]: { fingerprint, result, expiresAt } };
+};
+type SeatState = { uid, name, bot:boolean, ready:boolean,
+                   pid?, flag?, level?, rating? };
+type GameState = {
+  turn: Seat;
+  dice: { value:1..6, by:uid, seq, ts }|null; // null = awaiting roll
+  pieces: number[4][piecesPerPlayer];         // encoding below
+  stats: { captures:number[4], sixes:number[4], forfeits:number[4] };
+  moveSeq: number;                            // increments per applied move
+  winner: Seat|null;                          // absent in RTDB until set
+  lastMove: { seat, piece, from, to, captured:[{seat,piece}], ts,
+              forfeit?, pass?, auto? }|null;
+  sixStreak: number;
+};
+type ChatMsg = {
+  id: string;            // 16-hex stable id (dedupe key)
+  uid, name: string;
+  seat: Seat|null;
+  role: 'player'|'spectator';   // server-derived at send time
+  host: boolean;                // server-derived at send time
+  text?: string; emote?: string;  // exactly one
+  ts: number;
+};
+type LobbyMsg = { id, pid, name, flag, level, text, ts };  // last 50
+type Profile = {
+  name, avatar, flag, xp, level, rating,          // rating 100..4000, start 1000
+  stats: { played, won, captures, sixes },
+  weekly: { week, wins }, streak, lastPlayedDay,
+  achievements: string[], friends: {[pid]:true},
+  blocked: {[pid]:true}, createdAt, lastSeen
+};
+```
+
+RTDB quirks every reader must handle (normalisation lives in
+`api/_lib/game-service.js` + `js/net.js`): null fields are dropped
+(`winner` is `undefined` until someone wins); numeric-keyed nodes may
+return as arrays; chat `role` is re-validated on read (`player` only
+with a seat) so stored data can never fake a tag.
+
+### Piece encoding + board geometry
+
+- `-1` base · `0..50` main track relative to own start ·
+  `51..55` home column · `56` finished.
+- Start offsets: Red 0, Green 13, Yellow 26, Blue 39.
+  Absolute square = `(offset[seat] + pos) % 52` (track positions only).
+- Safe absolute squares: `0, 8, 13, 21, 26, 34, 39, 47`
+  (starts + stars): no capture there. Blockades (2+ same colour)
+  cannot be captured or passed.
+- Single source of truth: `js/ludo-rules.js` (shared client+server).
+
+## 6. Transport interface (client)
+
+`js/transport/transport.js` defines the session contract the UI talks
+to; `js/main.js` never touches Firebase or `/api` directly.
+
+- Required methods (`SESSION_METHODS`): `setName`, `joinPresence`,
+  `leavePresence`, `onOnline`, `onlineCount`, `listRooms`,
+  `createRoom`, `quickMatch`, `joinRoom`, `spectateRoom`, `leaveRoom`,
+  `onRoom`, `room`, `role`, `setReady`, `addBot`, `removeBot`,
+  `startGame`, `rematch`, `roll`, `move`, `destroy`.
+- Optional (`OPTIONAL_METHODS`, feature-detected): `intent`,
+  `onConnection`, `reclaimSeat`, `chat`, `hostMute`.
+- Intents are async and resolve result objects (`{ok:true,...}` or
+  `{ok:false,error,code}`); they do not throw for game-level refusals.
+- State arrives via `onRoom(snapshot)` / `onOnline(count)` callbacks
+  with normalised snapshots in the §5 shapes. Rendering from a
+  snapshot must be idempotent (chat deduped by `id`).
+- Implementations: `online-transport.js` (server-authoritative,
+  wraps `js/net.js`), `local-transport.js` (vs-computer on-device).
+  Pass-and-play (Milestone 5) implements the same contract.
+- `assertTransport(session)` is the fail-closed structural check
+  (never throws; returns `{ok:false, missing:[...]}`).
+
+## 7. Shared pure modules (single source of truth)
+
+| Module | Used by | Contents |
+| --- | --- | --- |
+| `js/ludo-rules.js` | client, server, bot, tests | legal moves, captures, safe squares, bonuses, winner |
+| `js/bot.js` | client, server | bot move choice (easy/normal/hard) |
+| `js/core/game-config.js` | client, server | options defaults/validation/presets, emotes, avatars, report reasons |
+| `js/core/validation.js` | client, server | payload validators, name/chat cleaning, profanity filter |
+| `js/core/dice-orientation.js` | client, tests | die face values + settle quaternion mapping |
+| `js/services/error-manager.js` | client | central error log/toast/resync triggers |
+
+No rule logic may be reimplemented outside `js/ludo-rules.js`
+(capture/safe-square/bonus checks in UI or service code are defects).

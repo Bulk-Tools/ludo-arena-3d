@@ -32,10 +32,10 @@
   var profileCreds = null; // {playerId, profileToken}
   var lbMode = 'wins';
   var chatSeenCount = 0;
-  // Chat starts closed on phones / short landscape so it never covers
-  // the board, dice or Leave button; the badge still shows new messages.
-  var chatOpen = typeof window === 'undefined' ||
-    (window.innerWidth > 900 && window.innerHeight > 500);
+  // Chat starts collapsed at every size so it can never cover the
+  // dice/Roll/Leave at game start (play-test major A); the badge
+  // still shows new messages and one tap expands it.
+  var chatOpen = false;
   var dmTimer = null;
   var inviteTimer = null;
   var started = false;
@@ -105,33 +105,33 @@
 
   function showHowTo() {
     openModal(t('howToPlay'), function (body) {
-      para(body, 'Roll a 6 to bring a piece out of your base. Race all your pieces around the board and into the centre.');
-      para(body, 'Land on an opponent to capture them back to base. Star squares and starting squares are safe — nobody can be captured there.');
-      para(body, 'Two or more of your pieces on one square form a blockade: opponents cannot pass or land there.');
-      para(body, 'Rolling a 6, capturing, or reaching home earns another roll. Three 6s in a row forfeits the turn.');
-      para(body, 'You need the exact roll to finish (unless the room uses bounce-back). First to bring every piece home wins.');
-      heading(body, 'Keyboard');
-      para(body, 'R = roll · 1–4 = choose piece · Enter = confirm / roll. Touch and mouse work too — tap a glowing piece.');
-      heading(body, 'Room options');
-      para(body, 'The host can set pieces per player (2/3/4), turn time, bonus rules, bot level and private rooms when creating a room.');
+      para(body, t('howto1'));
+      para(body, t('howto2'));
+      para(body, t('howto3'));
+      para(body, t('howto4'));
+      para(body, t('howto5'));
+      heading(body, t('keyboard'));
+      para(body, t('howtoKeys'));
+      heading(body, t('options'));
+      para(body, t('howtoOptions'));
     });
   }
   function showPrivacy() {
     openModal(t('privacy'), function (body) {
-      para(body, 'No sign-in. You play with a display name only.');
-      para(body, 'Stored: your display name, online presence, room state while a game runs, chat messages in rooms and the lobby, and your profile stats (games, wins, rating) if you use a profile.');
-      para(body, 'Your profile code and rejoin codes are stored only as salted hashes on the server — never in public room data.');
-      para(body, 'No tracking, no ads, no selling data. Rooms and their chat are deleted when the game ends and everyone leaves. Local settings and stats stay on your device.');
-      para(body, 'Reports you send are private and used only for moderation.');
+      para(body, t('privacy1'));
+      para(body, t('privacy2'));
+      para(body, t('privacy3'));
+      para(body, t('privacy4'));
+      para(body, t('privacy5'));
     });
   }
   function showFairPlay() {
     openModal(t('fairPlay'), function (body) {
-      para(body, 'Dice are rolled on the server with a cryptographic random generator. Moves, captures and the winner are decided only by the server — a modified client cannot change scores or pieces.');
-      para(body, 'Ratings and leaderboard wins are recorded by the server from finished games only. Nobody can submit a score.');
-      para(body, 'Rules: 6 to leave base · capture sends pieces home · safe squares protect you · blockades cannot be passed · three 6s forfeit the turn · exact roll to finish (room option).');
-      para(body, 'Rejoin: your private rejoin link/code can reclaim your seat on any phone. Anyone with the link can take the seat, so keep it private. Codes rotate after every use.');
-      para(body, 'Chat is filtered and rate-limited. Block and report tools are in the friends list and chat. Hosts can mute players in their room.');
+      para(body, t('fair1'));
+      para(body, t('fair2'));
+      para(body, t('fair3'));
+      para(body, t('fair4'));
+      para(body, t('fair5'));
     });
   }
   function showSettings() {
@@ -165,7 +165,7 @@
       row('volume', vol);
 
       var quality = el('select', 'text-input');
-      [['auto', 'Auto'], ['high', 'High'], ['low', 'Low']].forEach(function (pair) {
+      [['auto', t('qualityAuto')], ['high', t('qualityHigh')], ['low', t('qualityLow')]].forEach(function (pair) {
         var opt = el('option', null, pair[1]);
         opt.value = pair[0];
         if (settings.quality === pair[0]) opt.selected = true;
@@ -193,7 +193,7 @@
       if (profileCreds) {
         heading(body, t('profile'));
         para(body, t('yourCode') + ': ' + profileCreds.playerId);
-        var showCode = el('button', 'btn btn-ghost btn-small', 'Show profile code (move to new phone)');
+        var showCode = el('button', 'btn btn-ghost btn-small', t('showProfileCode'));
         showCode.type = 'button';
         var codeLine = el('p', 'profile-code-line');
         codeLine.hidden = true;
@@ -206,12 +206,12 @@
         body.appendChild(codeLine);
         var restoreRow = el('div', 'field-row');
         var restoreInput = el('input', 'text-input');
-        restoreInput.placeholder = 'Paste profile code';
-        var restoreBtn = el('button', 'btn btn-ghost', 'Restore');
+        restoreInput.placeholder = t('pasteProfileCode');
+        var restoreBtn = el('button', 'btn btn-ghost', t('restore'));
         restoreBtn.type = 'button';
         restoreBtn.addEventListener('click', function () {
           var parts = restoreInput.value.trim().split(':');
-          if (parts.length !== 2) { toast('Invalid profile code', 'error'); return; }
+          if (parts.length !== 2) { toast(t('invalidProfileCode'), 'error'); return; }
           restoreProfile(parts[0], parts[1]);
         });
         restoreRow.appendChild(restoreInput);
@@ -278,10 +278,10 @@
       saveCreds();
       renderProfile();
       renderFriends();
-      toast('Profile restored', 'success');
+      toast(t('profileRestored'), 'success');
       closeModal();
     } else {
-      toast('That profile code is not valid', 'error');
+      toast(t('profileCodeInvalid'), 'error');
     }
   }
   async function updateProfileFields(fields) {
@@ -303,7 +303,7 @@
     if (!card) return;
     card.textContent = '';
     if (!profile) {
-      card.appendChild(el('p', 'muted', 'Connecting profile…'));
+      card.appendChild(el('p', 'muted', t('connectingProfile')));
       return;
     }
     var head = el('div', 'profile-head');
@@ -353,18 +353,18 @@
       if (profile.avatar === key) opt.selected = true;
       avatarSel.appendChild(opt);
     });
-    avatarSel.setAttribute('aria-label', 'Avatar');
+    avatarSel.setAttribute('aria-label', t('avatar'));
     avatarSel.addEventListener('change', function () {
       updateProfileFields({ avatar: avatarSel.value });
     });
     var flagSel = el('select', 'text-input');
     FLAGS.forEach(function (code) {
-      var opt = el('option', null, code ? flagEmoji(code) + ' ' + code : 'No flag');
+      var opt = el('option', null, code ? flagEmoji(code) + ' ' + code : t('noFlag'));
       opt.value = code;
       if ((profile.flag || '') === code) opt.selected = true;
       flagSel.appendChild(opt);
     });
-    flagSel.setAttribute('aria-label', 'Country flag');
+    flagSel.setAttribute('aria-label', t('countryFlag'));
     flagSel.addEventListener('change', function () {
       updateProfileFields({ flag: flagSel.value });
     });
@@ -388,7 +388,7 @@
     if (!list) return;
     list.textContent = '';
     if (!profile || !profile.friends || !Object.keys(profile.friends).length) {
-      list.appendChild(el('p', 'muted', 'No friends yet — share your friend code.'));
+      list.appendChild(el('p', 'muted', t('noFriendsYet')));
       return;
     }
     var s = session();
@@ -419,10 +419,10 @@
         (friend ? (flagEmoji(friend.flag) ? flagEmoji(friend.flag) + ' ' : '') + friend.name : pid) +
         ' · ' + status +
         (friend ? ' · Lv ' + friend.level : '')));
-      row.appendChild(smallBtn('💬', 'Message', function () { openDm(pid, friend); }));
-      row.appendChild(smallBtn(t('invite'), 'Invite to room', function () { inviteFriend(pid); }));
+      row.appendChild(smallBtn('💬', t('message'), function () { openDm(pid, friend); }));
+      row.appendChild(smallBtn(t('invite'), t('inviteToRoom'), function () { inviteFriend(pid); }));
       row.appendChild(smallBtn('🚫', t('block'), function () { blockFriend(pid, true); }));
-      row.appendChild(smallBtn('✕', 'Remove friend', function () { removeFriend(pid); }));
+      row.appendChild(smallBtn('✕', t('removeFriend'), function () { removeFriend(pid); }));
       list.appendChild(row);
     }
   }
@@ -463,10 +463,10 @@
     var res = await s.intent('friend-add', credsBody({ friendCode: code }));
     if (res) {
       input.value = '';
-      toast('Friend added', 'success');
+      toast(t('friendAdded'), 'success');
       refreshProfile();
     } else {
-      toast(s.lastError || 'Could not add friend', 'error');
+      toast(s.lastError || t('couldNotAddFriend'), 'error');
     }
   }
   async function removeFriend(pid) {
@@ -479,14 +479,14 @@
     var s = session();
     if (!s) return;
     await s.intent('block-player', credsBody({ targetId: pid, block: block }));
-    toast(block ? 'Blocked' : 'Unblocked');
+    toast(block ? t('blocked') : t('unblocked'));
     refreshProfile();
   }
   async function reportPlayer(pid, roomId) {
     var s = session();
     if (!s || !profileCreds) return;
     openModal(t('report'), function (body) {
-      para(body, 'Why are you reporting this player? Reports are private.');
+      para(body, t('reportWhy'));
       ['abuse', 'cheating', 'spam', 'other'].forEach(function (reason) {
         var btn = el('button', 'btn btn-ghost report-reason', reason);
         btn.type = 'button';
@@ -494,7 +494,7 @@
           var payload = credsBody({ targetId: pid, reason: reason });
           if (roomId) payload.roomId = roomId;
           var res = await s.intent('report-player', payload);
-          toast(res ? 'Report sent. Thank you.' : (s.lastError || 'Report failed'),
+          toast(res ? t('reportSent') : (s.lastError || t('reportFailed')),
             res ? 'success' : 'error');
           closeModal();
         });
@@ -506,17 +506,17 @@
     var s = session();
     var room = hooks.getRoom ? hooks.getRoom() : null;
     if (!s || !room) {
-      toast('Create or join a room first, then invite');
+      toast(t('createOrJoinFirst'));
       return;
     }
     var res = await s.intent('invite-friend',
       credsBody({ friendId: pid, roomId: room.id }));
-    toast(res ? 'Invite sent' : (s.lastError || 'Invite failed'),
+    toast(res ? t('inviteSent') : (s.lastError || t('inviteFailed')),
       res ? 'success' : 'error');
   }
   function inviteFromRoom() {
     if (!profile || !profile.friends || !Object.keys(profile.friends).length) {
-      toast('Add friends first from the lobby');
+      toast(t('addFriendsFirst'));
       return;
     }
     openModal(t('invite') + ' — ' + t('friends'), function (body) {
@@ -567,7 +567,7 @@
         if (!text) return;
         input.value = '';
         var res = await s.intent('send-dm', credsBody({ friendId: pid, text: text }));
-        if (!res) toast(s.lastError || 'Message failed', 'error');
+        if (!res) toast(s.lastError || t('messageFailed'), 'error');
         load();
       }
       send.addEventListener('click', doSend);
@@ -580,7 +580,10 @@
   }
 
   // ----------------------------------------------------------- leaderboard
+  var lastPlayers = null;
+  var lastLobbyMessages = null;
   function renderLeaderboard(players) {
+    lastPlayers = players;
     var list = $('leaderboard-list');
     if (!list) return;
     var rows = Object.keys(players || {}).map(function (pid) {
@@ -594,10 +597,16 @@
       return (p.stats && p.stats.won) || 0;
     }
     rows.sort(function (a, b) { return score(b) - score(a); });
+    // Hide zero-game profiles (test/idle clutter); keep own row visible
+    // even before first finished game so players can find themselves.
+    var myPid = profileCreds && profileCreds.playerId;
+    rows = rows.filter(function (p) {
+      return ((p.stats && p.stats.played) || 0) > 0 || p.playerId === myPid;
+    });
     rows = rows.slice(0, 50);
     list.textContent = '';
     if (!rows.length) {
-      list.appendChild(el('p', 'muted', 'No ranked players yet — win a game!'));
+      list.appendChild(el('p', 'muted', t('noRankedYet')));
       return;
     }
     rows.forEach(function (p, i) {
@@ -633,19 +642,35 @@
   }
 
   // ------------------------------------------------------------ lobby chat
+  // Dedupe by stable id when present, else sender+ts+text: a retried
+  // intent or double snapshot must never show a message twice.
+  function dedupeChat(messages) {
+    var seen = {};
+    var out = [];
+    (messages || []).forEach(function (m) {
+      if (!m) return;
+      var key = m.id ? 'id:' + m.id
+        : [m.pid || m.uid || '', m.ts || '', m.text || m.emote || ''].join('|');
+      if (seen[key]) return;
+      seen[key] = true;
+      out.push(m);
+    });
+    return out;
+  }
   function renderLobbyChat(messages) {
+    lastLobbyMessages = messages;
     var lines = $('lobby-chat-lines');
     if (!lines) return;
     var blocked = (profile && profile.blocked) || {};
     lines.textContent = '';
-    (messages || []).slice(-50).forEach(function (m) {
+    dedupeChat(messages).slice(-50).forEach(function (m) {
       if (blocked[m.pid]) return;
       var line = el('div', 'chat-line');
       var who = el('button', 'chat-name',
         (flagEmoji(m.flag) ? flagEmoji(m.flag) + ' ' : '') + m.name +
         ' · Lv ' + (m.level || 1));
       who.type = 'button';
-      who.title = 'Player options';
+      who.title = t('playerOptions');
       who.addEventListener('click', function () {
         if (profileCreds && m.pid === profileCreds.playerId) return;
         openModal(m.name, function (body) {
@@ -696,14 +721,14 @@
     var s = session();
     if (!input || !s) return;
     if (!profileCreds) {
-      toast('Profile connecting… try again in a moment');
+      toast(t('profileConnectingRetry'));
       return;
     }
     var text = input.value.trim();
     if (!text) return;
     input.value = '';
     var res = await s.intent('lobby-chat', credsBody({ text: text }));
-    if (!res) toast(s.lastError || 'Message failed', 'error');
+    if (!res) toast(s.lastError || t('messageFailed'), 'error');
   }
 
   // ------------------------------------------------------------- room chat
@@ -720,17 +745,31 @@
     panel.hidden = !inRoom;
     if (!inRoom) { chatSeenCount = 0; return; }
     var lines = $('chat-lines');
-    var chat = room.chat || [];
+    var chat = dedupeChat(room.chat || []);
     lines.textContent = '';
     chat.forEach(function (m) {
       var line = el('div', 'chat-line');
-      var seatTag = m.seat != null && window.UI
-        ? window.UI.seatSymbol(m.seat) + ' ' : '';
-      line.appendChild(el('strong', null, seatTag + m.name + ': '));
+      // Role tag: seated players show symbol+colour (colour-blind
+      // safe), host marked, spectators clearly labelled. Role/seat
+      // are server-derived at send time; legacy messages fall back
+      // to seat presence.
+      var isPlayer = m.role ? m.role === 'player' : m.seat != null;
+      var tag;
+      if (isPlayer && m.seat != null) {
+        var colorKeys = ['colorRed', 'colorGreen', 'colorYellow', 'colorBlue'];
+        tag = el('span', 'chat-role-tag seat-' + m.seat,
+          (window.UI ? window.UI.seatSymbol(m.seat) + ' ' : '') +
+          t(colorKeys[m.seat]) + (m.host ? ' · ' + t('host') : ''));
+      } else {
+        tag = el('span', 'chat-role-tag is-spectator',
+          '👁 ' + t('spectatorTag'));
+      }
+      line.appendChild(tag);
+      line.appendChild(el('strong', null, m.name + ': '));
       line.appendChild(el('span', null, m.emote ? emoteGlyph(m.emote) : m.text));
       if (role && role.host && m.seat != null &&
           !(room.muted && room.muted[m.uid])) {
-        line.appendChild(smallBtn('🔇', 'Mute in room', function () {
+        line.appendChild(smallBtn('🔇', t('muteInRoom'), function () {
           hostMute(m.seat, true);
         }));
       }
@@ -751,14 +790,14 @@
     var room = hooks.getRoom ? hooks.getRoom() : null;
     if (!s || !room || !s.intent) return;
     var res = await s.intent('host-mute', { roomId: room.id, seat: seat, muted: muted });
-    toast(res ? (muted ? 'Muted in room' : 'Unmuted') : (s.lastError || 'Mute failed'));
+    toast(res ? (muted ? t('mutedInRoom') : t('unblocked')) : (s.lastError || t('muteFailed')));
   }
   async function sendRoomChat(payload) {
     var room = hooks.getRoom ? hooks.getRoom() : null;
     if (!room) return;
     if (hooks.sendChat) {
       var ok = await hooks.sendChat(payload);
-      if (!ok) toast('Message did not go through', 'error');
+      if (!ok) toast(t('messageNotThrough'), 'error');
     }
   }
 
@@ -776,7 +815,7 @@
     var inv = res.invites[0];
     banner.textContent = '';
     banner.appendChild(el('span', null,
-      '🎲 ' + inv.fromName + ' invited you to room ' + inv.roomId));
+      '🎲 ' + t('invitedYou', { name: inv.fromName, room: inv.roomId })));
     var join = el('button', 'btn btn-primary btn-small', t('join'));
     join.type = 'button';
     join.addEventListener('click', async function () {
@@ -785,7 +824,7 @@
         credsBody({ inviteId: inv.inviteId, accept: true }));
       if (hooks.onJoinRoom) hooks.onJoinRoom(inv.roomId);
     });
-    var decline = el('button', 'btn btn-ghost btn-small', 'Decline');
+    var decline = el('button', 'btn btn-ghost btn-small', t('decline'));
     decline.type = 'button';
     decline.addEventListener('click', async function () {
       banner.hidden = true;
@@ -845,7 +884,7 @@
         var roomId = roomInput.value.trim().toUpperCase();
         var code = codeInput.value.trim().toUpperCase();
         if (roomId.length !== 6 || code.length !== 8) {
-          toast('Enter the room code and rejoin code', 'error');
+          toast(t('enterCodes'), 'error');
           return;
         }
         closeModal();
@@ -878,13 +917,13 @@
       .slice(0, 5);
     host.textContent = '';
     if (!playing.length) {
-      host.appendChild(el('p', 'muted', 'No live games right now.'));
+      host.appendChild(el('p', 'muted', t('noLiveGames')));
       return;
     }
     playing.forEach(function (room) {
       var row = el('div', 'friend-row');
       row.appendChild(el('span', 'friend-name',
-        room.name + ' · ' + (room.spectatorCount || 0) + ' watching'));
+        room.name + ' · ' + t('spectatorsCount', { n: room.spectatorCount || 0 })));
       var watch = el('button', 'btn btn-ghost btn-small', t('watch'));
       watch.type = 'button';
       watch.addEventListener('click', function () {
@@ -1033,6 +1072,13 @@
     renderRoomChat: renderRoomChat,
     updateRejoinPanel: updateRejoinPanel,
     renderFeatured: renderFeatured,
+    refreshLanguage: function (rooms) {
+      renderProfile();
+      renderFriends();
+      if (lastPlayers) renderLeaderboard(lastPlayers);
+      if (lastLobbyMessages) renderLobbyChat(lastLobbyMessages);
+      renderFeatured(rooms || (hooks.getRooms ? hooks.getRooms() : []));
+    },
     renderFriends: renderFriends,
     showSettings: showSettings,
     showHowTo: showHowTo,

@@ -1,12 +1,17 @@
 /* Ludo Arena 3D service worker: caches the static shell so vs-Computer
  * works offline and the game installs to the home screen.
  * NEVER caches /api responses (game state is server-authoritative). */
-const CACHE = 'ludo-arena-v2.1.0';
+const CACHE = 'ludo-arena-v2.2.0';
 const SHELL = [
   './', './index.html', './css/style.css', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png',
-  './js/i18n.js', './js/ludo-rules.js', './js/bot.js', './js/sound.js',
-  './js/net.js', './js/ui.js', './js/community.js', './js/main.js',
+  './js/i18n.js', './js/ludo-rules.js', './js/bot.js',
+  './js/core/game-config.js', './js/core/validation.js',
+  './js/core/dice-orientation.js',
+  './js/services/error-manager.js', './js/sound.js',
+  './js/net.js', './js/transport/transport.js',
+  './js/transport/online-transport.js', './js/transport/local-transport.js',
+  './js/ui.js', './js/community.js', './js/main.js',
   './js/board3d.js', './js/firebase-config.js', './lib/three.module.js'
 ];
 self.addEventListener('install', (event) => {

@@ -38,6 +38,18 @@ or move out of turn.
   same file runs in the browser and in the api functions, so client
   highlights and server legality can never disagree.
 - `js/bot.js` — heuristic bot, shared the same way.
+- `js/core/` — shared pure modules (Milestone 2): `game-config.js`
+  (options defaults/validation/presets, emotes/avatars/report
+  reasons), `validation.js` (payload validators, name/chat cleaning,
+  profanity filter), `dice-orientation.js` (die settle mapping).
+  Client and server import the same files; no rule/validation logic
+  is reimplemented elsewhere.
+- `js/transport/` — session contract (`transport.js`) with
+  `online-transport.js` (server-authoritative) and
+  `local-transport.js` (vs-computer) adapters; `js/main.js` talks
+  only to this contract, never to Firebase/`/api` directly.
+- `js/services/error-manager.js` — central client error handling
+  (log + toast + resync triggers).
 - `js/board3d.js` — Three.js scene: board texture painted on a
   2048² canvas, lathe-turned glossy pawns, rounded dice that tumble
   and settle on the server's value, hop/capture/celebrate animations,
@@ -47,8 +59,8 @@ or move out of turn.
   and the local session used for vs-computer (in-memory transport,
   same game-flow code, no server — that mode has no scores to
   protect).
-- `api/action.js` — the single serverless dispatcher for all fourteen
-  intent endpoints (`/api/create-room` … `/api/spectate-leave`, rewritten
+- `api/action.js` — the single serverless dispatcher for all 28
+  intent endpoints (`/api/create-room` … `/api/report-player`, rewritten
   in `vercel.json`): method/body checks, token verification, per-action
   rate limits, then the game service. One function because the Vercel
   Hobby plan caps deployments at 12 functions.
@@ -176,15 +188,18 @@ server enforces the real deadline.
 npm start          # python3 -m http.server 8765
 # open http://127.0.0.1:8765 — vs-computer works fully offline.
 # Online play needs the deployed /api functions + Firebase config.
-npm test           # rules + bot games + local flow + cheating + features + stabilisation
-npm run test:unit  # rules + bot games + local flow
+npm test           # rules + bot games + local flow + cheating + features + stabilisation + fuzz
+npm run test:unit  # rules + bot games + local flow + fuzz/property
 npm run test:security # api cheating + features + stabilisation
 npm run validate   # deployment config validation (rules/rewrites/secrets scan)
 npm run test:all   # validate + full test suite
 ```
 
-Programme docs: `docs/BASELINE-3.0.md` (Milestone 0 baseline) and
-`docs/ROADMAP-3.0.md` (Milestones 0–10 to v3.0). CI
+Programme docs: `docs/INSTRUCTIONS.md` (Saud's instruction register —
+every instruction from the beginning, with status; read this first),
+`docs/BASELINE-3.0.md` (Milestone 0 baseline),
+`docs/ROADMAP-3.0.md` (Milestones 0–10 to v3.0) and
+`docs/CONTRACTS.md` (API/state/transport contracts). CI
 (`.github/workflows/ci.yml`) runs syntax checks, validate, and the
 unit/security suites on Node 20; live suites stay out of CI.
 
@@ -218,9 +233,10 @@ unit/security suites on Node 20; live suites stay out of CI.
 | `tests/bot-games.test.js` | 36 full bot games (2/3/4 players), winner every time, invariants held |
 | `tests/net-flow.test.js` | local session flow: 3 clients + spectator, host migration, takeover, rejoin |
 | `tests/api-cheating.test.js` | 10,131 checks: out-of-turn/illegal/spoofed/stale intents rejected, 10,000 server dice in 1..6, winner only via server transition, tick housekeeping |
-| `tests/features.test.js` | 119 checks: room options, chat/filter/mute, rejoin token+code+rotation+rate limit, profile/friends/invites/DMs/block, lobby chat slow mode, reports, rating/XP/achievements, bot difficulty, i18n completeness, PWA manifest, rules privacy |
+| `tests/features.test.js` | 125 checks: room options, chat/filter/mute, rejoin token+code+rotation+rate limit, profile/friends/invites/DMs/block, lobby chat slow mode, reports, rating/XP/achievements, bot difficulty, i18n completeness, PWA manifest, rules privacy |
 | `tests/live-http.test.js` | production end-to-end over HTTPS (59 checks): 3 players + bot + spectator play real turns on the deployed site; direct RTDB writes to `rooms` denied. Run with `LUDO_LIVE_HTTP=1` + public Firebase config (see file header) |
 | `tests/live-v2.test.js` | production checks for the v2 pack: profiles, friends, DMs, lobby chat, room options, room chat, phone-death rejoin by code with rotation and old-owner lockout; secrets/dms nodes locked. Same gating as `live-http` |
+| `tests/fuzz.test.js` | 778,224 checks: seeded property tests — 84 random legal games / 27,506 moves across option variants, malformed-payload validator fuzz (never throws), dice orientation, transport contract, i18n parity + hardcoded-string scan, fix-pack regressions |
 | `tests/stabilisation.test.js` | 67 checks: fail-closed client (static), idempotent roll/move/start/reclaim, structured errors, persistent reclaim throttling across instances, per-IP buckets, DB backoff, deployment validation |
 | `tests/live-api.test.js` | in-process variant of the live flow; needs the server password in env, so prefer `live-http` against the deployment |
 

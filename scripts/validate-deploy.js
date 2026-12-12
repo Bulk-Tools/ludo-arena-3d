@@ -114,7 +114,7 @@ const pkg = readJson('package.json');
 if (pkg) {
   check(/^\d+\.\d+\.\d+$/.test(pkg.version || ''),
     'package.json: version must be semver');
-  const scripts = pkg.scripts || {};
+  var scripts = pkg.scripts || {};
   for (const name of ['test', 'test:unit', 'test:security', 'test:all',
     'validate']) {
     check(typeof scripts[name] === 'string' && scripts[name].length > 0,
@@ -140,6 +140,26 @@ if (manifest) {
   const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
   check(sw.includes('/api'),
     'sw.js: must explicitly exclude /api from caching');
+  // Milestone 2: every local script index.html loads must be in the SW
+  // shell (offline completeness), and the cache name must track the
+  // package version so a deploy never strands users on a stale shell.
+  const indexHtml = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  for (const m of indexHtml.matchAll(/<script src="(js\/[^"]+)"><\/script>/g)) {
+    check(sw.includes("'./" + m[1] + "'"),
+      'sw.js: shell missing ' + m[1] + ' (loaded by index.html)');
+    check(fs.existsSync(path.join(root, m[1])),
+      'index.html: script missing on disk: ' + m[1]);
+  }
+  if (pkg) {
+    check(sw.includes("const CACHE = 'ludo-arena-v" + pkg.version + "'"),
+      'sw.js: CACHE name must match package.json version ' + pkg.version);
+  }
+  for (const doc of ['docs/CONTRACTS.md', 'docs/INSTRUCTIONS.md',
+    'docs/ROADMAP-3.0.md', 'docs/BASELINE-3.0.md']) {
+    check(fs.existsSync(path.join(root, doc)), doc + ' missing');
+  }
+  check((scripts.test || '').includes('tests/fuzz.test.js'),
+    'package.json: npm test must include the fuzz suite');
 }
 
 // -------------------------------------------------------- secret scan

@@ -4,7 +4,8 @@
 // Grid: cell (col,row) -> world x = col-7, z = row-7, board top at y = 0.
 import * as THREE from 'three';
 
-const START_OFFSETS = [0, 13, 26, 39];
+const START_OFFSETS = (window.LudoRules && window.LudoRules.START_OFFSETS) ||
+  [0, 13, 26, 39];
 const SEAT_HEX = ['#d92b1f', '#159947', '#f0a500', '#1f66d1'];
 const SEAT_LIGHT = ['#ff7a5c', '#3ecf74', '#ffc93c', '#5b97f0'];
 const SEAT_DARK = ['#8f130b', '#0a5c28', '#9c6500', '#103f86'];
@@ -788,7 +789,7 @@ function buildPieces() {
   const geo = pawnGeometry();
   const capGeo = new THREE.CylinderGeometry(0.1, 0.115, 0.045, 32);
   const ringGeo = new THREE.RingGeometry(0.42, 0.58, 48);
-  const proxyGeo = new THREE.CylinderGeometry(0.44, 0.44, 0.9, 10);
+  const proxyGeo = new THREE.CylinderGeometry(0.64, 0.64, 1.15, 10);
   const proxyMat = new THREE.MeshBasicMaterial({ visible: false });
   for (let seat = 0; seat < 4; seat++) {
     const capMat = new THREE.MeshPhysicalMaterial({
@@ -801,7 +802,7 @@ function buildPieces() {
       const mat = new THREE.MeshPhysicalMaterial({
         color: SEAT_COLORS[seat], roughness: 0.3,
         clearcoat: 1, clearcoatRoughness: 0.18,
-        emissive: 0xffb300, emissiveIntensity: 0,
+        emissive: 0x63e6ff, emissiveIntensity: 0, // white-cyan: no seat colour
       });
       const group = new THREE.Group();
       const body = new THREE.Group();
@@ -815,7 +816,7 @@ function buildPieces() {
       // Invisible fat proxy: tapping anywhere on/near the pawn works,
       // including the far side and stacked pieces.
       const proxy = new THREE.Mesh(proxyGeo, proxyMat);
-      proxy.position.y = 0.45;
+      proxy.position.y = 0.55;
       proxy.userData = { seat, piece: idx };
       body.add(pawn, cap, proxy);
       group.add(body);
@@ -823,7 +824,7 @@ function buildPieces() {
       hitMeshes.push(proxy, pawn, cap);
 
       const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({
-        color: 0xffd34d, transparent: true, opacity: 0.95,
+        color: 0xa8f4ff, transparent: true, opacity: 0.95,
         side: THREE.DoubleSide, depthWrite: false,
         blending: THREE.AdditiveBlending,
       }));
@@ -836,21 +837,11 @@ function buildPieces() {
   }
 }
 
-// Face values per BoxGeometry material slot [+x,-x,+y,-y,+z,-z]; opposites sum to 7.
-const DICE_FACE_VALUES = [3, 4, 1, 6, 2, 5];
+// Face values/orientation: shared tested module js/core/dice-orientation.js
+const DICE_FACE_VALUES = window.DiceOrientation.DICE_FACE_VALUES;
 function diceQuaternion(value, yaw = 0) {
-  const q = new THREE.Quaternion();
-  switch (value) {
-    case 1: break; // +y already up
-    case 6: q.setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI); break;
-    case 2: q.setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2); break; // +z -> +y
-    case 5: q.setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2); break;  // -z -> +y
-    case 3: q.setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2); break;  // +x -> +y
-    case 4: q.setFromAxisAngle(new THREE.Vector3(0, 0, 1), -Math.PI / 2); break; // -x -> +y
-    default: break;
-  }
-  if (yaw) q.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw));
-  return q;
+  const q = window.DiceOrientation.quaternionFor(value, yaw);
+  return new THREE.Quaternion(q.x, q.y, q.z, q.w);
 }
 function buildDice() {
   const materials = DICE_FACE_VALUES.map((v) => new THREE.MeshPhysicalMaterial({
@@ -975,6 +966,29 @@ function handleTap(e) {
     if (opts.onPieceTap) opts.onPieceTap(seat, piece);
     return;
   }
+  // Forgiving tap: nearest highlighted piece within a screen-space
+  // radius counts, so stacked/track pieces are individually tappable
+  // even when the ray slips between proxies (play-test F).
+  if (highlightSet.size && pieceObjs.length) {
+    let best = null;
+    let bestDist = 0.11; // NDC radius (~5.5% of screen width each way)
+    const v = new THREE.Vector3();
+    for (const key of highlightSet) {
+      const seat = Math.floor(key / 4);
+      const idx = key % 4;
+      const o = pieceObjs[seat] && pieceObjs[seat][idx];
+      if (!o) continue;
+      v.copy(o.group.position);
+      v.y += 0.4;
+      v.project(camera);
+      const d = Math.hypot(v.x - ndc.x, (v.y - ndc.y) * 0.75);
+      if (d < bestDist) { bestDist = d; best = { seat, piece: idx }; }
+    }
+    if (best && opts.onPieceTap) {
+      opts.onPieceTap(best.seat, best.piece);
+      return;
+    }
+  }
   if (dice && raycaster.intersectObject(dice, false).length) {
     if (opts.onDiceTap) opts.onDiceTap();
   }
@@ -1075,17 +1089,18 @@ function frame(now) {
       const active = highlightSet.has(seat * 4 + idx);
       o.ring.visible = active;
       if (o.mat) {
+        // Opacity/intensity floors: highlight never pulses fully off.
         o.mat.emissiveIntensity = active
-          ? (reducedMotion ? 0.45 : 0.38 + Math.sin(elapsed * 5) * 0.22)
+          ? (reducedMotion ? 0.65 : 0.62 + Math.sin(elapsed * 5) * 0.18)
           : 0;
       }
       if (active) {
         o.ring.position.x = o.group.position.x;
         o.ring.position.z = o.group.position.z;
         o.ring.scale.setScalar(pulse * Math.max(0.75, o.group.scale.x));
-        o.ring.material.opacity = 0.75 + Math.sin(elapsed * 5) * 0.25;
+        o.ring.material.opacity = 0.88 + Math.sin(elapsed * 5) * 0.12;
         if (!processing && !reducedMotion) {
-          o.body.position.y = 0.07 + Math.sin(elapsed * 5 + idx) * 0.045;
+          o.body.position.y = 0.11 + Math.sin(elapsed * 5 + idx) * 0.06;
         }
       } else if (!processing && o.body.position.y !== 0) {
         o.body.position.y = 0;

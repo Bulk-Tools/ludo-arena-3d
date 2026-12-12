@@ -31,40 +31,21 @@
 // 0..50 track, 51..55 home column, 56 finished.
 (function (root, factory) {
   if (typeof module === "object" && module.exports) {
-    module.exports = factory();
+    module.exports = factory(
+      require("./core/game-config.js"), require("./core/validation.js"));
   } else {
-    root.Net = factory();
+    root.Net = factory(root.GameConfig, root.Validation);
   }
-})(typeof self !== "undefined" ? self : this, function () {
+})(typeof self !== "undefined" ? self : this, function (gameConfig, validation) {
   "use strict";
 
   // ---------------------------------------------------------------- helpers
-
-  function clone(v) {
-    if (v === null || v === undefined) return v === undefined ? null : null;
-    return JSON.parse(JSON.stringify(v));
-  }
-
-  function isObj(v) {
-    return v !== null && typeof v === "object" && !Array.isArray(v);
-  }
-
-  function toInt(v, dflt) {
-    var n = typeof v === "number" ? v : parseInt(v, 10);
-    return isFinite(n) ? Math.floor(n) : dflt;
-  }
-
-  // Firebase turns sparse arrays into objects with numeric keys; accept both.
-  function toArray(v) {
-    if (Array.isArray(v)) return v.slice();
-    if (isObj(v)) {
-      return Object.keys(v)
-        .filter(function (k) { return /^\d+$/.test(k); })
-        .sort(function (a, b) { return Number(a) - Number(b); })
-        .map(function (k) { return v[k]; });
-    }
-    return [];
-  }
+  // Shared pure core (Milestone 2): js/core/game-config.js +
+  // js/core/validation.js — identical code on client and server.
+  var clone = validation.clone;
+  var isObj = validation.isObj;
+  var toInt = validation.toInt;
+  var toArray = validation.toArray;
 
   // Idempotency keys: one per intent attempt; retries of that attempt
   // reuse the same key so the server can replay the original result
@@ -102,23 +83,8 @@
   // Firebase stores seats as an object {"0":..,"1":..} and drops nulls, so
   // every read is normalized to the canonical in-memory shape here.
 
-  var DEFAULT_OPTIONS = {
-    piecesPerPlayer: 4, turnSeconds: 30, captureBonus: true,
-    sixBonus: true, exactFinish: true, botDifficulty: "normal", private: false
-  };
-  function normalizeOptions(raw) {
-    var out = clone(DEFAULT_OPTIONS);
-    if (!isObj(raw)) return out;
-    if ([2, 3, 4].indexOf(raw.piecesPerPlayer) !== -1) out.piecesPerPlayer = raw.piecesPerPlayer;
-    if ([15, 30, 60].indexOf(raw.turnSeconds) !== -1) out.turnSeconds = raw.turnSeconds;
-    ["captureBonus", "sixBonus", "exactFinish", "private"].forEach(function (k) {
-      if (typeof raw[k] === "boolean") out[k] = raw[k];
-    });
-    if (["easy", "normal", "hard"].indexOf(raw.botDifficulty) !== -1) {
-      out.botDifficulty = raw.botDifficulty;
-    }
-    return out;
-  }
+  var DEFAULT_OPTIONS = gameConfig.DEFAULT_OPTIONS;
+  var normalizeOptions = gameConfig.normalizeOptions;
 
   function normalizePieces(raw, count) {
     var rows = toArray(raw);
@@ -2224,7 +2190,10 @@
         var entry = {
           uid: uid,
           name: seat !== null ? room.seats[seat].name : room.spectators[uid].name,
-          seat: seat, ts: now()
+          seat: seat,
+          role: seat === null ? "spectator" : "player",
+          host: room.host === uid,
+          ts: now()
         };
         if (payload && typeof payload.text === "string") {
           entry.text = payload.text.slice(0, 120);

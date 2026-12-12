@@ -176,6 +176,30 @@ function makeWorld() {
     await w.service.spectateJoin('spec1', { roomId, name: 'Watcher' });
     const specChat = await w.service.chat('spec1', { roomId, text: 'nice' });
     check(specChat.status === 200, 'spectator chat accepted');
+    // Role tags (Saud 12 Dec 14:33): server-derived, never client-claimed.
+    room = await w.db.get('rooms/' + roomId);
+    const hostMsg = room.chat.find((m) => m.uid === 'host1' && m.text);
+    check(hostMsg.role === 'player' && hostMsg.seat === 0 && hostMsg.host === true,
+      'player chat carries seat + host role tag');
+    const specMsg = room.chat.find((m) => m.uid === 'spec1');
+    check(specMsg.role === 'spectator' && specMsg.seat === null && specMsg.host === false,
+      'spectator chat carries spectator role tag');
+    const spoof = await w.service.chat('spec1', {
+      roomId, text: 'trust me', role: 'player', seat: 0, host: true
+    });
+    check(spoof.status === 200, 'spoof-attempt chat still accepted as spectator');
+    room = await w.db.get('rooms/' + roomId);
+    const spoofMsg = room.chat.find((m) => m.text === 'trust me');
+    check(spoofMsg.role === 'spectator' && spoofMsg.seat === null && spoofMsg.host === false,
+      'spoofed role/seat/host in payload ignored');
+    const guestSpoof = await w.service.chat('host1', {
+      roomId, text: 'host here', role: 'spectator', seat: null, host: false
+    });
+    check(guestSpoof.status === 200, 'host chat accepted');
+    room = await w.db.get('rooms/' + roomId);
+    const hostMsg2 = room.chat.find((m) => m.text === 'host here');
+    check(hostMsg2.role === 'player' && hostMsg2.seat === 0 && hostMsg2.host === true,
+      'host cannot downgrade own tag via payload either');
     await w.service.joinRoom('guest1', { roomId, name: 'Guest' });
     const mute = await w.service.hostMute('host1', { roomId, seat: 1, muted: true });
     check(mute.status === 200, 'host mute works');
@@ -469,8 +493,8 @@ function makeWorld() {
     path.join(__dirname, '..', 'js', 'community.js'), 'utf8');
   check(communityJs.includes('visualViewport'),
     'chat lifts above on-screen keyboard');
-  check(/chatOpen = typeof window[\s\S]*?innerWidth > 900/.test(communityJs),
-    'room chat starts closed on phones');
+  check(/var chatOpen = false;/.test(communityJs),
+    'room chat starts collapsed at every size (never covers dice)');
 
   console.log('features: ' + (checks - failures) + '/' + checks + ' checks passed');
   if (failures > 0) process.exit(1);

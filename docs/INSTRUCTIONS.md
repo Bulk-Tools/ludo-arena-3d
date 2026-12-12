@@ -1,0 +1,226 @@
+# Ludo Arena 3D — Saud's Instruction Register
+
+Standing order (Saud, 12 Dec 2026, 14:34 PKT): *"whenever I give you
+instructions, you have not need to mix up everything. You should keep
+each and every instructions given from the very beginning till now and
+work strategically."*
+
+This file is the complete register of Saud's instructions for this
+game, from the beginning, in chronological order. It is the memory of
+the project: nothing Saud ordered lives only in chat.
+
+## Rules for maintaining this register
+
+1. Every new instruction from Saud is appended here — with date, a
+   short quote of his words, category and status — **before or with**
+   its implementation, never after the fact from memory.
+2. Statuses are updated at every milestone and every push:
+   `done/live`, `in progress`, `planned (Milestone N)`, `deferred`,
+   `cancelled`.
+3. Conflicts are resolved by the **latest** instruction, and the
+   conflict + resolution are noted explicitly on both entries (see
+   #10 voice, #1 BLACK RAIN).
+4. An instruction is `done/live` only when it is deployed and
+   verified (Saud's loop rule, #11) — built-but-unpushed work is
+   `in progress`.
+5. Linked from `README.md` and `docs/ROADMAP-3.0.md`. The roadmap
+   plans the work; this register records what Saud actually ordered.
+
+## Categories
+
+Product · Security · Gameplay/Rules · Community/Chat · UI/UX ·
+Mobile · Performance · Process/Loop · Deferred/Cancelled
+
+## The register
+
+### 1. Online multiplayer 3D Ludo, self-tested until perfect
+- **Date:** 12 Dec 2026 · **Category:** Product, Process/Loop
+- **His words:** online multiplayer 3D Ludo in the browser, no
+  sign-in, live online count, rooms + quick match, spectate live
+  games, bots fill seats, code on GitHub, deployed on Vercel;
+  self-test as 3 players + a spectator with a feedback loop until
+  perfect; final link only when 100% satisfied. Realism bar = the
+  example game he showed.
+- **Status:** done/live (v2.0.0 → v2.1.0; loop continues per #11/#15).
+- **Where:** whole repo; live at
+  https://ludo-arena-3d-neonic-tools.vercel.app
+- **Conflict note:** the example game (BLACK RAIN) was later closed
+  by Saud 12 Dec 13:38 — *"Forget about this game"*, it was only a
+  realism example. Do not raise it again; the realism bar stays.
+
+### 2. Firebase free tier backend
+- **Date:** 12 Dec 2026 · **Category:** Product
+- **His words:** backend = Firebase free tier (his choice).
+- **Status:** done/live. Spark plan, no billing; RTDB
+  asia-southeast1; Vercel serverless functions as the only writer.
+- **Where:** `api/_lib/db.js`, `database.rules.json`, README.
+
+### 3. Most secured game ever
+- **Date:** 12 Dec 2026 · **Category:** Security
+- **His words:** *"the most secured game ever; nobody can modify or
+  influence scores or anything in bad ways."*
+- **Status:** done/live, hardening continues every milestone.
+- **Where:** server-authoritative design — dice (`crypto.randomInt`),
+  move legality, captures, winner/score only in Vercel functions;
+  clients POST intents and listen read-only, never write `rooms`;
+  anonymous-auth ID token verified server-side; seat ownership
+  enforced; dedicated server user is the only RTDB writer; rate
+  limits, body cap, CSP/security headers, no secrets in repo.
+  `docs/CONTRACTS.md`, `tests/api-cheating.test.js`.
+
+### 4. Extremely professional programmer
+- **Date:** 12 Dec 2026 · **Category:** Process/Loop
+- **His words:** act as the most professional programmer possible.
+- **Status:** in progress (standing standard for every change).
+- **Where:** clean separated architecture, security first, tested
+  rules + cheating tests with numbers reported, finished-product
+  states (loading/empty/lost-connection), strict self-review,
+  real multi-browser play-testing before claiming done.
+
+### 5. Blanket permission; keep watching mail
+- **Date:** 12 Dec 2026, 13:15 PKT · **Category:** Process/Loop
+- **His words:** *"Don't ask again and again. You are permitted."*
+  Same message: *"Keep watching mail as well."*
+- **Status:** done/live (standing). No permission questions for steps
+  inside an ordered job — do them and report. (Runtime approval
+  cards cannot be switched off; batch calls to reduce them.)
+  Mail-watch runs every 30 min, important mail only.
+
+### 6. As realistic, secure, professional, smooth as possible; many rules, many features
+- **Date:** 12 Dec 2026 · **Category:** Product, Gameplay/Rules,
+  Performance
+- **His words:** as realistic, secure, professional and smooth as
+  possible; many playing rules; as many features as possible.
+- **Status:** in progress (v2.x feature pack live; smoothness is
+  Milestone 3, see #14).
+- **Where:** rules options (pieces 2/3/4, timer 15/30/60,
+  capture/6 bonus, exact/bounce finish, bot difficulty, private
+  rooms), `js/board3d.js`, `js/ludo-rules.js`.
+
+### 7. Phone dies → easily join again
+- **Date:** 12 Dec 2026 · **Category:** Gameplay/Rules, Mobile
+- **His words:** if a player's phone dies, they can easily join
+  again.
+- **Status:** done/live.
+- **Where:** rejoin token link + 8-character code, salted hashes in
+  server-only `secrets/`, rotation on reclaim, persistent
+  brute-force limits (`api/_lib/game-service.js` reclaim).
+
+### 8. Globally accepted
+- **Date:** 12 Dec 2026 · **Category:** Product, UI/UX
+- **His words:** globally accepted, maximum reach.
+- **Status:** done/live, completeness pass in Milestone 6.
+- **Where:** 9 languages (en/ur/hi/ar/bn/id/es/pt/fr) + RTL, PWA
+  offline vs-computer, colour-blind symbols ★●▲◆, accessibility
+  options, privacy/fair-play pages. Full-string i18n coverage
+  completed in v2.2.0 fix pack (item B).
+
+### 9. Maximum community / multiplayer features
+- **Date:** 12 Dec 2026 · **Category:** Community/Chat
+- **His words:** as many community and multiplayer features as
+  possible.
+- **Status:** done/live (Phase 1); tournaments/clubs deferred.
+- **Where:** profiles without sign-in (avatar/flag/level/XP/Elo/
+  stats/12 achievements/streak/profile code), friends, invites,
+  block, lobby + room chat + emotes, friend DMs, leaderboards,
+  ranked quick match, featured live games (`js/community.js`).
+
+### 10. Best chat mechanism — then: avoid voice
+- **Date:** 12 Dec 2026; voice cancelled 13:51 PKT ·
+  **Category:** Community/Chat, Deferred/Cancelled
+- **His words:** best mechanism for community chatting, voice
+  messages, room chat → then: *"Avoid voice."*
+- **Status:** text chat done/live; **voice cancelled** — text only,
+  no microphone anywhere (`Permissions-Policy: microphone=()`).
+- **Conflict note:** latest instruction wins; voice was removed in
+  full, not merely hidden. See also #16 (room chat role tags).
+
+### 11. After every push: play every feature, fix, loop until perfect
+- **Date:** 12 Dec 2026, 14:02 PKT · **Category:** Process/Loop
+- **His words:** after every successful push, play each and every
+  feature of the game, find any problem and fix it, keep in the
+  feedback loop until everything is perfect.
+- **Status:** in progress (standing rule; the v2.2.0 fix pack A–N
+  came from exactly this loop on v2.1.0).
+
+### 12. Playable on phone and PC
+- **Date:** 12 Dec 2026 · **Category:** Mobile, UI/UX
+- **His words:** playable on phone and PC.
+- **Status:** done/live (responsive pass v2.0.1, mobile-first fixes
+  v2.2.0); device-matrix verification in Milestone 6.
+- **Where:** `css/style.css` breakpoints, touch piece-tapping with
+  enlarged hit proxies.
+
+### 13. ChatGPT master specification programme
+- **Date:** 12 Dec 2026 · **Category:** Process/Loop, Product
+- **His words:** act on the ChatGPT conversation (audit + master
+  spec): both online + offline, upgrade/refactor, everything in the
+  correct order.
+- **Status:** in progress — Milestones 0–10 to v3.0, one at a time,
+  `main` deployable after each. M0 + M1 done/live (v2.1.0); M2
+  (shared core hardening + fix pack) = v2.2.0.
+- **Where:** `docs/BASELINE-3.0.md`, `docs/ROADMAP-3.0.md`.
+
+### 14. Menu-first UI + smoothness top priority
+- **Date:** 12 Dec 2026, 14:31 PKT (from playing the live game) ·
+  **Category:** UI/UX, Performance
+- **His words:** instead of *"garbaging everything on the screen"*,
+  buttons/menus with the boxes under them; main menu realistic like
+  any Ludo game, everything under menus; categorize strategically
+  as per human psychology. Scrolling feels laggy, not smooth — work
+  most on this. Incorporate into the milestones.
+- **Status:** planned (Milestone 3 — "Menu-first UX + 3D/mobile
+  quality + smoothness", see ROADMAP). Not implemented in M2 by
+  design (architecture + fix pack only).
+- **Where:** `docs/ROADMAP-3.0.md` Milestone 3 (categories,
+  60 fps budget, acceptance criteria).
+
+### 15. Continuous loop with ChatGPT after every push
+- **Date:** 12 Dec 2026, 14:32 PKT · **Category:** Process/Loop
+- **His words:** continuous feedback loop without his intervention —
+  after every push/modification: (1) Muse itself browser-checks
+  each and everything worked on, (2) Muse talks to ChatGPT in the
+  same project chat ("Analyze Repo Improvements") reporting what was
+  done and asking what it thinks + suggestions, (3) Muse works on
+  valid suggestions, then repeats.
+- **Status:** in progress (standing; sending messages in that
+  ChatGPT chat is authorised by Saud for this project).
+
+### 16. Mobile-first; game screen primary; room chat role tags
+- **Date:** 12 Dec 2026, 14:33 PKT (from playing on his phone) ·
+  **Category:** Mobile, Community/Chat, UI/UX
+- **His words:** most people use mobile phones, focus mostly on
+  mobile UI; on his phone he saw the chat instead of the main game
+  screen. Every room has its own chat including spectators, with a
+  specific tag in front of main players' names (seat colour/symbol)
+  vs a spectator tag, so everyone knows who is playing and who is
+  replying.
+- **Status:** in progress — mobile game-primary fixes + server-
+  derived role tags in v2.2.0 fix pack; full mobile-first redesign
+  in Milestone 3.
+- **Where:** `css/style.css` (chat collapsed/bottom-sheet, Play
+  first), `api/_lib/game-service.js` chat `role`/`host` fields,
+  `js/community.js` tag rendering. Root cause of "chat first":
+  chat previously default-open on wide/landscape viewports and its
+  panel covered the dice area; now collapsed at every size.
+
+### 17. Keep every instruction, do not mix up, work strategically
+- **Date:** 12 Dec 2026, 14:34 PKT · **Category:** Process/Loop
+- **His words:** *"whenever I give you instructions, you have not
+  need to mix up everything. You should keep each and every
+  instructions given from the very beginning till now and work
+  strategically."*
+- **Status:** done (this register), maintained from now on per the
+  rules at the top of this file.
+- **Where:** `docs/INSTRUCTIONS.md`, linked from README + ROADMAP.
+
+## Deferred / cancelled (explicit)
+
+- **Voice chat/messages** — cancelled by Saud (#10). Text only.
+- **BLACK RAIN** — closed (#1); realism example only, never raise.
+- **2v2 team mode, host-approve recovery** — deferred to Milestone 8
+  re-evaluation with full tests before shipping either.
+- **Tournaments/clubs** — Phase 2 / post-3.0 (moderation +
+  scheduling design needed).
+- **Distributed rate limiting (Redis)** — no account exists;
+  Milestone 9 if Saud provisions one.

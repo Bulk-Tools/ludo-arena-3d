@@ -10,6 +10,11 @@ feature, find problems, fix, loop until perfect (standing rule).
 
 Status legend: `[x]` complete (tests + acceptance green), `[ ]` pending.
 
+Saud's instructions live in `docs/INSTRUCTIONS.md` (the register —
+every instruction from the beginning, with status). This roadmap
+plans the work; the register records what he ordered. New Saud
+instructions are appended to the register before/with implementation.
+
 ## Milestone 0 — Baseline `[x]`
 
 - [x] `docs/BASELINE-3.0.md`: version/commit, exact test results,
@@ -54,27 +59,118 @@ idempotent (tested); invalid states still rejected; online flow
 unchanged (net-flow + api-cheating green); README/CHANGELOG updated;
 version 2.1.0.
 
-## Milestone 2 — Shared core hardening `[ ]`
+## Milestone 2 — Shared core hardening `[x]` (v2.2.0)
 
-Extract/confirm shared pure modules (rules, bot, options, validation)
-with a single source of truth for client, server, and offline mode;
-typed intent/result contracts documented; fuzz/property tests for the
-rules engine and payload validators.
+- [x] Shared pure modules as single source of truth:
+  `js/core/game-config.js` (options defaults/strict+lenient
+  normalisation/presets, emotes/avatars/report reasons),
+  `js/core/validation.js` (payload validators, name/chat cleaning,
+  profanity filter), `js/core/dice-orientation.js` (die settle
+  mapping). Rules (`js/ludo-rules.js`) and bot (`js/bot.js`) verified
+  not duplicated in service/UI; server + client import the same
+  files. Team-rules deliberately skipped (2v2 is Milestone 8; no
+  dead code).
+- [x] Transport interface `js/transport/transport.js`
+  (SESSION/OPTIONAL methods + fail-closed `assertTransport`) with
+  `online-transport.js` (wraps `js/net.js`) and `local-transport.js`
+  (vs-computer) adapters; `js/main.js` talks only to the contract.
+  Prepares pass-and-play without implementing it.
+- [x] `js/services/error-manager.js`: central client error
+  log/toast/resync triggers + global handlers, wired in `main.js`.
+- [x] Game coordinator **deferred deliberately**: `main.js` is
+  ~1550 lines of coupled UI flow; a coordinator extraction now is a
+  risky rewrite with no behaviour gain. Revisit in Milestone 4
+  (pass-and-play needs a third session type — the natural seam).
+- [x] `docs/CONTRACTS.md`: all 28 `/api` actions (fields, response
+  shapes, error codes, idempotency, rate buckets), state schema
+  (room/seat/options/chat incl. `id`/`role`/`host`/log, piece
+  encoding, offsets, safe squares), transport contract.
+- [x] `tests/fuzz.test.js`: seeded property tests — 84 random legal
+  games across 7 option variants (27,506 moves; piece bounds, turn
+  rotation, capture correctness, winner detection), validators
+  fuzzed with malformed inputs (never throw), dice orientation,
+  transport contract, error manager, i18n parity + hardcoded-string
+  scan, fix-pack static regressions. Wired into `npm test` +
+  `test:unit`; runs in ~1 s.
+- [x] Fix pack A–N from the 26-minute screenshot play-test of live
+  v2.1.0 (Saud's loop rule): chat never covers dice (collapsed at
+  every size, panel repositioned), full i18n coverage ×9 languages
+  (+138 keys, re-render on language change), chat dedupe by stable
+  id (client + server), zero-game profiles hidden from leaderboards,
+  white-cyan movable-piece highlight with opacity floor, larger tap
+  proxies + nearest-piece fallback, banner always shows next action,
+  dice settle mapping unit-tested, YOU-badge clipping, log dedupe,
+  footer overlay pointer-events, online-count placeholder, mute-pill
+  inline layout, stale announcer cleared.
+- [x] Saud live feedback 12 Dec 14:33: mobile game-screen-primary
+  (compact hero, chat bottom-sheet on phones, Play actions first in
+  lobby) + room-chat role tags (server-derived `role`/`host`,
+  seat symbol+colour for players, 👁 Spectator tag; spoofed payload
+  role ignored — tested). Root cause of "chat first on phone": chat
+  default-open on wide/landscape viewports + panel over the dice
+  area; now collapsed everywhere.
+- [x] `docs/INSTRUCTIONS.md` register created (Saud 12 Dec 14:34),
+  seeded with instructions #1–17, linked from README + here.
+- [x] Validate script extended: SW shell covers every script
+  `index.html` loads, cache name tracks package version, contract/
+  register docs exist, fuzz wired into `npm test`.
 
-Acceptance: no behaviour change (full suite green); contract docs;
-fuzz corpus runs in CI within time budget.
+Acceptance: `npm run test:all` green; no behaviour change except
+fix-pack defect fixes; no new dependencies, no build system;
+version 2.2.0. (Push + live/browser play-test by parent per loop
+rule before this is claimed live.)
 
-## Milestone 3 — Offline mode completeness `[ ]`
+## Milestone 3 — Menu-first UX + 3D/mobile quality + smoothness `[ ]`
 
-Vs-computer parity with online options (pieces, bonuses, finish rule,
-bot difficulty), local profiles/stats persistence, offline rematch and
-pause/resume, installable PWA verified, graceful online→offline
-fallback messaging.
+From Saud's live play feedback 12 Dec 14:31 + 14:33 (register
+#14/#16): *"instead of garbaging everything on the screen"* — a
+realistic main menu like commercial Ludo games, everything under
+menus, categorized strategically per human psychology; scrolling
+feels laggy — smoothness is top-priority work; mobile-first (most
+people use phones), game screen primary.
+
+Design order: **phone portrait primary** → landscape → tablet → PC.
+Game-screen-primary rule: board + dice + banner always visible in a
+room; chat is a pill/bottom-sheet that never hides them.
+
+- [ ] Clean home: hero board, ONE primary Play action, mode
+  choices; ≤5 primary choices visible; no wall of boxes.
+- [ ] Menus: bottom nav on phone / side rail on PC — Play, Friends,
+  Leaderboard, Profile, Settings; panels as sheets/modals;
+  progressive disclosure; thumb-zone primary actions; F-pattern;
+  every feature reachable in ≤2 taps.
+- [ ] Categories — Play: Quick Match, Create Room, Join by Code,
+  vs Computer, Pass-and-Play (M4), Watch. Social: Friends, Lobby
+  Chat, Invites, DMs. Compete: Leaderboards, Achievements, Stats.
+  Me: Profile, Settings, Language, How to Play, Privacy.
+- [ ] Smoothness budget: 60 fps scroll + gameplay on Galaxy A16
+  class hardware. Diagnose jank first (3D canvas rendering behind
+  scrolling lobby, backdrop-filter blur cost, shadows/DPR, layout
+  thrash); fixes: pause/reduce 3D while lobby scrolls or is
+  covered, cap blur, transform/opacity-only animations,
+  content-visibility for long lists, passive scroll listeners,
+  will-change discipline, FPS meter in dev settings to prove it.
+- [ ] 3D/mobile quality pass at 360×640 and 390×844 (geometry
+  verified, not eyeballed).
+
+Acceptance: home ≤5 primary choices; every feature ≤2 taps from
+menus; scroll FPS measured and reported on A16-class viewport; no
+feature lost in the redesign (feature inventory diff vs BASELINE);
+full suite + browser play-test green.
+
+## Milestone 4 — Offline mode completeness `[ ]`
+
+Vs-computer parity with online options (pieces, bonuses, finish
+rule, bot difficulty), local profiles/stats persistence, offline
+rematch and pause/resume, installable PWA verified (SW update flow,
+offline shell versioning), graceful online→offline fallback
+messaging. Pass-and-play on the transport contract (game-coordinator
+extraction revisited here — third session type is the natural seam).
 
 Acceptance: full offline game playable with network disabled after
 first load; options parity tested; no `/api` calls in offline mode.
 
-## Milestone 4 — Online reliability `[ ]`
+## Milestone 5 — Online reliability `[ ]`
 
 Reconnect/recovery end-to-end (seat reclaim, presence, tick driving),
 room lifecycle cleanup audits, latency instrumentation, load/abuse
@@ -83,7 +179,7 @@ simulations against a staging deployment, error-code catalogue.
 Acceptance: simulated disconnect/reconnect matrix passes; no stuck
 rooms in soak test; live suites green on staging.
 
-## Milestone 5 — UX, accessibility, localisation `[ ]`
+## Milestone 6 — UX, accessibility, localisation `[ ]`
 
 Real-device phone/tablet/desktop verification matrix, RTL visual
 verification, screen-reader pass, full log/chat localisation (structured
@@ -93,7 +189,7 @@ Acceptance: device matrix signed off with evidence; i18n completeness
 test covers all user-facing strings; accessibility checks in CI where
 automatable.
 
-## Milestone 6 — Community & social `[ ]`
+## Milestone 7 — Community & social `[ ]`
 
 Friends/DMs/invites hardening, moderation tooling (report review flow),
 block/mute consistency across surfaces, lobby chat scaling and
@@ -102,7 +198,7 @@ retention policy, profile privacy controls (friends/blocked visibility).
 Acceptance: abuse-case tests (spam, block evasion, invite flooding)
 green; moderation runbook documented.
 
-## Milestone 7 — Progression & competition `[ ]`
+## Milestone 8 — Progression & competition `[ ]`
 
 Rating/season design, achievements expansion, leaderboards integrity
 (anti-farming), ranked matchmaking quality, optional team mode 2v2 and
@@ -111,15 +207,6 @@ shipping either.
 
 Acceptance: rating maths property-tested; no client-submittable score
 path; any new mode ships only with turn/winner correctness tests.
-
-## Milestone 8 — Performance & PWA `[ ]`
-
-Bundle/load budget, Three.js scene profiling on weak phones, asset
-caching strategy, service-worker update flow, offline shell versioning,
-Core Web Vitals targets on representative devices.
-
-Acceptance: budgets measured and met or explicitly waived; SW update
-does not strand users on stale shells.
 
 ## Milestone 9 — Security & privacy `[ ]`
 
@@ -146,7 +233,12 @@ delivered with honest unverified-items list.
 - Distributed rate limiting (Redis/Upstash): no account exists; revisit
   in Milestone 9 if Saud provisions one.
 - Tournaments/clubs: need moderation + scheduling design (post-3.0 or
-  Milestone 6/7 re-evaluation).
+  Milestone 7/8 re-evaluation).
+- Milestone renumbering (12 Dec): Saud's menu-first + smoothness +
+  mobile-first feedback (#14/#16) became the new Milestone 3;
+  offline completeness moved to 4 and later milestones shifted by
+  one; the old performance/PWA milestone merged into 3 (smoothness)
+  and 4 (PWA). Nothing was dropped.
 - Voice chat/messages: cancelled by Saud — text only.
 - RTDB region migration: separate decision; turn-based play is viable
   worldwide from asia-southeast1.

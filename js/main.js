@@ -11,6 +11,11 @@ import { Board3D } from './board3d.js';
 
 const UI = window.UI;
 const I18N = window.I18N || null;
+const ErrorManager = window.ErrorManager || null;
+if (ErrorManager) {
+  ErrorManager.setToastHandler((msg) => UI.toast(msg, 'error'));
+  ErrorManager.installGlobalHandlers(window);
+}
 function t(key, vars) { return I18N ? I18N.t(key, vars) : key; }
 let lobbyRooms = [];
 let localStatsRecordedKey = null;
@@ -300,7 +305,7 @@ function processStateSync(room) {
         : UI.seatName(seat) + ' rolled three 6s — turn forfeited');
     } else {
       UI.toast(seat === mySeat()
-        ? 'Time up — auto-moved for you'
+        ? t('timeUpAutoYou')
         : UI.seatName(seat) + ' ran out of time — auto-moved');
     }
   }
@@ -382,8 +387,14 @@ function reportRulesFailure(err) {
     (room && room.state && room.state.dice ? room.state.dice.value : '');
   if (rulesFailureKey === key) return;
   rulesFailureKey = key;
-  console.error('[ludo] legal-move calculation failed; failing closed', err);
-  UI.toast('Something went wrong calculating moves — resyncing…', 'error');
+  if (ErrorManager) {
+    ErrorManager.report(err, 'legal-moves', {
+      toast: t('movesCalcError')
+    });
+  } else {
+    console.error('[ludo] legal-move calculation failed; failing closed', err);
+    UI.toast(t('movesCalcError'), 'error');
+  }
   boardCall('clearHighlights');
   currentLegal = [];
   if (activeSession && typeof activeSession.resync === 'function') {
@@ -446,13 +457,14 @@ function computeTurn() {
     banner = t('waiting') + '…';
   } else if (room.status === 'finished') {
     banner = state.winner != null
-      ? t('wins', { name: UI.seatName(state.winner) }) : 'Game over';
+      ? t('wins', { name: UI.seatName(state.winner) }) : t('gameOver');
   } else if (isMyTurn) {
     if (rulesFailed) banner = 'Resyncing…';
     else if (!state.dice) banner = t('yourTurn');
-    else if (animBacklog > 0) banner = t('youRolled', { n: state.dice.value });
-    else if (legal.length > 0) banner = t('tapPiece');
-    else banner = t('noMoves');
+    else if (animBacklog > 0 || legal.length > 0) {
+      // Always state the next action, even mid-animation (play-test G).
+      banner = t('youRolled', { n: state.dice.value }) + ' — ' + t('tapPiece');
+    } else banner = t('noMoves');
   } else if (playing) {
     const seatData = room.seats && room.seats[state.turn];
     const who = seatData && seatData.name ? seatData.name : UI.seatName(state.turn);
@@ -566,8 +578,8 @@ function renderLocalStats() {
   let stats = null;
   try { stats = JSON.parse(storageGet('ludoLocalStats') || 'null'); } catch (e) { /* none */ }
   host.textContent = stats
-    ? 'On this device: ' + stats.played + ' played · ' + stats.won +
-      ' won · ' + stats.captures + ' captures'
+    ? t('localStatsLine', { played: stats.played, won: stats.won }) +
+      ' · ' + stats.captures + ' ' + t('captures')
     : '';
 }
 
@@ -633,7 +645,7 @@ function maybeShowWinner() {
 async function doRematch(canRematch) {
   if (!activeSession) return;
   if (!canRematch) {
-    UI.toast('Waiting for the host to start a rematch');
+    UI.toast(t('waitingRematchHost'));
     return;
   }
   UI.hideWinner();
@@ -652,7 +664,7 @@ async function doRematch(canRematch) {
       }
     }
   } catch (e) {
-    UI.toast('Could not start the rematch', 'error');
+    UI.toast(t('rematchFailed'), 'error');
   }
 }
 
@@ -687,15 +699,15 @@ function roomHandlers() {
     inviteUrl: currentRoom ? inviteUrl(currentRoom.id) : '',
     onReady: (ready) => {
       roomIntent(() => activeSession.setReady(ready),
-        'Could not update ready status');
+        t('readyFailed'));
     },
     onAddBot: (seat) => {
       roomIntent(() => activeSession.addBot(seat),
-        'Could not add a bot there');
+        t('addBotFailed'));
     },
     onRemoveBot: (seat) => {
       roomIntent(() => activeSession.removeBot(seat),
-        'Could not remove that bot');
+        t('removeBotFailed'));
     },
     onStart: () => { startOnlineGame(); },
     onLeave: () => { leaveGame(); },
@@ -727,7 +739,7 @@ async function startOnlineGame() {
 async function startOnlineGameInner() {
   const filled = (currentRoom.seats || []).filter(Boolean).length;
   if (filled < 2) {
-    UI.toast('At least 2 players are needed — invite someone or add a bot');
+    UI.toast(t('needTwoInvite'));
     return;
   }
   try {
@@ -736,7 +748,7 @@ async function startOnlineGameInner() {
       UI.toast(friendlyError(activeSession, 'The game could not start yet'), 'error');
     }
   } catch (e) {
-    UI.toast('The game could not start', 'error');
+    UI.toast(t('gameStartFailed'), 'error');
   }
 }
 
@@ -745,7 +757,7 @@ async function copyInvite() {
   const url = inviteUrl(currentRoom.id);
   try {
     await navigator.clipboard.writeText(url);
-    UI.toast('Invite link copied', 'success');
+    UI.toast(t('inviteCopied'), 'success');
   } catch (e) {
     const input = document.getElementById('invite-link');
     if (input) {
@@ -753,7 +765,7 @@ async function copyInvite() {
       input.select();
       let copied = false;
       try { copied = document.execCommand('copy'); } catch (err) { copied = false; }
-      UI.toast(copied ? 'Invite link copied' : 'Copy the invite link above', copied ? 'success' : undefined);
+      UI.toast(copied ? t('inviteCopied') : t('copyInviteAbove'), copied ? 'success' : undefined);
     } else {
       UI.toast(url);
     }
@@ -771,7 +783,7 @@ function handleRoom(room, role, kind) {
       currentRoomId = null;
       if (wasLocal) destroyLocalSession();
       resetToLobby();
-      UI.toast('Room closed');
+      UI.toast(t('roomClosed'));
     }
     return;
   }
@@ -795,8 +807,9 @@ function handleRoom(room, role, kind) {
       'Join my Ludo Arena 3D room: ' + inviteUrl(room.id));
   }
   const announcer = document.getElementById('sr-announcer');
-  if (announcer && room.status === 'playing' && room.state) {
-    announcer.textContent = computeTurn().bannerText;
+  if (announcer) {
+    announcer.textContent =
+      room.status === 'playing' && room.state ? computeTurn().bannerText : '';
   }
   const logLines = room.log || [];
   const logKey = logLines.join('\n');
@@ -898,7 +911,7 @@ async function doRoll() {
       UI.toast(friendlyError(activeSession, 'That roll did not go through — try again'));
     }
   } catch (e) {
-    UI.toast('Roll failed — check your connection', 'error');
+    UI.toast(t('rollFailed'), 'error');
   } finally {
     window.setTimeout(renderHudState, 950);
   }
@@ -921,7 +934,7 @@ async function onPieceTap(seat, piece) {
       updateTurnUi();
     }
   } catch (e) {
-    UI.toast('Move failed — check your connection', 'error');
+    UI.toast(t('moveFailed'), 'error');
     updateTurnUi();
   }
 }
@@ -973,7 +986,7 @@ const lobbyRoomHandlers = {
 };
 
 const BUSY_BUTTONS = [
-  ['btn-quick', 'Finding a game…'],
+  ['btn-quick', t('findingGame')],
   ['btn-create', 'Creating…'],
   ['btn-vs-computer', 'Starting…']
 ];
@@ -1012,14 +1025,14 @@ async function withBusy(fn) {
 
 function requireOnline() {
   if (onlineAvailable && onlineSession) return true;
-  UI.toast('Online play is being set up — vs Computer works now');
+  UI.toast(t('onlineSetupNote'));
   return false;
 }
 
 async function enterOnlineRoom(action, failureMessage) {
   if (!requireOnline()) return;
   if (activeSession) {
-    UI.toast('Leave your current game first');
+    UI.toast(t('leaveCurrentFirst'));
     return;
   }
   await withBusy(async () => {
@@ -1078,14 +1091,14 @@ function createOnlineRoom() {
   // an apostrophe the server's name validation rejects.)
   const name = input ? input.value.trim() : '';
   const options = readRoomOptions();
-  enterOnlineRoom((s) => s.createRoom(name, options), 'Could not create the room — try again');
+  enterOnlineRoom((s) => s.createRoom(name, options), t('createRoomFailed'));
 }
 
 function reclaimOnlineRoom(roomId, secret) {
   if (!ensureName(() => reclaimOnlineRoom(roomId, secret))) return;
   enterOnlineRoom(
     (s) => s.reclaimSeat(roomId, secret),
-    'That rejoin code does not match this room'
+    t('rejoinMismatch')
   );
 }
 
@@ -1094,18 +1107,19 @@ function joinOnlineRoom(roomId, spectate) {
   if (!ensureName(() => joinOnlineRoom(roomId, spectate))) return;
   enterOnlineRoom(
     (s) => (spectate ? s.spectateRoom(roomId) : s.joinRoom(roomId)),
-    spectate ? 'Could not open that room to watch' : 'Could not join that room — it may be full'
+    spectate ? t('watchRoomFailed') : t('joinRoomFailed')
   );
 }
 
 async function playVsComputer() {
   if (!ensureName(playVsComputer)) return;
   if (activeSession) {
-    UI.toast('Leave your current game first');
+    UI.toast(t('leaveCurrentFirst'));
     return;
   }
-  if (!window.Net || typeof window.Net.memoryTransport !== 'function') {
-    UI.toast('Vs Computer is unavailable right now', 'error');
+  if (!window.LocalTransport ||
+      typeof window.LocalTransport.createLocalTransportOn !== 'function') {
+    UI.toast(t('vsUnavailable'), 'error');
     return;
   }
   await withBusy(async () => {
@@ -1114,8 +1128,9 @@ async function playVsComputer() {
     localStarting = true;
     let setupSession = null;
     try {
-      const transport = window.Net.memoryTransport();
-      localSession = window.Net.createSession(transport, { uid: myUid, name: myName });
+      const transport = window.LocalTransport.sharedTree();
+      localSession = window.LocalTransport.createLocalTransportOn(
+        transport, { uid: myUid, name: myName });
       activeSession = localSession;
       activeKind = 'local';
       localRoomUnsub = subscribeRoom(localSession, 'local');
@@ -1132,7 +1147,7 @@ async function playVsComputer() {
         // picker, a throwaway setup host fills every seat except the chosen
         // one, we join into the chosen seat, then the setup host leaves —
         // host migrates to us and Red becomes a bot like the rest.
-        setupSession = window.Net.createSession(transport, {
+        setupSession = window.LocalTransport.createLocalTransportOn(transport, {
           uid: myUid + '-setup',
           name: 'Computer'
         });
@@ -1163,10 +1178,11 @@ async function playVsComputer() {
       const room = typeof localSession.room === 'function' ? localSession.room() : null;
       if (room) handleRoom(room, localSession.role(), 'local');
       if (humanSeat !== selectedSeat) {
-        UI.toast('Playing as ' + UI.seatName(humanSeat));
+        UI.toast(t('playingAs', { color: UI.seatName(humanSeat) }));
       }
     } catch (e) {
-      console.warn('[ludo] vs-computer setup failed', e);
+      if (ErrorManager) ErrorManager.report(e, 'vs-computer-setup');
+      else console.warn('[ludo] vs-computer setup failed', e);
       if (setupSession) {
         try { setupSession.destroy(); } catch (err) { /* ignore */ }
       }
@@ -1175,7 +1191,7 @@ async function playVsComputer() {
       activeKind = null;
       destroyLocalSession();
       resetToLobby();
-      UI.toast('Could not start the computer game', 'error');
+      UI.toast(t('computerStartFailed'), 'error');
     }
   });
 }
@@ -1190,7 +1206,8 @@ function createOnlineSession() {
     UI.renderRooms([], lobbyRoomHandlers);
     return;
   }
-  if (!window.Net || typeof window.Net.createOnlineSession !== 'function' ||
+  if (!window.OnlineTransport ||
+      typeof window.OnlineTransport.createOnlineTransport !== 'function' ||
       typeof window.firebase === 'undefined') {
     // Configured, but the SDK CDN or net layer failed to load.
     onlineAvailable = false;
@@ -1199,7 +1216,7 @@ function createOnlineSession() {
     return;
   }
   try {
-    onlineSession = window.Net.createOnlineSession({
+    onlineSession = window.OnlineTransport.createOnlineTransport({
       config: window.FIREBASE_CONFIG,
       name: isValidName(myName) ? myName : 'Player',
       rules: window.LudoRules,
@@ -1211,7 +1228,7 @@ function createOnlineSession() {
     // Anonymous sign-in + presence. If it fails (offline, /api down),
     // online actions toast a friendly error; vs Computer still works.
     Promise.resolve(onlineSession.joinPresence()).catch(() => {
-      UI.toast('Online sign-in failed — check your connection', 'error');
+      UI.toast(t('onlineSignInFailed'), 'error');
     });
     onlineSession.onOnline((count) => {
       const n = typeof count === 'number' ? count : count && count.count;
@@ -1221,10 +1238,10 @@ function createOnlineSession() {
       // Lifecycle states: connecting / reconnecting / recovering /
       // failed / connected — surfaced on the existing banner + pill.
       const stateText = {
-        connecting: 'Connecting… online play needs a connection.',
-        reconnecting: 'Reconnecting… online play needs a connection.',
-        recovering: 'Back online — resyncing your game…',
-        failed: 'Online sign-in failed — check your connection. Vs Computer still works.'
+        connecting: t('connectingNote'),
+        reconnecting: t('reconnectingNote'),
+        recovering: t('backOnlineResync'),
+        failed: t('onlineFailedVsWorks')
       };
       onlineSession.onConnectionState((state) => {
         const pill = document.getElementById('online-pill');
@@ -1299,12 +1316,12 @@ function bindUi() {
         return;
       }
       if (!isValidName(value)) {
-        UI.toast('Names need 2–16 characters');
+        UI.toast(t('nameLength'));
         lobbyName.value = myName;
         return;
       }
       setNameEverywhere(value);
-      UI.toast('Name saved', 'success');
+      UI.toast(t('nameSaved'), 'success');
     });
     lobbyName.addEventListener('keydown', (event) => {
       if (event.key === 'Enter') lobbyName.blur();
@@ -1318,7 +1335,7 @@ function bindUi() {
         document.exitFullscreen().catch(() => {});
       } else if (document.documentElement.requestFullscreen) {
         document.documentElement.requestFullscreen().catch(() => {
-          UI.toast('Fullscreen is not available here');
+          UI.toast(t('fullscreenUnavailable'));
         });
       }
     });
@@ -1440,9 +1457,22 @@ function setLanguage(code) {
   I18N.applyStatic(document);
   const langSelect = document.getElementById('lang-select');
   if (langSelect) langSelect.value = I18N.lang();
+  // Re-render every dynamic surface so no stale-language labels remain
+  // (play-test B: leaderboard add/report, rooms, featured, profile).
+  UI.renderRooms(lobbyRooms, lobbyRoomHandlers);
+  renderLocalStats();
+  if (onlineSession && typeof onlineSession.onlineCount === 'function') {
+    UI.renderOnline(onlineSession.onlineCount());
+  }
+  if (window.Community && window.Community.refreshLanguage) {
+    window.Community.refreshLanguage(lobbyRooms);
+  }
   if (currentRoom) {
     UI.renderLog(currentRoom.log || []);
     renderHudState();
+    if (window.Community) {
+      window.Community.renderRoomChat(currentRoom, currentRole);
+    }
   }
 }
 function wireCommunity() {
@@ -1477,7 +1507,7 @@ function loadingProgress(pct, text) {
   if (label && text) label.textContent = text;
 }
 function hideLoading() {
-  loadingProgress(100, 'Ready');
+  loadingProgress(100, t('readyLoading'));
   const screen = document.getElementById('loading-screen');
   if (screen) {
     window.setTimeout(() => {
@@ -1490,7 +1520,7 @@ function hideLoading() {
 /* ---------------- boot ---------------- */
 
 function boot() {
-  loadingProgress(25, 'Building the arena…');
+  loadingProgress(25, t('buildingArena'));
   if (I18N) {
     I18N.setLang(I18N.detect());
     I18N.applyStatic(document);
@@ -1508,7 +1538,7 @@ function boot() {
   createOnlineSession();
   if (window.Community) window.Community.start();
   startTimerLoop();
-  loadingProgress(85, 'Almost there…');
+  loadingProgress(85, t('almostThere'));
   if ('serviceWorker' in navigator &&
       (window.location.protocol === 'https:' ||
        window.location.hostname === 'localhost')) {
@@ -1524,7 +1554,7 @@ function boot() {
     window.history.replaceState(null, '', window.location.pathname +
       '?room=' + encodeURIComponent(inviteRoom));
     if (!onlineAvailable) {
-      UI.toast('Online play is being set up — vs Computer works now');
+      UI.toast(t('onlineSetupNote'));
     } else if (isValidName(myName)) {
       reclaimOnlineRoom(inviteRoom, { token: rejoinMatch[1] });
     } else {
@@ -1534,7 +1564,7 @@ function boot() {
     }
   } else if (inviteRoom) {
     if (!onlineAvailable) {
-      UI.toast('Online play is being set up — vs Computer works now');
+      UI.toast(t('onlineSetupNote'));
       setUrlRoom(null);
     } else if (isValidName(myName)) {
       joinOnlineRoom(inviteRoom, false);

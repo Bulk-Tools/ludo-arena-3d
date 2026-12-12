@@ -376,6 +376,9 @@ input { font-family: inherit; }
   letter-spacing: 0.04em;
   pointer-events: none;
 }
+/* Footer links must receive clicks (play-test: Privacy covered). */
+.lobby-footer.lobby-links { pointer-events: auto; }
+.lobby-links .link-btn { pointer-events: auto; cursor: pointer; }
 
 /* Colour picker */
 .color-picker { display: flex; align-items: center; gap: 12px; padding: 2px 0 4px; }
@@ -647,7 +650,7 @@ input { font-family: inherit; }
 .player-sub {
   display: flex;
   align-items: center;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   white-space: nowrap;
   gap: 7px;
   margin-top: 3px;
@@ -1269,7 +1272,8 @@ input { font-family: inherit; }
   font-size: 14px; line-height: 1.45; padding: 4px 2px;
 }
 .lobby-chat-lines { height: 190px; margin-bottom: 10px; }
-.chat-line { overflow-wrap: anywhere; }
+.chat-line { overflow-wrap: anywhere; display: flex; align-items: baseline; gap: 4px; flex-wrap: wrap; }
+.chat-line .btn-small { flex: none; padding: 1px 7px; font-size: 12px; line-height: 1.5; }
 .chat-line.is-mine { color: var(--gold-bright); }
 .chat-name {
   background: none; border: none; color: var(--gold-bright); font-weight: 700;
@@ -1277,7 +1281,9 @@ input { font-family: inherit; }
 }
 .chat-panel {
   position: fixed; right: calc(14px + var(--safe-right));
-  bottom: calc(14px + var(--safe-bottom)); z-index: 60; width: min(320px, calc(100vw - 28px));
+  /* Above the dice button (bottom-right) so chat can never cover
+     Roll/Leave at any size (play-test major A). */
+  bottom: calc(152px + var(--safe-bottom)); z-index: 60; width: min(320px, calc(100vw - 28px));
   background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
   box-shadow: var(--shadow); backdrop-filter: blur(10px);
 }
@@ -1446,7 +1452,7 @@ html, body { height: 100vh; height: 100dvh; overflow-x: hidden; }
   }
   .chat-panel {
     right: calc(10px + var(--safe-right));
-    bottom: calc(10px + var(--safe-bottom));
+    bottom: calc(108px + var(--safe-bottom));
     width: min(270px, 42vw);
     max-height: calc(100dvh - 20px);
   }
@@ -1456,4 +1462,38 @@ html, body { height: 100vh; height: 100dvh; overflow-x: hidden; }
   .lobby-wrap { padding-top: calc(64px + var(--safe-top)); }
   .hero { padding: 12px 18px; margin-bottom: 14px; }
   .screen-room { padding-top: calc(58px + var(--safe-top)); }
+}
+
+/* Room-chat role tags (Saud 12 Dec: players vs spectators clear). */
+.chat-role-tag {
+  flex: none; font-size: 10.5px; font-weight: 800; letter-spacing: .04em;
+  padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border-soft);
+  color: var(--ivory); white-space: nowrap;
+}
+.chat-role-tag.seat-0 { background: rgba(217,43,31,.35); }
+.chat-role-tag.seat-1 { background: rgba(21,153,71,.35); }
+.chat-role-tag.seat-2 { background: rgba(240,165,0,.35); }
+.chat-role-tag.seat-3 { background: rgba(31,102,209,.35); }
+.chat-role-tag.is-spectator { background: rgba(255,255,255,.08); color: var(--muted); }
+
+/* Mobile-first (Saud 12 Dec): game primary, chat a collapsed pill /
+   bottom sheet that never hides board+dice; Play first in lobby. */
+@media (max-width: 760px) {
+  .hero { padding: 12px 16px 14px; margin-bottom: 14px; }
+  .hero-title { font-size: clamp(34px, 10vw, 48px); }
+  .hero-tagline { font-size: 14.5px; margin-top: 8px; }
+  .lobby-wrap { padding-top: calc(64px + var(--safe-top)); }
+  /* Expanded room chat = bottom sheet over lower part only. */
+  .chat-panel:has(#chat-body:not([hidden])) {
+    left: calc(10px + var(--safe-left));
+    right: calc(10px + var(--safe-right));
+    width: auto;
+    bottom: calc(118px + var(--safe-bottom));
+    max-height: 46dvh;
+  }
+  [dir="rtl"] .chat-panel:has(#chat-body:not([hidden])) {
+    left: calc(10px + var(--safe-left));
+    right: calc(10px + var(--safe-right));
+  }
+  .chat-body .chat-lines { height: min(160px, 26dvh); }
 }

@@ -73,8 +73,9 @@
     while (node.firstChild) node.removeChild(node.firstChild);
   }
 
+  var SEAT_KEYS = ['colorRed', 'colorGreen', 'colorYellow', 'colorBlue'];
   function seatName(seat) {
-    return SEAT_NAMES[seat] || 'Player';
+    return SEAT_KEYS[seat] ? t(SEAT_KEYS[seat]) : t('player');
   }
   var SEAT_SYMBOLS = ['★', '●', '▲', '◆'];
   function seatSymbol(seat) { return SEAT_SYMBOLS[seat] || ''; }
@@ -92,7 +93,7 @@
     if (!options) return '';
     var parts = [];
     if (options.piecesPerPlayer && options.piecesPerPlayer !== 4) {
-      parts.push(options.piecesPerPlayer + ' pieces');
+      parts.push(t('piecesSummary', { n: options.piecesPerPlayer }));
     }
     if (options.turnSeconds && options.turnSeconds !== 30) {
       parts.push(options.turnSeconds + 's turns');
@@ -135,6 +136,8 @@
 
   // name: 'lobby' | 'room' | 'hud'  (winner + name modal are overlays)
   function showScreen(name) {
+    var announcer = $('#sr-announcer');
+    if (announcer) announcer.textContent = '';
     var lobby = $('#screen-lobby');
     var room = $('#screen-room');
     var hud = $('#hud');
@@ -157,17 +160,18 @@
     var label = $('#online-count');
     if (!pill || !label) return;
     if (count == null || !isFinite(count)) {
-      pill.classList.add('is-offline');
-      label.textContent = 'Offline';
+      // No presence snapshot yet: placeholder, not a false 0/Offline.
+      pill.classList.remove('is-offline');
+      label.textContent = '— ' + t('online');
     } else {
       pill.classList.remove('is-offline');
-      label.textContent = count + ' online';
+      label.textContent = count + ' ' + t('online');
     }
   }
 
   function renderNameButton(name) {
     var label = $('#name-btn-label');
-    if (label) label.textContent = name || 'Set name';
+    if (label) label.textContent = name || t('setName');
     var input = $('#lobby-name-input');
     if (input && document.activeElement !== input) input.value = name || '';
   }
@@ -177,7 +181,7 @@
     if (!btn) return;
     btn.classList.toggle('is-muted', !!muted);
     btn.setAttribute('aria-pressed', muted ? 'true' : 'false');
-    btn.setAttribute('aria-label', muted ? 'Unmute sound' : 'Mute sound');
+    btn.setAttribute('aria-label', muted ? t('sound') : t('sound'));
   }
 
   function setOnlineAvailable(available) {
@@ -239,18 +243,18 @@
         }));
       }
 
-      var metaParts = [filled + '/4 players'];
+      var metaParts = [t('playersCount', { n: filled })];
       var optSummary = optionsSummary(room.options);
       if (optSummary) metaParts.push(optSummary);
       var host = hostName(room);
-      if (host) metaParts.push('Host: ' + host);
+      if (host) metaParts.push(t('hostIs', { name: host }));
       if (room.spectatorCount) {
         metaParts.push(room.spectatorCount + ' watching');
       }
 
       var joinBtn = el('button', {
         class: 'btn btn-primary btn-small',
-        text: canJoin ? 'Join' : (status === 'playing' ? 'In game' : 'Full'),
+        text: canJoin ? t('join') : (status === 'playing' ? t('inGame') : t('full')),
         attrs: { type: 'button' },
         on: {
           click: function () {
@@ -262,7 +266,7 @@
 
       var watchBtn = el('button', {
         class: 'btn btn-ghost btn-small',
-        text: 'Watch',
+        text: t('watch'),
         attrs: { type: 'button' },
         on: {
           click: function () {
@@ -273,10 +277,10 @@
 
       var card = el('article', { class: 'room-card' }, [
         el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' } }, [
-          el('div', { class: 'room-card-name', text: room.name || 'Ludo room', title: room.name || '' }),
+          el('div', { class: 'room-card-name', text: room.name || t('ludoRoom'), title: room.name || '' }),
           el('span', {
             class: 'status-pill' + (status !== 'waiting' ? ' is-' + status : ''),
-            text: status === 'waiting' ? 'Waiting' : status === 'playing' ? 'Playing' : 'Finished'
+            text: status === 'waiting' ? t('waiting') : status === 'playing' ? t('playing') : t('finished')
           })
         ]),
         pips,
@@ -295,13 +299,13 @@
     if (!room) return;
 
     var title = $('#room-title');
-    if (title) title.textContent = room.name || 'Ludo room';
+    if (title) title.textContent = room.name || t('ludoRoom');
     var code = $('#room-code');
     if (code) code.textContent = room.id || '—';
     var status = $('#room-status');
     if (status) {
       var st = room.status || 'waiting';
-      status.textContent = st === 'waiting' ? 'Waiting' : st === 'playing' ? 'Playing' : 'Finished';
+      status.textContent = st === 'waiting' ? t('waiting') : st === 'playing' ? t('playing') : t('finished');
       status.className = 'status-pill' + (st !== 'waiting' ? ' is-' + st : '');
     }
     var invite = $('#invite-link');
@@ -316,15 +320,15 @@
       var tags = el('div', { class: 'seat-tags' });
       if (seatData) {
         if (room.host && seatData.uid === room.host) {
-          tags.appendChild(el('span', { class: 'tag tag-host', text: 'Host' }));
+          tags.appendChild(el('span', { class: 'tag tag-host', text: t('host') }));
         }
-        if (seatData.bot) tags.appendChild(el('span', { class: 'tag tag-bot', text: 'Bot' }));
-        if (isMe) tags.appendChild(el('span', { class: 'tag tag-you', text: 'You' }));
+        if (seatData.bot) tags.appendChild(el('span', { class: 'tag tag-bot', text: t('bot') }));
+        if (isMe) tags.appendChild(el('span', { class: 'tag tag-you', text: t('you') }));
         // Bots are always ready to start; humans show their real state.
         if (seatData.bot || seatData.ready) {
-          tags.appendChild(el('span', { class: 'tag tag-ready', text: 'Ready' }));
+          tags.appendChild(el('span', { class: 'tag tag-ready', text: t('ready') }));
         } else {
-          tags.appendChild(el('span', { class: 'tag tag-notready', text: 'Not ready' }));
+          tags.appendChild(el('span', { class: 'tag tag-notready', text: t('notReady') }));
         }
       }
 
@@ -332,14 +336,14 @@
       if (role.host && !seatData) {
         action = el('button', {
           class: 'btn btn-ghost btn-small',
-          text: 'Add Bot',
+          text: t('addBot'),
           attrs: { type: 'button' },
           on: { click: function () { if (handlers.onAddBot) handlers.onAddBot(seat); } }
         });
       } else if (role.host && seatData && seatData.bot) {
         action = el('button', {
           class: 'btn btn-ghost btn-small',
-          text: 'Remove',
+          text: t('remove'),
           attrs: { type: 'button' },
           on: { click: function () { if (handlers.onRemoveBot) handlers.onRemoveBot(seat); } }
         });
@@ -361,7 +365,7 @@
                  (seatData.name || 'Player') +
                  (seatData.level ? '  ·  Lv ' + seatData.level : '') +
                  (seatData.rating ? '  ·  ' + seatData.rating : ''))
-              : 'Empty seat'
+              : t('emptySeat')
           })
         ]),
         tags,
@@ -373,7 +377,7 @@
     var optLine = $('#room-options-line');
     if (optLine) {
       var summary = optionsSummary(room.options);
-      optLine.textContent = summary ? 'Options: ' + summary : '';
+      optLine.textContent = summary ? t('optionsSummary', { summary: summary }) : '';
       optLine.hidden = !summary;
     }
     var spec = $('#spectator-line');
@@ -381,19 +385,19 @@
       var n = room.spectatorCount || 0;
       spec.textContent = n > 0
         ? n + (n === 1 ? ' spectator watching' : ' spectators watching')
-        : 'No spectators yet — anyone with the invite link can watch.';
+        : t('noSpectators');
     }
 
     var hint = $('#room-hint');
     if (hint) {
       if (role.spectator) {
-        hint.textContent = 'You are spectating. The game will appear here when it starts.';
+        hint.textContent = t('hintSpectating');
       } else if (role.host && filled < 2) {
-        hint.textContent = 'Waiting for at least one more player — or add a bot.';
+        hint.textContent = t('hintNeedPlayer');
       } else if (role.host) {
-        hint.textContent = 'Everyone in? Start the game when you are ready.';
+        hint.textContent = t('hintStartWhenReady');
       } else {
-        hint.textContent = 'Waiting for the host to start the game…';
+        hint.textContent = t('hintWaitingHost');
       }
     }
 
@@ -404,7 +408,7 @@
       var isReady = !!(mySeatData && mySeatData.ready);
       readyBtn.classList.toggle('is-ready', isReady);
       var readyLabel = $('#btn-ready-label');
-      if (readyLabel) readyLabel.textContent = isReady ? 'Ready!' : 'Ready';
+      if (readyLabel) readyLabel.textContent = isReady ? t('readyBang') : t('ready');
       readyBtn.onclick = function () {
         if (handlers.onReady) handlers.onReady(!isReady);
       };
@@ -414,7 +418,7 @@
     if (startBtn) {
       startBtn.hidden = !role.host;
       startBtn.disabled = filled < 2;
-      startBtn.title = filled < 2 ? 'At least 2 players are needed' : 'Start the game';
+      startBtn.title = filled < 2 ? t('needTwoPlayers') : t('startGame');
       startBtn.onclick = function () {
         if (handlers.onStart) handlers.onStart();
       };
@@ -527,13 +531,13 @@
       }
 
       var subChildren = [pips, el('span', {
-        class: 'home-count', text: done + '/' + totalPieces + ' home'
+        class: 'home-count', text: t('homeCount', { done: done, total: totalPieces })
       })];
       if (seatData && seatData.level) {
         subChildren.push(el('span', { class: 'tag tag-level', text: 'Lv ' + seatData.level }));
       }
-      if (seatData && seatData.bot) subChildren.push(el('span', { class: 'tag tag-bot', text: 'Bot' }));
-      if (isMe) subChildren.push(el('span', { class: 'tag tag-you', text: 'You' }));
+      if (seatData && seatData.bot) subChildren.push(el('span', { class: 'tag tag-bot', text: t('bot') }));
+      if (isMe) subChildren.push(el('span', { class: 'tag tag-you', text: t('you') }));
       if (isTurn && !uiState.myTurn) {
         subChildren.push(el('span', { class: 'thinking', attrs: { 'aria-label': 'thinking' } }, [
           el('i'), el('i'), el('i')
@@ -553,7 +557,7 @@
             text: seatData
               ? ((flagEmoji(seatData.flag) ? flagEmoji(seatData.flag) + ' ' : '') +
                  (seatData.name || seatName(seat)))
-              : seatName(seat) + ' — empty',
+              : t('seatEmpty', { color: seatName(seat) }),
             title: seatData ? (seatData.name || '') : ''
           }),
           el('div', { class: 'player-sub' }, subChildren)
@@ -585,7 +589,7 @@
       var specText = $('#spectator-banner-text');
       if (specText && role.spectator) {
         var n = room.spectatorCount || 0;
-        specText.textContent = 'Spectating' + (n > 1 ? ' — ' + n + ' watching' : '');
+        specText.textContent = t('spectating') + (n > 1 ? ' — ' + t('spectatorsCount', { n: n }) : '');
       }
     }
 
@@ -606,10 +610,10 @@
   }
 
   function defaultBanner(room, role, uiState) {
-    if (room.status === 'finished') return 'Game over';
+    if (room.status === 'finished') return t('gameOver');
     if (room.status !== 'playing' || !room.state) return 'Waiting…';
     if (uiState.myTurn) {
-      return uiState.canMovePieces ? 'Tap a glowing piece' : 'Your turn — roll!';
+      return uiState.canMovePieces ? t('tapPiece') : t('yourTurn');
     }
     var seatData = room.seats && room.seats[room.state.turn];
     var who = seatData && seatData.name ? seatData.name : seatName(room.state.turn);
@@ -620,7 +624,11 @@
     var wrap = $('#move-log');
     var list = $('#log-lines');
     if (!wrap || !list) return;
-    var shown = (lines || []).slice(-6);
+    var deduped = (lines || []).filter(function (line, i, arr) {
+      return !(i > 0 && line === arr[i - 1] &&
+        String(line).indexOf('ran out of time') !== -1);
+    });
+    var shown = deduped.slice(-6);
     wrap.classList.toggle('is-empty', shown.length === 0);
     clear(list);
     shown.forEach(function (line, i) {
@@ -646,14 +654,14 @@
     var name = $('#winner-name');
     if (name) {
       name.textContent = info.isMe
-        ? 'Congratulations, ' + (info.name || 'champion') + '!'
+        ? t('congratulations', { name: info.name || t('champion') })
         : (info.name || seatName(info.seat));
     }
     var stats = $('#winner-stats');
     if (stats) {
       var parts = [];
       if (info.moves != null) {
-        parts.push('Finished in ' + info.moves + (info.moves === 1 ? ' move' : ' moves'));
+        parts.push(t('finishedInMoves', { n: info.moves }));
       }
       if (info.durationSec != null) {
         var mins = Math.floor(info.durationSec / 60);
@@ -667,7 +675,7 @@
         parts.push((info.ratingDelta >= 0 ? '+' : '') + info.ratingDelta + ' rating');
       }
       if (info.achievements && info.achievements.length) {
-        parts.push('Badge: ' + info.achievements.join(', '));
+        parts.push(t('badgeEarned', { badges: info.achievements.join(', ') }));
       }
       stats.textContent = parts.join('  ·  ');
     }
@@ -681,7 +689,7 @@
     if (rematch) {
       rematch.disabled = !info.canRematch;
       var label = $('#btn-rematch-label');
-      if (label) label.textContent = info.canRematch ? 'Rematch' : 'Waiting for host…';
+      if (label) label.textContent = info.canRematch ? t('rematch') : t('waitingHost');
       rematch.onclick = function () {
         if (handlers.onRematch) handlers.onRematch();
       };

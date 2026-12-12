@@ -4,6 +4,84 @@ All notable changes to Ludo Arena 3D are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.2.0] - 2026-12-12
+
+Milestone 2 (shared core hardening) of the 3.0 programme, plus the
+fix pack from the 26-minute screenshot play-test of live v2.1.0 and
+Saud's live phone feedback (12 Dec 14:31 menu-first/smoothness —
+roadmapped as Milestone 3; 14:33 mobile-first + chat role tags —
+fixed here; 14:34 instruction register — `docs/INSTRUCTIONS.md`).
+
+### Added
+- Shared pure modules, single source of truth for client + server:
+  `js/core/game-config.js` (options/presets/emotes/avatars/report
+  reasons), `js/core/validation.js` (payload validators, cleaning,
+  profanity filter), `js/core/dice-orientation.js` (die settle
+  mapping). Duplicated validation/options code deleted from the game
+  service and client; rule logic verified not duplicated anywhere.
+- Transport interface `js/transport/transport.js` with
+  `online-transport.js` + `local-transport.js` adapters; the UI
+  talks only to the contract (prepares pass-and-play, Milestone 4).
+- `js/services/error-manager.js`: central client error log/toast/
+  resync triggers + global handlers.
+- `docs/CONTRACTS.md`: typed contracts for all 28 `/api` actions,
+  state schema, transport interface.
+- `docs/INSTRUCTIONS.md`: Saud's instruction register — every
+  instruction from the beginning (#1–17), categorized, with status;
+  appended on every new instruction from now on.
+- `tests/fuzz.test.js` (778,224 checks, ~1 s): seeded property tests
+  for the rules engine (84 random legal games, 27,506 moves, option
+  variants incl. bounce-back/pieces 2–4) and payload validators
+  (malformed inputs never throw), dice orientation, transport
+  contract, i18n parity/hardcoded-string scan. Wired into
+  `npm test` + `test:unit`.
+- Room-chat role tags: seated players show seat symbol + colour
+  (★●▲◆, colour-blind safe) and a Host tag; spectators show
+  "👁 Spectator". `role`/`host` are derived server-side at send time;
+  a spoofed role in the payload is ignored (tested).
+
+### Fixed (play-test fix pack A–N + mobile feedback)
+- A: room chat starts collapsed at every size and its panel no
+  longer covers the dice/Roll/Leave controls.
+- B: complete i18n coverage for all 9 languages (+138 keys; every
+  user-facing string wired; language switch re-renders rooms, stats,
+  leaderboards, community and room chat — no stale labels).
+- C: lobby/room chat duplicates removed — stable message ids,
+  idempotent snapshot rendering, server-side dedupe.
+- D: zero-game profiles hidden from leaderboards (data kept).
+- E: movable-piece highlight is now white-cyan with a constant ring
+  and opacity floor (never fully off, distinct from seat colours).
+- F: piece tapping — larger hit proxies + nearest-highlighted-piece
+  fallback; stacked pieces individually tappable.
+- G: banner always shows the next action, atomic with the button.
+- H: 3D die settle orientation mapping extracted to a pure module
+  and unit-tested for all 6 values.
+- I: "YOU" badge no longer clipped at the player-card edge.
+- J: duplicate auto-move log lines deduped (server + client).
+- K: footer Privacy button clickable again (overlay pointer-events).
+- L: online count shows a placeholder until the first presence
+  snapshot instead of 0.
+- M: chat mute pill sits inline with the message.
+- N: stale "Your turn" live-region text cleared on screen change.
+- Mobile-first: compact hero (Play in the first screenful), expanded
+  chat is a bottom sheet that keeps board + dice visible, lobby
+  order is Play first, chat never first. Root cause of Saud seeing
+  chat instead of the game: chat default-open on wide/landscape
+  viewports with its panel over the dice area.
+- Chat `id`/`role`/`host` now survive room normalisation across
+  transactions (found by the new role-tag tests), re-validated on
+  read so stored data cannot fake a player tag.
+
+### Changed
+- Roadmap: Milestone 3 is now "Menu-first UX + 3D/mobile quality +
+  smoothness" (Saud 14:31/14:33); offline completeness moved to
+  Milestone 4, later milestones shifted, old performance/PWA merged
+  into 3/4 — nothing dropped. Game-coordinator extraction deferred
+  to Milestone 4 with reasons recorded.
+- Validate script also checks SW shell completeness vs `index.html`,
+  cache-name/version sync, contract/register docs, fuzz wiring.
+- Service-worker cache bumped to `ludo-arena-v2.2.0`.
+
 ## [2.1.0] - 2026-12-12
 
 Milestone 1 (core stabilisation) of the 3.0 programme; Milestone 0
