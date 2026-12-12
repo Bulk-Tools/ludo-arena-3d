@@ -2468,13 +2468,25 @@ html[lang="ur"] .auto-roll-chip { line-height: 1.7; padding-bottom: 10px; }
   top: auto;
   bottom: calc(24px + var(--safe-bottom));
 }
+/* v3.1.4: reserve clears even a wrapped two-line banner (bottom
+   offset + ~124px banner + gap) so Live rooms buttons at max
+   scroll are never under it pre-acceptance; scroll-padding keeps
+   focus/scrollIntoView landings clear too. The bottom-nav layout
+   runs to 899px (side rail starts at 900px), so the raised banner
+   offset must too — at 761-899px it previously sat on the nav. */
 body.has-update-banner .lobby-wrap {
-  padding-bottom: calc(128px + var(--safe-bottom));
+  padding-bottom: calc(164px + var(--safe-bottom));
 }
-@media (max-width: 760px) {
+body.has-update-banner .screen-lobby {
+  scroll-padding-bottom: calc(164px + var(--safe-bottom));
+}
+@media (max-width: 899px) {
   .update-banner { top: auto; bottom: calc(92px + var(--safe-bottom)); }
   body.has-update-banner .lobby-wrap {
-    padding-bottom: calc(196px + var(--safe-bottom));
+    padding-bottom: calc(232px + var(--safe-bottom));
+  }
+  body.has-update-banner .screen-lobby {
+    scroll-padding-bottom: calc(232px + var(--safe-bottom));
   }
 }
 body[data-screen="lobby"] .topbar {

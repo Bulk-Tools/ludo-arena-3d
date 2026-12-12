@@ -379,7 +379,7 @@
     </div>
     </div><!-- /me panel -->
 
-    <p class="lobby-footer"><span data-i18n="noSignIn">No sign-in. Free to play.</span> · <span id="app-version" class="app-version">v3.1.3</span></p>
+    <p class="lobby-footer"><span data-i18n="noSignIn">No sign-in. Free to play.</span> · <span id="app-version" class="app-version">v3.1.4</span></p>
     <p class="lobby-footer lobby-links">
       <button id="btn-privacy" class="link-btn" type="button" data-i18n="privacy">Privacy</button> ·
       <button id="btn-fairplay" class="link-btn" type="button" data-i18n="fairPlay">Fair Play</button>
@@ -510,12 +510,17 @@
             aria-pressed="true" hidden>
       <span id="auto-roll-chip-label" data-i18n="autoRollOffline">Auto-roll offline</span>
     </button>
-    <button id="dice-btn" class="dice-btn" type="button" aria-label="Roll the dice" data-i18n-aria="rollDiceAria" disabled>
+    <!-- Dice aria-label/label/disabled are owned solely by UI.renderDice
+       from the same canRoll fact (v3.1.4); no data-i18n attrs here,
+       so a language switch can only stamp the neutral "Dice" (never
+       "Roll the dice") onto it, and setLanguage re-renders the HUD.
+       Initial state: disabled + neutral "Dice". -->
+    <button id="dice-btn" class="dice-btn" type="button" aria-label="Dice" data-i18n-aria="diceAria" disabled>
       <span id="dice-face" class="dice-face" aria-hidden="true">
         <span id="dice-pips" class="dice-pips"></span>
         <span id="dice-idle" class="dice-idle">?</span>
       </span>
-      <span id="dice-label" class="dice-label" data-i18n="roll">Roll</span>
+      <span id="dice-label" class="dice-label" data-i18n="diceAria">Dice</span>
     </button>
   </div>
 </section>

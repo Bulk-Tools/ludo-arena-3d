@@ -177,7 +177,7 @@ check(G.clampPos(99) === 56 && G.clampPos(-9) === -1 &&
   check(index.includes('js/core/board-geometry.js'),
     'index loads board geometry');
   check(index.includes('home-profile-strip'), 'home profile strip in index');
-  check(index.includes('>v3.1.3<'), 'footer v3.1.3');
+  check(index.includes('>v3.1.4<'), 'footer v3.1.4');
 
   const community = read('js/community.js');
   check(community.includes("t('boardFast2d')") &&
@@ -277,6 +277,44 @@ check(G.clampPos(99) === 56 && G.clampPos(-9) === -1 &&
     main.includes('leftRoomIds.add(currentRoomId)') &&
     main.includes('filter((r) => !leftRoomIds.has(r.id))'),
     'v3.1.3: screen change scrolls top, left room filtered from Live rooms');
+}
+
+/* ---- v3.1.4 dice-state + update-banner fixes ---- */
+{
+  const css = read('css/style.css');
+  const main = read('js/main.js');
+  const ui = read('js/ui.js');
+  const index = read('index.html');
+  // canRoll is the single dice-control fact: not gated on animation
+  // backlog / roll lock, so on "Your turn" the pulsing Roll label,
+  // aria-label and disabled state always agree.
+  check(/const canRoll = isMyTurn && !state\.dice && !rulesFailed;/.test(main) &&
+    !/canRoll =[^;]*animBacklog/.test(main) &&
+    !/canRoll =[^;]*rollLockUntil/.test(main),
+    'v3.1.4: canRoll ungated by anim/lock — Your turn dice always clickable');
+  check(ui.includes("btn.classList.toggle('can-roll', !!canRoll)") &&
+    ui.includes('btn.disabled = !canRoll') &&
+    ui.includes("canRoll ? t('rollDiceAria')"),
+    'v3.1.4: pulse class, disabled and aria-label derive from same canRoll');
+  // A tap during settle is queued with a same-turn guard, not lost.
+  check(main.includes('waitMoveSeq') && main.includes('waitSeat') &&
+    main.includes('animBacklog > 0 || Date.now() < rollLockUntil'),
+    'v3.1.4: roll tap during animation/lock queues, same-turn guarded');
+  // renderDice sole owner: no static i18n attrs for a language
+  // switch to stamp "Roll the dice" onto a disabled control.
+  check(!index.includes('data-i18n-aria="rollDiceAria"') &&
+    index.includes('aria-label="Dice" data-i18n-aria="diceAria" disabled') &&
+    index.includes('<span id="dice-label" class="dice-label" data-i18n="diceAria">Dice</span>'),
+    'v3.1.4: dice aria/label owned by renderDice, neutral disabled start');
+  // Update banner: raised offset covers the whole bottom-nav range
+  // (<=899px), reserved space clears a wrapped banner, and focus
+  // scrolling lands clear — Live rooms buttons never covered.
+  check(/@media \(max-width: 899px\) \{\s*\.update-banner \{ top: auto; bottom: calc\(92px/.test(css) &&
+    css.includes('padding-bottom: calc(232px + var(--safe-bottom))') &&
+    css.includes('padding-bottom: calc(164px + var(--safe-bottom))') &&
+    css.includes('body.has-update-banner .screen-lobby') &&
+    css.includes('scroll-padding-bottom: calc(232px + var(--safe-bottom))'),
+    'v3.1.4: update banner reserves space, clear of Live rooms/nav pre-acceptance');
 }
 
 console.log('board2d: ' + (checks - failures) + '/' + checks + ' checks passed');

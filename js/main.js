@@ -641,8 +641,12 @@ function computeTurn() {
   // and highlight must agree with the latest server snapshot the
   // instant it arrives — never gated on dice/move animation backlog.
   const legal = legalMovesNow();
-  const canRoll = isMyTurn && !state.dice && !rulesFailed &&
-    animBacklog === 0 && Date.now() >= rollLockUntil;
+  // v3.1.4: canRoll is THE dice-control state — visible label/pulse,
+  // aria-label and disabled all derive from it (UI.renderDice), so
+  // it must be true exactly when the banner says "Your turn — roll".
+  // Animation backlog / roll lock no longer disable the control
+  // under a "Roll" label; doRoll queues the tap until they settle.
+  const canRoll = isMyTurn && !state.dice && !rulesFailed;
   const canMove = isMyTurn && !!state.dice && !rulesFailed &&
     legal.length > 0;
 
@@ -1674,6 +1678,38 @@ async function doRoll(fromAutomation) {
   if (!computeTurn().canRoll) return;
   if (!fromAutomation) cancelAutomation(); // manual tap wins
   rollInFlight = true;
+  // v3.1.4: the dice is enabled/pulsing/aria "Roll the dice" for
+  // the whole of my roll turn, including while the previous move
+  // animation or the 900 ms roll lock is still settling. A tap in
+  // that window is queued, never swallowed: wait for settle, then
+  // roll only if it is still the same turn (room + moveSeq + seat).
+  if (animBacklog > 0 || Date.now() < rollLockUntil) {
+    const waitRoomId = currentRoom.id;
+    const waitMoveSeq = currentRoom.state
+      ? currentRoom.state.moveSeq || 0 : 0;
+    const waitSeat = mySeat();
+    const deadline = Date.now() + 8000;
+    while (animBacklog > 0 || Date.now() < rollLockUntil) {
+      if (Date.now() > deadline || !activeSession || !currentRoom ||
+          currentRoom.id !== waitRoomId || mySeat() !== waitSeat ||
+          !currentRoom.state ||
+          (currentRoom.state.moveSeq || 0) !== waitMoveSeq ||
+          currentRoom.state.dice ||
+          currentRoom.state.turn !== waitSeat) {
+        rollInFlight = false;
+        lastHudRenderKey = '';
+        renderHudState();
+        return;
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, 90));
+    }
+    if (!computeTurn().canRoll) {
+      rollInFlight = false;
+      lastHudRenderKey = '';
+      renderHudState();
+      return;
+    }
+  }
   rollLockUntil = Date.now() + 900;
   // Instant feedback (<100 ms): press state, haptic, clatter and
   // board-dice tumble start now; the face settles on the

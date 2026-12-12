@@ -4,6 +4,29 @@ All notable changes to Ludo Arena 3D are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [3.1.4] - 2026-12-12
+
+Small fix batch after the v3.1.3 re-test (6/6 PASS), not pushed yet.
+
+### Fixed
+- **Dice state agrees with itself**: on "Your turn" the dice could
+  show a pulsing "… · Roll" label while the button was still
+  disabled with aria-label "Dice, rolled N" (animation backlog /
+  roll lock gated `canRoll`). `canRoll` is now the single control
+  fact for label, pulse, aria-label and disabled; a tap during
+  animation/lock settle is queued (same room/moveSeq/seat guard)
+  instead of swallowed. The dice button/label no longer carry
+  "Roll" i18n attributes (neutral "Dice" keys instead), so a
+  language switch cannot stamp "Roll the dice" onto a disabled
+  control; it starts disabled
+  with a neutral "Dice" label until the first HUD render.
+- **Update banner never covers Live rooms**: the raised bottom
+  offset now spans the whole bottom-nav range (≤899px; at
+  761–899px the banner previously sat on the nav), reserved lobby
+  space clears even a wrapped two-line banner at max scroll
+  (164px desktop / 232px ≤899px), and scroll-padding keeps
+  focus/scrollIntoView landings clear pre-acceptance.
+
 ## [3.1.3] - 2026-12-12
 
 Play-test polish fixes for v3.1.2 (one batch, not pushed yet).
