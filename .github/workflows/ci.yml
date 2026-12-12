@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "feature/**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Syntax-check all JavaScript
+        run: |
+          for f in $(find api js scripts tests -name '*.js' -not -path 'lib/*'); do
+            node --check "$f" || exit 1
+          done
+          echo "syntax OK"
+      - name: Validate deployment config
+        run: npm run validate
+      - name: Unit + flow + feature tests
+        run: npm run test:unit
+      - name: Security tests
+        run: npm run test:security
+      # Live suites are intentionally excluded: they need production
+      # credentials and run against the deployment, not in CI.
