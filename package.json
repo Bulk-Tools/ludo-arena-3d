@@ -9,7 +9,8 @@
   "scripts": {
     "start": "python3 -m http.server 8765",
     "test": "node tests/rules.test.js && node tests/bot-games.test.js && node tests/net-flow.test.js && node tests/api-cheating.test.js",
-    "test:live": "LUDO_LIVE=1 node tests/live-api.test.js"
+    "test:live": "LUDO_LIVE=1 node tests/live-api.test.js",
+    "test:live-http": "LUDO_LIVE_HTTP=1 node tests/live-http.test.js"
   },
-  "version": "1.0.0"
+  "version": "1.0.1"
 }

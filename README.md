@@ -167,5 +167,6 @@ npm test           # rules + bot games + local flow + api cheating tests
 | `tests/rules.test.js` | 93 checks: every rule incl. blockades, safe squares, exact finish |
 | `tests/bot-games.test.js` | 36 full bot games (2/3/4 players), winner every time, invariants held |
 | `tests/net-flow.test.js` | local session flow: 3 clients + spectator, host migration, takeover, rejoin |
-| `tests/api-cheating.test.js` | 10,129 checks: out-of-turn/illegal/spoofed/stale intents rejected, 10,000 server dice in 1..6, winner only via server transition, tick housekeeping |
-| `tests/live-api.test.js` | live intent flow vs production Firebase — pending env vars + published rules (prints PENDING until armed) |
+| `tests/api-cheating.test.js` | 10,131 checks: out-of-turn/illegal/spoofed/stale intents rejected, 10,000 server dice in 1..6, winner only via server transition, tick housekeeping |
+| `tests/live-http.test.js` | production end-to-end over HTTPS (56 checks): 3 players + bot + spectator play real turns on the deployed site; direct RTDB writes to `rooms` denied. Run with `LUDO_LIVE_HTTP=1` + public Firebase config (see file header) |
+| `tests/live-api.test.js` | in-process variant of the live flow; needs the server password in env, so prefer `live-http` against the deployment |
