@@ -177,12 +177,47 @@ check(G.clampPos(99) === 56 && G.clampPos(-9) === -1 &&
   check(index.includes('js/core/board-geometry.js'),
     'index loads board geometry');
   check(index.includes('home-profile-strip'), 'home profile strip in index');
-  check(index.includes('>v3.1.0<'), 'footer v3.1.0');
+  check(index.includes('>v3.1.1<'), 'footer v3.1.1');
 
   const community = read('js/community.js');
   check(community.includes("t('boardFast2d')") &&
     community.includes('settings.boardStyle'),
     'settings board-style select wired');
+}
+
+
+/* ---- v3.1.1 play-test defect regressions ---- */
+{
+  const b2 = read('js/board2d.js');
+  check(!b2.includes('board2d-dice') && !b2.includes('diceGroup'),
+    'v3.1.1: no SVG board dice overlapping the DOM dice button');
+  check(b2.includes("classList.toggle('is-rolling'"),
+    'v3.1.1: roll tumble animates the DOM dice face');
+  const css = read('css/style.css');
+  check(css.includes('body[data-screen="lobby"] #scene { display: none; }'),
+    'v3.1.1: board hidden behind lobby home (clean hero)');
+  check(!css.includes('margin: -12px -16px'),
+    'v3.1.1: dice card negative margin removed (label not clipped)');
+  check(css.includes('bottom: calc(30px + var(--safe-bottom))'),
+    'v3.1.1: dice label bottom clearance');
+  const ui = read('js/ui.js');
+  check(ui.includes('seatDisplayName') && ui.includes("t('computerName')") &&
+    ui.includes('localBotSeats'),
+    'v3.1.1: bot seats label Computer, never empty');
+  check(ui.includes('refreshOnlineLanguage'),
+    'v3.1.1: online status re-renders on language change');
+  const main = read('js/main.js');
+  check(main.includes('setLobbyBusy(true, activeId)') &&
+    main.includes("id === activeId"),
+    'v3.1.1: only clicked button shows busy label');
+  check(main.includes("state === 'connecting'") &&
+    main.includes('renderConnectionState(lastConnectionState)'),
+    'v3.1.1: Connecting first, Reconnecting only after drop; status re-rendered on language switch');
+  check(main.includes('updateBoardSummary(); // board summary'),
+    'v3.1.1: board summary re-rendered on language switch');
+  const index = read('index.html');
+  check(index.includes('data-i18n="connectingNote">Connecting'),
+    'v3.1.1: banner default wording is Connecting');
 }
 
 console.log('board2d: ' + (checks - failures) + '/' + checks + ' checks passed');

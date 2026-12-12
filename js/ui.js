@@ -332,7 +332,9 @@
    * (the intent waits for auth) and the note says "connecting".
    * Only a genuinely unconfigured/broken SDK disables online.
    */
+  var lastOnlineState = null;
   function setOnlineState(state) {
+    lastOnlineState = state;
     var note = $('#online-note');
     var noteText = $('#online-note-text');
     var unavailable = state === 'unavailable';
@@ -357,6 +359,12 @@
   }
   function setOnlineAvailable(available) {
     setOnlineState(available ? 'available' : 'unavailable');
+  }
+  // Language switch: the online note text is dynamic (data-i18n was
+  // removed when set), so re-apply it in the new language instead of
+  // leaving the previous language's status string behind.
+  function refreshOnlineLanguage() {
+    if (lastOnlineState) setOnlineState(lastOnlineState);
   }
 
   /* ---------------- Lobby rooms ---------------- */
@@ -456,6 +464,20 @@
     });
   }
 
+  // Bot/computer seats are NEVER labelled empty (v3.1.1): a bot seat
+  // with a missing/blank name reads Computer, and a local offline
+  // bot seat whose snapshot has not landed yet (localBotSeats hint
+  // from main.js setup) also reads Computer + BOT, not "— empty".
+  function seatIsBot(seatData, seat, localBotSeats) {
+    return !!(seatData && seatData.bot) ||
+      !!(localBotSeats && localBotSeats[seat]);
+  }
+  function seatDisplayName(seatData, seat, localBotSeats) {
+    if (seatData && seatData.name) return seatData.name;
+    if (seatIsBot(seatData, seat, localBotSeats)) return t('computerName');
+    return null;
+  }
+
   /* ---------------- Room (waiting) ---------------- */
 
   function renderRoom(room, role, myUid, handlers) {
@@ -492,14 +514,15 @@
           text: (team === 0 ? '★▲ ' : '●◆ ') + teamLabel(team)
         }));
       }
-      if (seatData) filled++;
+      var localBot = seatIsBot(seatData, seat, handlers.localBotSeats);
+      if (seatData || localBot) filled++;
       var isMe = !!seatData && seatData.uid === myUid;
       var tags = el('div', { class: 'seat-tags' });
-      if (seatData) {
-        if (room.host && seatData.uid === room.host) {
+      if (seatData || localBot) {
+        if (room.host && seatData && seatData.uid === room.host) {
           tags.appendChild(el('span', { class: 'tag tag-host', text: t('host') }));
         }
-        if (seatData.bot) tags.appendChild(el('span', { class: 'tag tag-bot', text: t('bot') }));
+        if (localBot) tags.appendChild(el('span', { class: 'tag tag-bot', text: t('bot') }));
         if (teamMode) {
           tags.appendChild(el('span', {
             class: 'tag tag-team team-' + (seat % 2), text: teamLabel(seat % 2)
@@ -507,7 +530,7 @@
         }
         if (isMe) tags.appendChild(el('span', { class: 'tag tag-you', text: t('you') }));
         // Bots are always ready to start; humans show their real state.
-        if (seatData.bot || seatData.ready) {
+        if (localBot || (seatData && seatData.ready)) {
           tags.appendChild(el('span', { class: 'tag tag-ready', text: t('ready') }));
         } else {
           tags.appendChild(el('span', { class: 'tag tag-notready', text: t('notReady') }));
@@ -515,7 +538,7 @@
       }
 
       var action = null;
-      if (role.host && !seatData) {
+      if (role.host && !seatData && !localBot) {
         action = el('button', {
           class: 'btn btn-ghost btn-small',
           text: t('addBot'),
@@ -532,7 +555,7 @@
       }
 
       var row = el('div', {
-        class: 'seat-row' + (isMe ? ' is-me' : '') + (!seatData ? ' is-empty' : '')
+        class: 'seat-row' + (isMe ? ' is-me' : '') + (!seatData && !localBot ? ' is-empty' : '')
       }, [
         el('span', {
           class: 'seat-chip seat-' + seat, text: seatSymbol(seat),
@@ -543,12 +566,12 @@
         el('div', { class: 'seat-info' }, [
           el('div', { class: 'seat-color-name', text: seatName(seat) }),
           el('div', {
-            class: 'seat-name' + (!seatData ? ' is-empty-name' : ''),
-            text: seatData
-              ? ((flagEmoji(seatData.flag) ? flagEmoji(seatData.flag) + ' ' : '') +
-                 (seatData.name || t('player')) +
-                 (seatData.level ? '  ·  ' + t('levelShort', { n: seatData.level }) : '') +
-                 (seatData.rating ? '  ·  ' + seatData.rating : ''))
+            class: 'seat-name' + (!seatData && !localBot ? ' is-empty-name' : ''),
+            text: (seatData || localBot)
+              ? ((seatData && flagEmoji(seatData.flag) ? flagEmoji(seatData.flag) + ' ' : '') +
+                 (seatDisplayName(seatData, seat, handlers.localBotSeats) || t('player')) +
+                 (seatData && seatData.level ? '  ·  ' + t('levelShort', { n: seatData.level }) : '') +
+                 (seatData && seatData.rating ? '  ·  ' + seatData.rating : ''))
               : t('emptySeat')
           })
         ]),
@@ -732,7 +755,8 @@
       if (seatData && seatData.level) {
         subChildren.push(el('span', { class: 'tag tag-level', text: t('levelShort', { n: seatData.level }) }));
       }
-      if (seatData && seatData.bot) subChildren.push(el('span', { class: 'tag tag-bot', text: t('bot') }));
+      var localBot = seatIsBot(seatData, seat, uiState.localBotSeats);
+      if (localBot) subChildren.push(el('span', { class: 'tag tag-bot', text: t('bot') }));
       if (room.options && room.options.teamMode) {
         subChildren.push(el('span', {
           class: 'tag tag-team team-' + (seat % 2), text: teamLabel(seat % 2)
@@ -754,7 +778,7 @@
         class: 'player-card' + (isTurn ? ' is-turn' : '') +
           (isEffective ? ' is-effective' : '') +
           (room.options && room.options.teamMode ? ' team-' + (seat % 2) : '') +
-          (!seatData ? ' is-empty' : '')
+          (!seatData && !localBot ? ' is-empty' : '')
       }, [
         el('span', {
           class: 'seat-chip seat-' + seat, text: seatSymbol(seat),
@@ -763,9 +787,9 @@
         el('div', { class: 'player-info' }, [
           el('div', {
             class: 'player-name',
-            text: seatData
-              ? ((flagEmoji(seatData.flag) ? flagEmoji(seatData.flag) + ' ' : '') +
-                 (seatData.name || seatName(seat)))
+            text: (seatData || localBot)
+              ? ((seatData && flagEmoji(seatData.flag) ? flagEmoji(seatData.flag) + ' ' : '') +
+                 (seatDisplayName(seatData, seat, uiState.localBotSeats) || seatName(seat)))
               : t('seatEmpty', { color: seatName(seat) }),
             title: seatData ? (seatData.name || '') : ''
           }),
@@ -1086,6 +1110,8 @@
     renderSoundButton: renderSoundButton,
     setOnlineAvailable: setOnlineAvailable,
     setOnlineState: setOnlineState,
+    refreshOnlineLanguage: refreshOnlineLanguage,
+    seatDisplayName: seatDisplayName,
     seatConnectionState: seatConnectionState,
     renderRooms: renderRooms,
     renderRoom: renderRoom,

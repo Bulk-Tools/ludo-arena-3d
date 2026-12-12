@@ -4,6 +4,29 @@ All notable changes to Ludo Arena 3D are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [3.1.1] - 2026-12-12
+
+Play-test defect fixes for v3.1.0 (one batch, not pushed yet):
+
+### Fixed
+- **Single dice**: removed the SVG board dice that overlapped the
+  DOM dice button in the same corner; the DOM dice is the one dice
+  visual/tap target, roll tumble animates its face. Roll/Rolled
+  label gets bottom clearance + pill background, never clipped
+  (negative-margin dice card removed).
+- **Clean home**: board layer hidden in the lobby — no translucent
+  board/tokens/clipped dice behind the hero; solid purple gradient,
+  solid hero. Desktop side rail / phone bottom nav unchanged.
+- **Computer seats**: bot seats always label Computer + BOT (blank
+  name or snapshot not landed yet), never "Green — empty".
+- **Language switch**: connection status, online note, board
+  summary + semantic board re-render in the new language; no stale
+  Urdu status string after switching to English.
+- **One busy status**: only the clicked lobby button shows its busy
+  label (Creating… no longer appears with Finding a game…).
+- **Connecting vs Reconnecting**: first connect says Connecting…
+  with no reconnect banner; Reconnecting… only after a real drop.
+
 ## [3.1.0] - 2026-12-12
 
 Saud's orders (register #22 + #23): the 3D browser interface lagged,

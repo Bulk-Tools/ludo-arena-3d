@@ -31,9 +31,8 @@ const lerp = (a, b, k) => a + (b - a) * k;
 const easeInOut = (k) => (k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2);
 
 let container = null, svg = null, boardGroup = null, gridGroup = null;
-let tokenLayer = null, diceGroup = null, diceInner = null;
+let tokenLayer = null;
 let turnGlowRect = null, focusRect = null, confettiLayer = null;
-let pipNodes = [];
 let tokenNodes = [];           // [seat][idx] -> {outer, cacheKey}
 let opts = {};
 let piecesState = [[-1,-1,-1,-1],[-1,-1,-1,-1],[-1,-1,-1,-1],[-1,-1,-1,-1]];
@@ -47,7 +46,6 @@ let renderMode = 'full'; // full | lobby | covered
 let lobbyScrolling = false;
 let qualityMode = 'auto';
 let view = { w: 0, h: 0, vbW: 1000, vbH: 1000, bx: 0, by: 0, size: 0, scale: 1 };
-let diceBox = { x: 0, y: 0, s: 84 };
 let rafId = 0;
 let tweens = [];
 let confetti = [];
@@ -127,7 +125,6 @@ function buildStaticBoard() {
   const gold = el('radialGradient', { id: 'gold-grad', cx: '50%', cy: '50%', r: '60%' }, defs);
   [[0, '#fff6d8'], [100, '#c9a227']].forEach(([o, c]) =>
     el('stop', { offset: o + '%', 'stop-color': c }, gold));
-  gradient(defs, 'dice-grad', [[0, '#ffffff'], [100, '#e9dfc8']]);
 
   boardGroup = el('g', { class: 'board2d-board' }, svg);
   el('rect', {
@@ -268,45 +265,25 @@ function buildStaticBoard() {
     return { outer, cacheKey: '' };
   }));
 
-  // Animated board dice (the HTML dice button is the big tap target;
-  // this mirrors it on the board and is tappable too).
-  diceGroup = el('g', { class: 'board2d-dice' }, svg);
-  diceInner = el('g', { class: 'board2d-dice-inner' }, diceGroup);
-  el('ellipse', {
-    cx: 0, cy: 52, rx: 40, ry: 12, fill: 'rgba(20,10,45,0.4)'
-  }, diceInner);
-  el('rect', {
-    x: -50, y: -50, width: 100, height: 100, rx: 20,
-    fill: 'url(#dice-grad)', stroke: '#b98a1e', 'stroke-width': 4
-  }, diceInner);
-  pipNodes = [];
-  for (let row = -1; row <= 1; row++) {
-    for (let col = -1; col <= 1; col++) {
-      pipNodes.push(el('circle', {
-        cx: col * 26, cy: row * 26, r: 10.5, fill: '#2b2135',
-        visibility: 'hidden'
-      }, diceInner));
-    }
-  }
+  // ONE dice only (v3.1.1 play-test fix): the DOM dice button is the
+  // single dice visual + tap target. The old SVG board dice sat in
+  // the same bottom-right corner and overlapped it (and showed as a
+  // clipped decorative dice behind the lobby). Roll timing/callbacks
+  // stay here; the tumble animates the DOM face via .is-rolling.
   confettiLayer = el('g', { class: 'board2d-confetti' }, svg);
 }
 
 /* ---------------- diff updates (only changed nodes) ---------------- */
 
-const PIPS = {
-  1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8],
-  5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8]
-};
 function showDiceFace(value) {
-  if (diceShown === value) return;
+  // Face pips live on the DOM dice button (UI.renderDice); here we
+  // only track the settled value for the roll animation lifecycle.
   diceShown = value;
-  const on = PIPS[value] || PIPS[6];
-  pipNodes.forEach((pip, i) => {
-    const visible = on.indexOf(i) !== -1;
-    pip.setAttribute('visibility', visible ? 'visible' : 'hidden');
-    pip.setAttribute('r', value === 1 ? 15 : 10.5);
-    pip.setAttribute('fill', value === 1 ? '#d92b1f' : '#2b2135');
-  });
+}
+function setDiceRolling(on) {
+  if (typeof document === 'undefined') return;
+  const btn = document.getElementById('dice-btn');
+  if (btn) btn.classList.toggle('is-rolling', !!on);
 }
 function syncTokens() {
   if (!tokenLayer) return;
@@ -394,7 +371,7 @@ function frame(now) {
       diceAnim = null;
       diceValue = v;
       showDiceFace(v);
-      if (diceInner) diceInner.classList.remove('is-rolling');
+      setDiceRolling(false);
       if (opts.onDiceLand) opts.onDiceLand(v);
       if (diceAnimDone) { const d = diceAnimDone; diceAnimDone = null; d(); }
     }
@@ -480,14 +457,6 @@ function layout() {
   svg.setAttribute('viewBox', `0 0 ${vbW} ${vbH}`);
   boardGroup.setAttribute('transform',
     `translate(${view.bx} ${view.by}) scale(${view.scale})`);
-  const ds = clamp(size * 0.115, 58, 96);
-  diceBox = {
-    x: vbW - ds / 2 - 16,
-    y: vbH - ds / 2 - 16,
-    s: ds
-  };
-  diceGroup.setAttribute('transform',
-    `translate(${diceBox.x} ${diceBox.y}) scale(${ds / 100})`);
 }
 function pointerView(ev) {
   const rect = svg.getBoundingClientRect();
@@ -510,12 +479,6 @@ function onPointerDown(ev) {
   }
   const hit = G.hitTest(piecesState, gx, gy, highlightSet);
   if (hit && opts.onPieceTap) { opts.onPieceTap(hit.seat, hit.piece); return; }
-  const half = diceBox.s / 2 + 20; // generous dice tap area
-  if (Math.abs(px - diceBox.x) <= half && Math.abs(py - diceBox.y) <= half &&
-      opts.onDiceTap) {
-    opts.onDiceTap();
-    return;
-  }
   if (highlightSet.size && gx >= -0.6 && gx <= 14.6 && gy >= -0.6 && gy <= 14.6) {
     pulseHighlights();
     if (opts.onBoardTapMiss) opts.onBoardTapMiss();
@@ -557,7 +520,7 @@ function init(containerEl, options) {
 }
 function cancelDiceAnim() {
   diceAnim = null;
-  if (diceInner) diceInner.classList.remove('is-rolling');
+  setDiceRolling(false);
   if (diceAnimDone) { const d = diceAnimDone; diceAnimDone = null; d(); }
 }
 function setPieces(pieces) {
@@ -581,7 +544,7 @@ function setPieces(pieces) {
 function startRollPreview() {
   if (reducedMotion || !svg) return;
   diceAnim = { value: null, start: performance.now(), dur: 0, lastFaceAt: 0 };
-  if (diceInner) diceInner.classList.add('is-rolling');
+  setDiceRolling(true);
   showDiceFace(1 + Math.floor(Math.random() * 6));
   scheduleLoop();
 }
@@ -597,7 +560,7 @@ function animateRoll(value) {
   return new Promise((resolve) => {
     diceAnim = { value: v, start: performance.now(), dur: 560, lastFaceAt: 0 };
     diceAnimDone = resolve;
-    if (diceInner) diceInner.classList.add('is-rolling');
+    setDiceRolling(true);
     scheduleLoop();
   });
 }
@@ -728,9 +691,9 @@ function dispose() {
     if (svg.parentNode) svg.parentNode.removeChild(svg);
   }
   container = null; svg = null; boardGroup = null; gridGroup = null;
-  tokenLayer = null; diceGroup = null; diceInner = null;
+  tokenLayer = null; setDiceRolling(false);
   turnGlowRect = null; focusRect = null; confettiLayer = null;
-  pipNodes = []; tokenNodes = []; diceShown = null;
+  tokenNodes = []; diceShown = null;
 }
 
 export const Board2D = {

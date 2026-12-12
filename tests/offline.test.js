@@ -373,8 +373,9 @@ const vsSetup = (over) => Object.assign({
     /bottom: calc\(12px \+ var\(--safe-bottom\)\)/.test(css) &&
     css.includes('pointer-events: none'),
     'R5: FPS meter bottom-left, pointer-events none');
-  check(css.includes('bottom: calc(26px + var(--safe-bottom))') &&
-    css.includes('.dice-label') && css.includes('padding-bottom: 4px'),
+  check(css.includes('bottom: calc(30px + var(--safe-bottom))') &&
+    css.includes('.dice-label') && css.includes('padding: 2px 10px 3px') &&
+    !css.includes('margin: -12px -16px'),
     'R5: dice button/label clear of viewport bottom + safe area');
   check(ui.includes("'👁 ' + specN") && ui.includes('specBanner.hidden = false'),
     'R5: spectator 👁 n always visible in game for players');

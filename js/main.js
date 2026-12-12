@@ -740,7 +740,8 @@ function computeTurn() {
     myUid: activeUid(),
     mySeat: seat,
     effectiveSeat: effectiveSeatNow(),
-    canPause: activeKind === 'local' && playing
+    canPause: activeKind === 'local' && playing,
+    localBotSeats: localBotSeats()
   };
 }
 
@@ -1133,8 +1134,15 @@ async function roomIntent(action, failureMessage) {
   }
 }
 
+// Offline setup seats that are bots: HUD/room label them Computer
+// even if a snapshot seat has not landed yet (never "— empty").
+function localBotSeats() {
+  if (activeKind !== 'local' || !currentOfflineSetup) return null;
+  return currentOfflineSetup.seats.map((seat) => seat.type === 'bot');
+}
 function roomHandlers() {
   return {
+    localBotSeats: localBotSeats(),
     presence: presenceMapNow(),
     nowMs: Date.now(),
     inviteUrl: currentRoom ? inviteUrl(currentRoom.id) : '',
@@ -1274,7 +1282,9 @@ function renderSemanticBoard() {
   room.seats.forEach((seat, i) => {
     if (!seat) return;
     const li = document.createElement('li');
-    const name = I18N ? I18N.bidi(seat.name || UI.seatName(i)) : seat.name;
+    const seatLabel = seat.name ||
+      (seat.bot ? t('computerName') : UI.seatName(i));
+    const name = I18N ? I18N.bidi(seatLabel) : seatLabel;
     const pieces = (room.state.pieces[i] || [])
       .map((pos, pi) => (pi + 1) + ': ' + pieceDesc(pos)).join('; ');
     li.textContent = symbols[i] + ' ' + UI.seatName(i) +
@@ -1717,24 +1727,30 @@ const lobbyRoomHandlers = {
   onWatch: (roomId) => { joinOnlineRoom(roomId, true); }
 };
 
+// Busy labels are looked up at click time (current language) and
+// ONLY the clicked button shows its busy label (v3.1.1: creating a
+// room used to show Creating… and Finding a game… at the same time
+// because every button was relabelled). Others just disable.
 const BUSY_BUTTONS = [
-  ['btn-quick', t('findingGame')],
-  ['btn-create', t('creating')],
-  ['btn-vs-computer', t('starting')],
-  ['btn-pass-play', t('starting')],
-  ['btn-resume-offline', t('starting')]
+  ['btn-quick', 'findingGame'],
+  ['btn-create', 'creating'],
+  ['btn-vs-computer', 'starting'],
+  ['btn-pass-play', 'starting'],
+  ['btn-resume-offline', 'starting']
 ];
 
-function setLobbyBusy(busy) {
-  BUSY_BUTTONS.forEach(([id, busyLabel]) => {
+function setLobbyBusy(busy, activeId) {
+  BUSY_BUTTONS.forEach(([id, busyKey]) => {
     const btn = document.getElementById(id);
     if (!btn) return;
     const label = btn.querySelector('span');
     if (busy) {
-      if (label && !btn.dataset.label) btn.dataset.label = label.textContent;
-      if (label) label.textContent = busyLabel;
+      if (id === activeId) {
+        if (label && !btn.dataset.label) btn.dataset.label = label.textContent;
+        if (label) label.textContent = t(busyKey);
+        btn.setAttribute('aria-busy', 'true');
+      }
       btn.disabled = true;
-      btn.setAttribute('aria-busy', 'true');
     } else {
       if (label && btn.dataset.label) label.textContent = btn.dataset.label;
       delete btn.dataset.label;
@@ -1745,10 +1761,10 @@ function setLobbyBusy(busy) {
   });
 }
 
-async function withBusy(fn) {
+async function withBusy(fn, activeId) {
   if (busyAction) return;
   busyAction = true;
-  setLobbyBusy(true);
+  setLobbyBusy(true, activeId);
   try {
     await fn();
   } finally {
@@ -1774,7 +1790,7 @@ function requireOnline() {
   return false;
 }
 
-async function enterOnlineRoom(action, failureMessage) {
+async function enterOnlineRoom(action, failureMessage, activeId) {
   if (!requireOnline()) return;
   if (activeSession) {
     UI.toast(t('leaveCurrentFirst'));
@@ -1800,14 +1816,14 @@ async function enterOnlineRoom(action, failureMessage) {
       }
       UI.toast(friendlyError(onlineSession, failureMessage), 'error');
     }
-  });
+  }, activeId);
 }
 
 function quickMatch() {
   if (!ensureName(quickMatch)) return;
   const teamNode = document.getElementById('quick-team');
   const wantTeam = !!(teamNode && teamNode.checked);
-  enterOnlineRoom((s) => s.quickMatch(wantTeam), t('quickMatchFailed'));
+  enterOnlineRoom((s) => s.quickMatch(wantTeam), t('quickMatchFailed'), 'btn-quick');
 }
 
 function readRoomOptions() {
@@ -1839,7 +1855,7 @@ function createOnlineRoom() {
   // an apostrophe the server's name validation rejects.)
   const name = input ? input.value.trim() : '';
   const options = readRoomOptions();
-  enterOnlineRoom((s) => s.createRoom(name, options), t('createRoomFailed'));
+  enterOnlineRoom((s) => s.createRoom(name, options), t('createRoomFailed'), 'btn-create');
 }
 
 function reclaimOnlineRoom(roomId, secret) {
@@ -1934,7 +1950,7 @@ function renderResumeCard() {
   }
 }
 
-async function startOfflineGame(setup, restoredRoom, ownerSeat) {
+async function startOfflineGame(setup, restoredRoom, ownerSeat, activeId) {
   if (activeSession) {
     UI.toast(t('leaveCurrentFirst'));
     return;
@@ -1988,12 +2004,12 @@ async function startOfflineGame(setup, restoredRoom, ownerSeat) {
       resetToLobby();
       UI.toast(t('offlineStartFailed'), 'error');
     }
-  });
+  }, activeId);
 }
 
 async function playVsComputer() {
   if (!ensureName(playVsComputer)) return;
-  await startOfflineGame(buildVsSetup(), null, selectedSeat);
+  await startOfflineGame(buildVsSetup(), null, selectedSeat, 'btn-vs-computer');
 }
 
 async function playPassAndPlay() {
@@ -2004,7 +2020,7 @@ async function playPassAndPlay() {
     return;
   }
   const ownerSeat = setup.seats.findIndex((seat) => seat.type === 'human');
-  await startOfflineGame(setup, null, ownerSeat);
+  await startOfflineGame(setup, null, ownerSeat, 'btn-pass-play');
 }
 
 async function resumeOfflineGame() {
@@ -2023,10 +2039,56 @@ async function resumeOfflineGame() {
   const ownerSeat = prepared.setup.mode === 'computer'
     ? prepared.setup.seats.findIndex((seat) => seat.type === 'human')
     : Offline.firstHumanSeat(prepared.setup);
-  await startOfflineGame(prepared.setup, prepared.room, ownerSeat);
+  await startOfflineGame(prepared.setup, prepared.room, ownerSeat, 'btn-resume-offline');
 }
 
 /* ---------------- online session boot ---------------- */
+
+/* Connection status (v3.1.1): first connect says Connecting… —
+   Reconnecting… only after an actual drop (net.js emits
+   'reconnecting' only when wasConnected). The banner stays hidden
+   during the initial connect (the online note already says
+   Connecting); it appears for reconnecting/recovering/failed.
+   Stored so a language switch re-renders it in the new language. */
+let lastConnectionState = null;
+function renderConnectionState(state) {
+  lastConnectionState = state;
+  const stateText = {
+    connecting: t('connectingNote'),
+    reconnecting: t('reconnectingNote'),
+    recovering: t('backOnlineResync'),
+    failed: t('connectionLostOffline')
+  };
+  UI.setOnlineState(state === 'connected' ? 'available' : state);
+  const pill = document.getElementById('online-pill');
+  const label = document.getElementById('online-count');
+  const banner = document.getElementById('reconnect-banner');
+  if (banner) {
+    banner.hidden = state === 'connected' || state === 'connecting' ||
+      activeKind === 'local';
+    const bannerText = document.getElementById('reconnect-banner-text');
+    if (bannerText && stateText[state]) {
+      bannerText.removeAttribute('data-i18n');
+      bannerText.textContent = stateText[state];
+    }
+    const offlineBtn = document.getElementById('btn-banner-offline');
+    if (offlineBtn) {
+      offlineBtn.hidden = !(window.LudoOffline &&
+        window.LudoOffline.shouldOfferOffline(state, activeKind));
+    }
+  }
+  if (!pill || !label) return;
+  if (state === 'connected') {
+    pill.classList.remove('is-offline');
+    pill.removeAttribute('aria-label');
+    if (onlineSession) UI.renderOnline(onlineSession.onlineCount());
+  } else {
+    pill.classList.add('is-offline');
+    pill.setAttribute('aria-label', stateText[state] || t('connectingShort'));
+    label.textContent = state === 'reconnecting'
+      ? t('connecting') : t('connectingShort') + '…';
+  }
+}
 
 function createOnlineSession() {
   const configured = !!window.FIREBASE_CONFIGURED && !!window.FIREBASE_CONFIG;
@@ -2073,42 +2135,7 @@ function createOnlineSession() {
       refreshConnectionIndicators();
     });
     if (typeof onlineSession.onConnectionState === 'function') {
-      // Lifecycle states: connecting / reconnecting / recovering /
-      // failed / connected — surfaced on the existing banner + pill.
-      const stateText = () => ({
-        connecting: t('connectingNote'),
-        reconnecting: t('reconnectingNote'),
-        recovering: t('backOnlineResync'),
-        failed: t('connectionLostOffline')
-      });
-      onlineSession.onConnectionState((state) => {
-        UI.setOnlineState(state === 'connected' ? 'available' : state);
-        const pill = document.getElementById('online-pill');
-        const label = document.getElementById('online-count');
-        const banner = document.getElementById('reconnect-banner');
-        if (banner) {
-          banner.hidden = state === 'connected' || activeKind === 'local';
-          const bannerText = document.getElementById('reconnect-banner-text');
-          if (bannerText && stateText()[state]) {
-            bannerText.textContent = stateText()[state];
-          }
-          const offlineBtn = document.getElementById('btn-banner-offline');
-          if (offlineBtn) {
-            offlineBtn.hidden = !(window.LudoOffline &&
-              window.LudoOffline.shouldOfferOffline(state, activeKind));
-          }
-        }
-        if (!pill || !label) return;
-        if (state === 'connected') {
-          pill.classList.remove('is-offline');
-          pill.removeAttribute('aria-label');
-          UI.renderOnline(onlineSession.onlineCount());
-        } else {
-          pill.classList.add('is-offline');
-          pill.setAttribute('aria-label', stateText()[state] || t('connectingShort'));
-          label.textContent = t('connecting');
-        }
-      });
+      onlineSession.onConnectionState(renderConnectionState);
     }
     onlineSession.listRooms((rooms) => {
       lobbyRooms = rooms || [];
@@ -2851,6 +2878,12 @@ function setLanguage(code) {
   renderMatchHistory();
   renderResumeCard();
   UI.renderOnline(undefined); // keeps last count, new language word
+  if (UI.refreshOnlineLanguage) UI.refreshOnlineLanguage();
+  if (lastConnectionState) renderConnectionState(lastConnectionState);
+  lastSemanticKey = '';
+  updateBoardSummary(); // board summary + semantic board, new language
+  const announcer = document.getElementById('sr-announcer');
+  if (announcer) announcer.textContent = '';
   UI.renderNameButton(myName);
   UI.renderSoundButton(muted);
   UI.setColorPicker(selectedSeat);

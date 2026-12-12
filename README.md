@@ -1,6 +1,6 @@
 # Ludo Arena 3D
 
-Online multiplayer Ludo in the browser (v3.1.0). No sign-in: pick
+Online multiplayer Ludo in the browser (v3.1.1). No sign-in: pick
 a name and play. Live online-player count, rooms with invite links,
 quick match, spectate live games, bots fill empty seats, instant
 vs-computer and pass-and-play offline modes, 2v2 team mode
